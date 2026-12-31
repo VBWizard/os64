@@ -48,27 +48,16 @@
 #define EXT2_FEATURE_RO_COMPAT_LARGE_FILE 0x0002
 
 // ── The open-inode refcount table ───────────────────────────────────────────
-// Ruling of 2026-08-04: rm (or a truncating "w" open) of a file another
-// handle holds open is REFUSED, not raced. Every open — file or directory,
-// read or write mode, on either op table — registers its inode here; every
-// close deregisters. A "w" open checks BEFORE registering itself.
-//
-// WHAT THE COUNT MEANS CHANGED 2026-08-16, and the old comment here said the
-// alternative "can be built the day a consumer does" — so here is that day.
-// The consumer was replacing /bin/husk over the network while husk runs.
-// Now:
-//   - an open DIRECTORY still refuses removal or a move (its reader is
-//     mid-walk through the blocks in question);
-//   - an open regular FILE does not refuse. Its NAME goes immediately and
-//     its storage waits for the last close, on the on-disk orphan chain
-//     (ext2_write.c). The count is what tells those two moments apart, and
-//     ext2_openref_unregister reporting the zero-transition is what fires
-//     the reap.
+// A registered handle prevents truncating opens. Directory handles also
+// prevent moves and removal. An ordinary open regular file can lose its
+// name and wait on the orphan chain for final close. A leased file must
+// retain both its inode and path, so it refuses other opens and moves.
 #define EXT2_OPEN_TABLE_SLOTS 64
 
 typedef struct {
 	uint32_t ino;      // 0 with count 0 = free; 0 with count 1 = reserved
 	uint32_t count;    // concurrent handles, or the reservation marker above
+	uint32_t lease_parent; // nonzero pins this name and its ancestor directories
 } ext2_open_ref_t;
 
 // ── The per-mount context (fs->fs_specific) ─────────────────────────────────
@@ -77,7 +66,7 @@ typedef struct {
 // its own discipline — see the locking doctrine atop ext2.c:
 //   sb + groups     — free counts mutate under write_lock; write paths are
 //                     the only readers of those fields, so read paths stay
-//                     lock-free.
+//                     independent of mutable free counts.
 //   write_lock      — serializes every write-shaped op, whole-body.
 //   open_lock/open_refs — the refcount table above; held only across the
 //                     table scan, never across disk I/O.
@@ -130,6 +119,7 @@ typedef struct {
 typedef struct {
 	ext2_inode_t inode;           // copy of the on-disk inode (128-byte core)
 	uint32_t ino;
+	bool leased;
 	uint64_t pos;
 	uint64_t size;                // i_size low + i_dir_acl high for regular files
 	uint8_t *blockbuf;            // directories: current block's contents
@@ -171,7 +161,7 @@ static inline uint64_t ext2_regular_file_size(const ext2_inode_t *inode)
 // collide with a real cached block.
 //
 // LIFETIME AND STALENESS: a cursor is scoped to ONE read call and freed at
-// its end, deliberately. The read paths are lock-free by doctrine, so a
+// its end, deliberately. Ordinary reads run without write_lock, so a
 // writer changing this file's block map mid-read is already racing at the
 // data level; per-call scope keeps the window exactly as wide as one read()
 // and no wider, which is why the cursor does not live in ext2_handle_t.
@@ -181,6 +171,7 @@ typedef struct
 {
 	uint8_t  *buf[EXT2_BMAP_LEVELS];    // one block-sized scratch per level
 	uint32_t  held[EXT2_BMAP_LEVELS];   // fs block in buf[i]; 0 = empty
+	bool failed; // distinguish failed pointer reads from sparse holes
 } ext2_bmap_cache_t;
 
 // Arm a cursor. Cannot fail and allocates nothing: each level's buffer is
@@ -189,10 +180,7 @@ typedef struct
 // before this cursor existed — which is the difference between making big
 // reads faster and making small ones pay for it.
 //
-// If that lazy allocation ever fails, the walk falls back to the old
-// allocate-per-lookup path for that level: short on memory means slow again,
-// never broken. Always pair with _free (kfree(NULL) panics in os64; _free
-// guards, so calling it on a cursor that never allocated is fine).
+// Check failed after each lookup and pair with _free even on error.
 void ext2_bmap_cache_init(ext2_bmap_cache_t *c);
 void ext2_bmap_cache_free(ext2_bmap_cache_t *c);
 
@@ -210,6 +198,9 @@ uint32_t ext2_bmap(vfs_filesystem_t *fs, ext2_fs_t *e,
 uint32_t ext2_bmap_cached(vfs_filesystem_t *fs, ext2_fs_t *e,
                           const ext2_inode_t *ino, uint32_t fblock,
                           ext2_bmap_cache_t *c);
+bool     ext2_dir_lookup(vfs_filesystem_t *fs, ext2_fs_t *e,
+                         const ext2_inode_t *dir, const char *name,
+                         uint32_t len, uint32_t *ino);
 uint32_t ext2_dir_find(vfs_filesystem_t *fs, ext2_fs_t *e,
                        const ext2_inode_t *dir_ino,
                        const char *name, uint32_t len);
@@ -223,7 +214,7 @@ int      ext2_open_existing(vfs_file_t **vfs_file, const char *path,
 void     ext2_open_handle_init(vfs_file_t **out, vfs_file_t *file,
                                ext2_handle_t *handle, const char *path,
                                vfs_filesystem_t *fs, uint32_t ino,
-                               const ext2_inode_t *inode);
+                               const ext2_inode_t *inode, bool leased);
 // read_inode with caller-supplied block scratch (the write path passes its
 // mount scratch; ext2_read_inode wraps this with a kmalloc for the
 // lock-free read paths, where per-call scratch still earns its keep).
@@ -231,13 +222,10 @@ int      ext2_read_inode_buf(vfs_filesystem_t *fs, ext2_fs_t *e,
                              uint32_t ino, ext2_inode_t *out, uint8_t *buf);
 
 // ── Open-inode refcount API (ext2.c — both halves call it) ──────────────────
-// register: count the inode as open (grows an existing slot or claims a free
-// one). Returns false only when the table is full — the open FAILS then,
-// loudly, rather than silently escaping the rm protection.
+// Register an ordinary handle unless leased or the table is full.
 bool     ext2_openref_register(ext2_fs_t *e, uint32_t ino);
-// Exclusive creation reserves table capacity before allocating or publishing
-// an inode. commit binds that reservation to the new inode; cancel releases
-// an unneeded reservation. The slot token belongs to one caller.
+// Exclusive creation and leases reserve capacity before publication.
+// Commit binds the slot to an inode. Cancel releases an unused reservation.
 int      ext2_openref_reserve(ext2_fs_t *e);
 bool     ext2_openref_commit(ext2_fs_t *e, int slot, uint32_t ino);
 void     ext2_openref_cancel(ext2_fs_t *e, int slot);

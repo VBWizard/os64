@@ -296,7 +296,7 @@
 // Returns 0 on success. Refused, not half-done: a read-only filesystem, a
 // path that isn't there, an OPEN directory, or a directory that still has
 // contents — emptying it first is the caller's job, which is what rm -r's
-// depth-first walk is. An open regular ext2 file loses its name immediately
+// depth-first walk is. Leases refuse unlink. An ordinary open ext2 file loses its name
 // and its storage at last close, so replacing a running program is safe.
 #define SYSCALL_UNLINK 35
 
@@ -387,7 +387,7 @@
 // descent: asks every task to stop (SIGTERM, a grace period, then SIGKILL
 // for whoever ignored it), retires the log daemon (final drain, file
 // closed), sync_all's every open file, FLUSH CACHEs the storage devices
-// (the drive's volatile cache is the one thing no fs-level sync reaches),
+// (ordinary write-through files can still be in the drive cache),
 // then powers off or resets — or, on hardware whose ACPI we don't speak
 // yet, prints the 1995 liturgy ("It is now safe to turn off your computer")
 // and parks. The termination ladder runs FIRST, before the daemon retires,
@@ -493,13 +493,9 @@ typedef enum os64_shutdown_mode
 //     and a directory is never renamed onto an existing name. A silent
 //     rmdir hiding inside a rename is a surprise with no upside.
 //   - An open DIRECTORY on either side is refused (its reader is mid-walk
-//     through the very blocks a move re-parents). Open FILES are fine in
-//     both roles, which is the whole point of the orphan work of
-//     2026-08-16: a reader holds an INODE, not a name, so it neither
-//     notices nor cares that its file was renamed — and when its file is
-//     the one being REPLACED, that displaced inode survives, nameless,
-//     until the last handle closes. This is what lets a refresh put a new
-//     /bin/husk in place while husk is running.
+//     through the very blocks a move re-parents). Leases protect both
+//     endpoints and the directories leading to them. Ordinary open files
+//     retain their inode across rename or replacement until final close.
 //   - A directory may not be renamed into its own descendant. `mv a a/b/c`
 //     detaches the subtree into a ring nothing points at — one of the few
 //     things a rename can do that fsck cannot quietly repair.
@@ -861,5 +857,14 @@ typedef enum os64_shutdown_mode
 // Station control belongs to the task created by the kernel for this mode.
 // arg0 selects the operation in os64/wifi_station.h and arg1 is its buffer.
 #define SYSCALL_WIFI_STATION 80
+
+// open "L" leases an existing regular file for exclusive update, "X"
+// creates a new leased file. Unsupported filesystems refuse both modes.
+// L distinguishes a missing leaf from a failed lookup. A lease lasts
+// until the last reference to that open file (including pins) closes.
+#define OS64_OPEN_ABSENT (-11)
+#define OS64_OPEN_BUSY   (-12)
+// ftruncate(handle, byte_length) preserves the cursor. Requires a lease.
+#define SYSCALL_FTRUNCATE 81
 
 #endif

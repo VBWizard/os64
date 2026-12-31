@@ -32,8 +32,9 @@
 //                 rm-of-an-open-file refusal, ruled 2026-08-04); held for a
 //                 table scan, never across disk I/O.
 //   Open resolves and pins under write_lock. File close holds it from the
-//   refcount drop through orphan cleanup. Reads through a pinned handle
-//   do not take it. The argument: readers touch only geometry that is
+//   refcount drop through orphan cleanup. Leased reads and seeks share
+//   write_lock with resize, which can free mapped blocks. Ordinary pinned
+//   reads run without it. Readers touch geometry that is
 //   immutable after mount; writers mutate only the free-count fields of the
 //   cached sb/GDT, which no read path consumes; and every on-disk metadata
 //   update is a whole-block RMW serialized at the block driver (NVMe
@@ -133,6 +134,7 @@ static uint32_t ext2_indirect_entry(vfs_filesystem_t *fs, ext2_fs_t *e,
 
 void ext2_bmap_cache_init(ext2_bmap_cache_t *c)
 {
+	c->failed = false;
 	for (int i = 0; i < EXT2_BMAP_LEVELS; i++)
 	{
 		c->buf[i]  = NULL;           // allocated LAZILY — see _entry_at below
@@ -151,8 +153,7 @@ void ext2_bmap_cache_free(ext2_bmap_cache_t *c)
 }
 
 // One entry out of one pointer block, through the cursor's slot for `level`.
-// Falls back to the allocate-read-free path when there is no cursor (every
-// pre-existing caller) or when that level's buffer could not be allocated.
+// Uncached callers use the single-entry path.
 static uint32_t ext2_indirect_entry_at(vfs_filesystem_t *fs, ext2_fs_t *e,
                                        ext2_bmap_cache_t *c, int level,
                                        uint32_t ind_block, uint32_t idx)
@@ -176,8 +177,10 @@ static uint32_t ext2_indirect_entry_at(vfs_filesystem_t *fs, ext2_fs_t *e,
 		c->buf[level]  = kmalloc(e->block_size);
 		c->held[level] = 0;
 		if (c->buf[level] == NULL)
-			return ext2_indirect_entry(fs, e, ind_block, idx);   // short on
-			                             // memory: slow again, never broken
+		{
+			c->failed = true;
+			return 0;
+		}
 	}
 
 	if (c->held[level] != ind_block)
@@ -186,7 +189,10 @@ static uint32_t ext2_indirect_entry_at(vfs_filesystem_t *fs, ext2_fs_t *e,
 		// claiming to hold a block whose contents are now anybody's guess.
 		c->held[level] = 0;
 		if (ext2_read_fs_block(fs, e, ind_block, c->buf[level]) != 0)
+		{
+			c->failed = true;
 			return 0;
+		}
 		c->held[level] = ind_block;
 	}
 
@@ -198,8 +204,7 @@ static uint32_t ext2_indirect_entry_at(vfs_filesystem_t *fs, ext2_fs_t *e,
 // of indirection — IS the classic UNIX inode, unchanged since the 70s.
 // (Its allocating twin, ext2_bmap_alloc, lives in ext2_write.c.)
 //
-// `c` may be NULL, and ext2_bmap below passes exactly that — so the six
-// callers that predate the cursor keep their old behavior to the byte.
+// Pass a cursor when the caller needs to distinguish holes from errors.
 uint32_t ext2_bmap_cached(vfs_filesystem_t *fs, ext2_fs_t *e,
                           const ext2_inode_t *ino, uint32_t fblock,
                           ext2_bmap_cache_t *c)
@@ -245,34 +250,38 @@ uint32_t ext2_bmap(vfs_filesystem_t *fs, ext2_fs_t *e,
 // ── Path resolution ─────────────────────────────────────────────────────────
 
 // Find `name` (of length `len`) in the directory `dir_ino` describes.
-// Returns the child's inode number, or 0. Linear scan of the directory's
+// A successful miss yields inode zero. Linear scan of the directory's
 // data blocks — dir_index (hash trees) is a COMPAT feature layered over this
 // exact format, so linear works on any ext2 (we also pin ^dir_index on the
 // test image to keep the layout at its canonical simplest).
-uint32_t ext2_dir_find(vfs_filesystem_t *fs, ext2_fs_t *e,
+bool ext2_dir_lookup(vfs_filesystem_t *fs, ext2_fs_t *e,
                        const ext2_inode_t *dir_ino,
-                       const char *name, uint32_t len)
+                       const char *name, uint32_t len, uint32_t *ino)
 {
 	uint32_t found = 0;
 	uint8_t *buf = kmalloc(e->block_size);
-	if (buf == NULL)
-		return 0;
-
+	if (!buf) return false;
+	ext2_bmap_cache_t cursor;
+	ext2_bmap_cache_init(&cursor);
+	bool ok = false;
 	uint32_t dir_size = dir_ino->i_size;
-	for (uint32_t off = 0; off < dir_size && !found; off += e->block_size)
+	for (uint64_t off = 0; off < dir_size && !found; off += e->block_size)
 	{
-		uint32_t disk_block = ext2_bmap(fs, e, dir_ino, off / e->block_size);
+		uint32_t disk_block = ext2_bmap_cached(fs, e, dir_ino, off / e->block_size, &cursor);
+		if (cursor.failed) goto out;
 		if (disk_block == 0)
 			continue;   // hole in a directory: legal, just empty
 		if (ext2_read_fs_block(fs, e, disk_block, buf) != 0)
-			break;
+			goto out;
 
 		uint32_t pos = 0;
 		while (pos < e->block_size)
 		{
+			if (e->block_size - pos < 8) goto out;
 			ext2_dir_entry_2_t *de = (ext2_dir_entry_2_t *)(buf + pos);
-			if (de->rec_len == 0)
-				break;   // corrupt block — stop rather than loop forever
+			if (de->rec_len < 8 || de->rec_len % 4 || de->rec_len > e->block_size - pos ||
+			    de->name_len > de->rec_len - 8)
+				goto out;
 			if (de->inode != 0 && de->name_len == len &&
 			    memcmp(de->name, name, len) == 0)
 			{
@@ -282,8 +291,20 @@ uint32_t ext2_dir_find(vfs_filesystem_t *fs, ext2_fs_t *e,
 			pos += de->rec_len;
 		}
 	}
+	*ino = found;
+	ok = true;
+out:
+	ext2_bmap_cache_free(&cursor);
 	kfree(buf);
-	return found;
+	return ok;
+}
+
+uint32_t ext2_dir_find(vfs_filesystem_t *fs, ext2_fs_t *e,
+                       const ext2_inode_t *dir_ino,
+                       const char *name, uint32_t len)
+{
+	uint32_t ino;
+	return ext2_dir_lookup(fs, e, dir_ino, name, len, &ino) ? ino : 0;
 }
 
 // Walk an absolute path from the root inode (2 — inode numbering starts at
@@ -337,6 +358,11 @@ bool ext2_openref_register(ext2_fs_t *e, uint32_t ino)
 	{
 		if (e->open_refs[i].ino == ino)
 		{
+			if (e->open_refs[i].lease_parent)
+			{
+				spinlock_release_irqrestore(&e->open_lock, flags);
+				return false;
+			}
 			e->open_refs[i].count++;
 			spinlock_release_irqrestore(&e->open_lock, flags);
 			return true;
@@ -421,6 +447,7 @@ bool ext2_openref_unregister(ext2_fs_t *e, uint32_t ino)
 			if (--e->open_refs[i].count == 0)
 			{
 				e->open_refs[i].ino = 0;
+				e->open_refs[i].lease_parent = 0;
 				last = true;
 			}
 			break;
@@ -453,8 +480,9 @@ uint32_t ext2_openref_count(ext2_fs_t *e, uint32_t ino)
 void ext2_open_handle_init(vfs_file_t **out, vfs_file_t *file,
                            ext2_handle_t *h, const char *path,
                            vfs_filesystem_t *vfs_fs, uint32_t ino,
-                           const ext2_inode_t *inode)
+                           const ext2_inode_t *inode, bool leased)
 {
+	h->leased = leased;
 	h->inode = *inode;
 	h->ino = ino;
 	h->pos = 0;
@@ -512,7 +540,7 @@ int ext2_open_existing(vfs_file_t **vfs_file, const char *path,
 		return -1;
 	}
 
-	ext2_open_handle_init(vfs_file, *vfs_file, h, path, vfs_fs, ino, &node);
+	ext2_open_handle_init(vfs_file, *vfs_file, h, path, vfs_fs, ino, &node, false);
 	return 0;
 }
 
@@ -527,14 +555,14 @@ static int ext2_open(vfs_file_t **vfs_file, const char *path, const char *mode,
 	return ext2_open_existing(vfs_file, path, vfs_fs);
 }
 
-static int ext2_read(vfs_file_t *vfs_file, void *buffer, size_t size)
+static int ext2_read_body(vfs_file_t *vfs_file, void *buffer, size_t size)
 {
 	ext2_handle_t *h = (ext2_handle_t *)vfs_file->handle;
 	vfs_filesystem_t *fs = (vfs_filesystem_t *)vfs_file->owner;
 	ext2_fs_t *e = (ext2_fs_t *)fs->fs_specific;
 
-	if (h->pos >= h->size)
-		return 0;   // end of file — 0, exactly like every other read in os64
+	if (!size || h->pos >= h->size)
+		return 0;
 	if (size > h->size - h->pos)
 		size = h->size - h->pos;
 
@@ -560,6 +588,10 @@ static int ext2_read(vfs_file_t *vfs_file, void *buffer, size_t size)
 			chunk = size - done;
 
 		uint32_t disk_block = ext2_bmap_cached(fs, e, &h->inode, fblock, &bmc);
+		// The cursor already advanced over completed chunks. Report those
+		// bytes on a map or data error so a retry starts at the failed block.
+		if (bmc.failed)
+			break;
 		if (disk_block == 0)
 		{
 			// A hole: unwritten space inside the file's extent reads as
@@ -569,11 +601,7 @@ static int ext2_read(vfs_file_t *vfs_file, void *buffer, size_t size)
 		else
 		{
 			if (ext2_read_fs_block(fs, e, disk_block, scratch) != 0)
-			{
-				ext2_bmap_cache_free(&bmc);
-				kfree(scratch);
-				return done ? (int)done : -1;
-			}
+				break;
 			memcpy((uint8_t *)buffer + done, scratch + in_block, chunk);
 		}
 		done += chunk;
@@ -581,10 +609,22 @@ static int ext2_read(vfs_file_t *vfs_file, void *buffer, size_t size)
 	}
 	ext2_bmap_cache_free(&bmc);
 	kfree(scratch);
-	return (int)done;
+	return done ? (int)done : -1;
 }
 
-static int ext2_seek(vfs_file_t *vfs_file, long offset, int whence)
+static int ext2_read(vfs_file_t *file, void *buffer, size_t size)
+{
+	ext2_handle_t *h = file->handle;
+	if (!h->leased) return ext2_read_body(file, buffer, size);
+	vfs_filesystem_t *fs = file->owner;
+	ext2_fs_t *e = fs->fs_specific;
+	uint64_t flags = spinlock_acquire_irqsave(&e->write_lock);
+	int rc = ext2_read_body(file, buffer, size);
+	spinlock_release_irqrestore(&e->write_lock, flags);
+	return rc;
+}
+
+static int ext2_seek_body(vfs_file_t *vfs_file, long offset, int whence)
 {
 	ext2_handle_t *h = (ext2_handle_t *)vfs_file->handle;
 	int64_t base;
@@ -610,6 +650,18 @@ static int ext2_seek(vfs_file_t *vfs_file, long offset, int whence)
 		return -1;
 	h->pos = (uint64_t)target;   // past-end is legal; reads there return 0
 	return 0;
+}
+
+static int ext2_seek(vfs_file_t *file, long offset, int whence)
+{
+	ext2_handle_t *h = file->handle;
+	if (!h->leased) return ext2_seek_body(file, offset, whence);
+	vfs_filesystem_t *fs = file->owner;
+	ext2_fs_t *e = fs->fs_specific;
+	uint64_t flags = spinlock_acquire_irqsave(&e->write_lock);
+	int rc = ext2_seek_body(file, offset, whence);
+	spinlock_release_irqrestore(&e->write_lock, flags);
+	return rc;
 }
 
 static int64_t ext2_tell(vfs_file_t *vfs_file)
@@ -870,6 +922,7 @@ int ext2_initialize_filesystem(vfs_filesystem_t *fs)
 		printd(DEBUG_VFS, "ext2: unknown ro_compat features 0x%08x — mounting READ-ONLY (writes stripped)\n",
 		       ro_compat);
 		fs->fops->write   = NULL;
+		fs->fops->truncate = NULL;
 		fs->fops->sync    = NULL;
 		fs->fops->rm      = NULL;
 		fs->fops->rename  = NULL;
