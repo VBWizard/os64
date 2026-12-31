@@ -21,7 +21,7 @@ flags = ['-std=c11', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
 queue = (root / 'kernel/src/gui/event_queue.c').read_text()
 header = (root / 'kernel/include/gui/event_queue.h').read_text()
 mutations = {
-    'legacy_empty_ring_priority': ('if (q->doorbell_pending && q->head == q->tail && !q->placement_pending)', 'if (false)'),
+    'legacy_empty_ring_priority': ('if (q->doorbell_pending && q->head == q->tail && !q->close_pending && !q->placement_pending)', 'if (false)'),
     'snapshot_overwrite': ('q->placement.placement.changed |= mask;', 'q->placement = *ev;'),
     'stale_mask': ('q->placement = (input_event_t){0};', '/* mutant: retain previous mask */'),
     'placement_starves_ring': ('q->placement_pending = false;\n        q->service_next = 2;',
@@ -29,7 +29,7 @@ mutations = {
     'doorbell_starves_placement': ('&& !q->placement_pending)', ')'),
     'appearance_loses_priority': ('if (q->appearance_pending) {', 'if (q->appearance_pending && !q->doorbell_pending) {'),
     'pointer_precedes_drain': ('unsigned source = 3;', 'if (q->pointer_pending) { *out=q->pointer; q->pointer_pending=false; return true; }\n    unsigned source = 3;'),
-    'loss_starves_control': ('!q->lost_yield_control || q->head == q->tail', 'q->lost_pending || q->head == q->tail'),
+    'loss_starves_control': ('!q->lost_yield_control || !control', 'q->lost_pending || !control'),
 }
 names = ['queue', 'placement', *mutations, 'pending_omits_placement']
 if not args.run_only:

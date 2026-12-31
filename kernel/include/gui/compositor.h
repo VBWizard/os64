@@ -109,6 +109,10 @@ void gui_emergency_disable(void);
 struct window;
 void gui_grab_release(const struct window *w);
 
+// End parent gestures before a modal child takes input. Keep release
+// ownership and let pointer reconciliation report the hover transition.
+void gui_block_parent(const struct window *w);
+
 // Cancel controls for w (NULL selects the current control gesture), clear
 // their visual state, and retain consumed edges until release. kGuiLock held.
 void gui_cancel_decoration(const struct window *w);

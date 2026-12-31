@@ -67,6 +67,10 @@
 // One primary window per executable name. A repeat launch requests activation
 // of the existing primary and returns OS64_GUI_ERR_BUSY.
 #define OS64_GUI_CREATE_PRIMARY (1ull << 36)
+// A decorated modal child supplies a same-task owner handle. It shares
+// the parent's pin, minimization and switcher entry. Background questions
+// open immediately above their parent without taking focus.
+#define OS64_GUI_CREATE_MODAL (1ull << 37)
 // An owned popup is born and focused atomically only while this same-task
 // parent remains focused. Zero retains unowned creation behavior. Owner bits
 // are create-only; readback flags do not contain them. START_UNFOCUSED with
@@ -75,6 +79,11 @@
 #define OS64_GUI_CREATE_OWNER_MASK (0xffffull << OS64_GUI_CREATE_OWNER_SHIFT)
 #define OS64_GUI_WINDOW_TITLE_UTF8 (1u << 8) // W1 title text; legacy titles remain Latin-1
 #define OS64_GUI_WINDOW_HAS_SETTINGS (1u << 9) // opt in to the Settings titlebar action
+// Independent frame policies. NO_RESIZE blocks interactive sizing while
+// retaining application sizing and automatic layout. NO_MAXIMIZE also
+// excludes maximized birth. Modal ownership does not imply either policy.
+#define OS64_GUI_WINDOW_NO_MAXIMIZE (1u << 11)
+#define OS64_GUI_WINDOW_NO_RESIZE   (1u << 12)
 #define OS64_GUI_WINDOW_START_UNFOCUSED (1u << 1)   // born on top, declines focus
 #define OS64_GUI_WINDOW_PINNED           (1u << 2)   // born in the always-on-top band
 
@@ -195,12 +204,10 @@ static inline void os64_gui_frame_for_content(uint32_t content_w, uint32_t conte
 // event is only the nudge: a queue is 64 deep and drops the newest when
 // full, so an app that trusted the last event it saw could sleep forever.
 #define OS64_GUI_WINDOW_COVERED          (1u << 7)
-// The window covers the screen: no chrome, the screen's size, and over every
-// other window while it or a popup it owns has focus (os64_gui_window_set_
-// full_screen). A LAYER over the state beneath: MAXIMIZED stays set when the
-// window was maximized before, and the frame reported is the live one (the
-// screen), so a program saving its geometry skips on this flag exactly as it
-// skips on MAXIMIZED.
+// os64_gui_window_set_full_screen hides chrome and fills the screen.
+// While the window or its menu or dialog has focus, the family sits above
+// pinned windows. MAXIMIZED retains its previous value. State reports the
+// live screen rectangle, so skip saving geometry while this flag is set.
 #define OS64_GUI_WINDOW_FULL_SCREEN      (1u << 10)
 
 // Where a window IS and what state it is in — the readback half of create.
@@ -274,12 +281,10 @@ typedef struct os64_gui_surface
 // move) and repaint the whole thing: the newly exposed strip holds the
 // window's background color, not your pixels.
 #define OS64_GUI_EVENT_WINDOW_RESIZE     6
-// The user asked this window to close (Alt+F4). A REQUEST: the window is
-// yours, so you decide — save, ask, or just exit. For windows without a popup
-// owner, the next Alt+F4 within five seconds escalates to task-wide SIGTERM.
-// Owned popups receive another close request without escalation, protecting
-// the document in the same task. libui handles the request (os64_ui_t.on_close,
-// else it sets `quit`); a menu controller dismisses the targeted popup.
+// A close request lets the application save, ask or exit. A second
+// Alt+F4 within five seconds can terminate the task. For a modal child
+// this requires a distinct press while the keyboard close remains unread.
+// Owned menus receive repeat requests without escalation.
 #define OS64_GUI_EVENT_WINDOW_CLOSE      7
 // Keyboard focus arrived at (`focus.gained` = 1) or left (0) this window.
 // Focus is what a click, Alt+Tab, or a new window's birth moves — you get
@@ -472,6 +477,16 @@ static inline int64_t os64_gui_window_create_content(const char *title,
         flags | OS64_GUI_CREATE_CONTENT_SIZE | OS64_GUI_WINDOW_TITLE_UTF8);
 }
 
+// Reject out-of-range handles before packing the owner field.
+static inline int64_t os64_gui_modal_create(const char *title, int64_t parent,
+    int32_t x, int32_t y, uint32_t width, uint32_t height, uint64_t flags)
+{
+    if (parent <= 0 || parent > UINT16_MAX || (flags & OS64_GUI_CREATE_OWNER_MASK))
+        return OS64_GUI_ERR_BAD_ARGS;
+    return os64_gui_window_create_content(title, x, y, width, height,
+        flags | OS64_GUI_CREATE_MODAL | ((uint64_t)parent << OS64_GUI_CREATE_OWNER_SHIFT));
+}
+
 // Rename an owned window; its titlebar repaints with the new name. The title
 // crosses as create's does: OS64_GUI_TITLE_MAX bytes with its NUL, an
 // over-long or unreadable one REFUSED (BAD_ARGS) rather than cut, and the
@@ -486,7 +501,7 @@ static inline int64_t os64_gui_window_set_title(int64_t handle, const char *titl
                                   (uint64_t)handle, (uint64_t)title, flags);
 }
 
-// BUSY leaves the window intact while it has owned popup children.
+// BUSY leaves the window intact while it owns a menu or modal child.
 static inline int64_t os64_gui_window_destroy(int64_t handle)
 {
     return (int64_t)os64_syscall2(SYSCALL_GUI_WINDOW_DESTROY,
@@ -580,11 +595,13 @@ static inline int64_t os64_gui_window_get_state(int64_t handle,
                                   (uint64_t)handle, (uint64_t)out);
 }
 
-// Restore and focus an owned ordinary window, within its stacking band.
+// Restore and focus within the stacking band. A request on either
+// member of a modal pair restores both and focuses the question.
 static inline int64_t os64_gui_window_focus(int64_t handle)
 { return (int64_t)os64_syscall1(SYSCALL_GUI_WINDOW_FOCUS, (uint64_t)handle); }
 
-// Change the stacking band of an owned ordinary window without taking focus.
+// Change the stacking band without taking focus. A modal child shares
+// the parent's pin. Either handle changes it for the pair.
 // Uses the same state as the frame pin and Ctrl+Alt+P. Desktop and popup
 // windows are refused. Returns 0, or a negative OS64_GUI_ERR_* without change.
 static inline int64_t os64_gui_window_set_pinned(int64_t handle,bool pinned)
@@ -598,6 +615,7 @@ static inline int64_t os64_gui_window_set_pinned(int64_t handle,bool pinned)
 #define OS64_GUI_CORNER_ATTENTION 2u
 #define OS64_GUI_CORNER_RETURN_FOCUS 4u
 // Anchor an owned window and apply its switcher and attention preferences.
+// Placement during a modal decision is refused for either member.
 // Returns 1 with another application in focused fullscreen, 0 otherwise.
 // OS64_GUI_CORNER_ATTENTION requests a bounded primary indicator during a pending alarm.
 // OS64_GUI_CORNER_RETURN_FOCUS alone restores the most recent other application and ignores the insets.
@@ -605,7 +623,9 @@ static inline int64_t os64_gui_corner_place(int64_t h, unsigned options, unsigne
 { return (int64_t)os64_syscall4(SYSCALL_GUI_CORNER_PLACE, h, options, right, top); }
 
 // Put an owned ordinary window over the whole screen, or bring it back.
-//   - Entering is refused for a desktop or popup window (BAD_ARGS); when
+//   - Entering is refused for a desktop, popup or either member of a
+//     modal pair (BAD_ARGS). An existing full-screen parent can leave.
+//     Entry also fails when
 //     neither the window nor a popup it owns has focus, or a text terminal
 //     holds the screen (NOT_FOCUSED); and when the screen is smaller than
 //     the window's minimum or larger than its reservation (SCREEN_FIT).
@@ -620,8 +640,8 @@ static inline int64_t os64_gui_corner_place(int64_t h, unsigned options, unsigne
 //     rectangle publishes no pixels.)
 //   - Losing focus to another program does not leave full screen: the
 //     window drops beneath the one that took focus and comes back over
-//     everything when it has focus again. Ctrl+Alt+F does the same as this
-//     call for the focused window, and is the window manager's: no program
+//     ordinary and pinned windows when focused. Ctrl+Alt+F acts like this
+//     call for the focused document. The window manager consumes it. No program
 //     sees it.
 // Asking for the state the window is already in succeeds and changes nothing.
 static inline int64_t os64_gui_window_set_full_screen(int64_t handle, bool on)

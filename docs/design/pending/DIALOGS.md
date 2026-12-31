@@ -1,6 +1,6 @@
 # Window-modal dialogs and frame controls
 
-**S.4.2a · Design for review** · [Tracker](SQLITE.md) · [Message box API](../../MESSAGE_BOX.md)
+**S.4.2a · Implementation in #1103** · [Tracker](SQLITE.md) · [Message box API](../../MESSAGE_BOX.md)
 
 A prompt must stay above the window asking the question. Switching to a
 different document or application must still work. Whether a window can
@@ -8,7 +8,7 @@ be maximized is a separate choice. A file picker benefits from more space
 even when it blocks its parent. A short confirmation needs room for its
 text and buttons.
 
-This proposal covers the window manager, the GUI ABI and the libos64
+This slice covers the window manager, the GUI ABI and the libos64
 message box in one PR. The [file picker](#file-picker-follow-up) has a
 separate migration. Quarry still owns decisions about shared documents
 and connections.
@@ -27,7 +27,7 @@ the event and requests focus for the child. By then the parent may have
 been painted in front. A focus callback in the toolkit would still arrive
 too late. Both paths need the same decision before the first raise.
 
-## Proposed behavior
+## Behavior
 
 | User action while a message box is open | Result |
 |---|---|
@@ -101,7 +101,7 @@ The **focus root** is the document window reached by following popup and
 modal owner IDs. The **input target** for a blocked document is its prompt.
 Keep menu-specific checks on the popup link. A menu opened by a prompt can
 still be dismissed back to that prompt. The table maps the readers in
-`kernel/src/gui` to the proposed rules.
+`kernel/src/gui` to the ownership rules.
 
 | Reader | Follow the modal link? |
 |---|---|
@@ -169,8 +169,8 @@ commands have drained. Handle parent events before menus and shortcuts.
 | ACTIVATE | Request focus on the parent once. The kernel restores and activates the pair. A repeat launch is an explicit request. |
 | Paint, resize, appearance, input loss, focus, worker and other lifecycle events | Continue normal dispatch. |
 
-Copy the first reply and act once after successful close. Update
-`ui_message_box.h` and the user guide with this contract when it ships.
+Callers copy the first reply and act once after successful close. See the
+[message box guide](../../MESSAGE_BOX.md) for the dispatcher contract.
 
 ## Stalled prompts
 
@@ -255,3 +255,20 @@ while keeping its own resize and maximize controls.
   last choice persists after close. Minimize and restore, close while
   another app is active and try a maximized parent. Verify unrelated
   windows, menus and the file picker retain their behavior.
+
+## Verification in #1103
+
+The `window_modal` late kernel test exercises admission, background and
+minimized parents, focus, switcher membership, pin ownership and teardown.
+The host suites cover queue ordering across ring wrap, close recovery,
+dispatcher routing, frame filtering, placement and sizing.
+
+During a QEMU run, temporary focus and composition checks observed no
+blocked parent taking focus or covering its prompt across 130 composition
+checks. Holding Alt+F4 canceled the prompt and left the examples window
+open. Two separate presses ended `/tests/msgbox --stall`. A separate
+desktop run exercised the full-screen override with a pinned clock.
+A temporary primary-window fixture placed a sibling in front, then
+requested a duplicate primary. Creation returned BUSY, the original
+pair came forward and Enter canceled the question.
+The desktop section above remains the hardware acceptance checklist.

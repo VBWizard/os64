@@ -5,7 +5,7 @@
 // A modal window registers its link as its event target. Its dispatcher
 // entry owns the lifetime of the gate, including a refused destruction.
 typedef struct {
-    int64_t parent, child;
+    int64_t parent;
     bool needs_drain;
     void (*event)(void *, const os64_gui_event_t *);
     void *user;

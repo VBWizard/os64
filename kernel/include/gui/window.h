@@ -64,6 +64,8 @@
 // a boot that starts nothing.
 #define GUI_WINDOW_START_UNFOCUSED (1u << 1)
 // Title bytes use the shared Western UTF-8 profile instead of legacy Latin-1.
+#define GUI_WINDOW_NO_MAXIMIZE (1u << 11)
+#define GUI_WINDOW_NO_RESIZE   (1u << 12)
 #define GUI_WINDOW_TITLE_UTF8 (1u << 8)
 #define GUI_WINDOW_HAS_SETTINGS (1u << 9) // opt in to the Settings titlebar action
 // PIN ON TOP (2026-08-23): the window lives in the upper band of the z-list
@@ -132,8 +134,8 @@
 // nobody; the COVERED/UNCOVERED events announce each flip.
 #define GUI_WINDOW_COVERED         (1u << 7)
 // FULL SCREEN: the frame is the screen and there is no chrome at all (the
-// insets answer 0, as for the desktop), and while the window or a popup it
-// owns has focus it ranks above every band (band_of's 3). It is a LAYER over
+// insets answer 0, as for the desktop). Its focused family, including
+// menus and dialogs, occupies band 3 below attention alerts. It is a LAYER over
 // the state beneath, not a replacement for it: MAXIMIZED stays as it was,
 // fullFrom holds the frame to go back to, maximize, the decoration toggle,
 // wm_move and the chord's move and resize gestures decline until the
@@ -164,15 +166,15 @@
 _Static_assert((GUI_WINDOW_NO_DECORATIONS ^ GUI_WINDOW_START_UNFOCUSED ^ GUI_WINDOW_PINNED ^
                 GUI_WINDOW_MAXIMIZED ^ GUI_WINDOW_MINIMIZED ^ GUI_WINDOW_DESKTOP ^
                 GUI_WINDOW_COVERED ^ GUI_WINDOW_POPUP ^ GUI_WINDOW_TITLE_UTF8 ^ GUI_WINDOW_HAS_SETTINGS ^
-                GUI_WINDOW_FULL_SCREEN) ==
+                GUI_WINDOW_FULL_SCREEN ^ GUI_WINDOW_NO_MAXIMIZE ^ GUI_WINDOW_NO_RESIZE) ==
                (GUI_WINDOW_NO_DECORATIONS | GUI_WINDOW_START_UNFOCUSED | GUI_WINDOW_PINNED |
                 GUI_WINDOW_MAXIMIZED | GUI_WINDOW_MINIMIZED | GUI_WINDOW_DESKTOP |
                 GUI_WINDOW_COVERED | GUI_WINDOW_POPUP | GUI_WINDOW_TITLE_UTF8 | GUI_WINDOW_HAS_SETTINGS |
-                GUI_WINDOW_FULL_SCREEN),
+                GUI_WINDOW_FULL_SCREEN | GUI_WINDOW_NO_MAXIMIZE | GUI_WINDOW_NO_RESIZE),
                "two window flags share a bit");
 
-// Alt+F4 twice within this long (5s) on a window without a popup owner
-// escalates to task-wide SIGTERM. Owned popups repeat the close request.
+// Alt+F4 escalation interval. Owned menus are exempt. Dialogs require
+// a distinct press with an unread keyboard close on the same prompt.
 #define GUI_CLOSE_ESCALATE_TICKS   (5 * TICKS_PER_SECOND)
 
 // Compiled fallback palette for plain window chrome.
@@ -224,7 +226,8 @@ typedef struct window
     bool      front_moving;
 
     // When Alt+F4 last asked this window to close (kTicksSinceStart), 0 if
-    // not armed. Owned popups leave this unarmed. For other windows a second
+    // not armed. Owned popups leave this unarmed. Modal children track an
+    // unread keyboard request in their event queue. For ordinary windows a second
     // ask within GUI_CLOSE_ESCALATE_TICKS escalates to task-wide SIGTERM — see
     // INPUT_EVENT_WINDOW_CLOSE in input.h for why the first one is only a
     // request.
@@ -243,7 +246,8 @@ typedef struct window
     // to the same task as the one losing it. A kernel thread can own a
     // window the same way, and simply never exits to trigger the sweep.
     uint64_t  owner;
-    uint32_t  popup_owner_id; // immutable same-task parent, zero for unowned
+    uint32_t  popup_owner_id; // immediate menu owner, zero for other windows
+    uint32_t  modal_owner_id; // stable same-task document ID, zero for non-dialogs
     uint16_t  client_handle;  // assigned before birth focus notifications
     bool      retiring;      // task sweep excludes doomed focus successors
 
@@ -339,12 +343,15 @@ typedef struct window
 // — who may look a handle up, whose exit collects the window — is
 // gui_client's.
 window_t *wm_create(const char *title, rect_t frame, uint32_t flags, uint64_t owner,
-                    uint16_t client_handle, uint32_t popup_owner_id, bool popup_capacity);
+                    uint16_t client_handle, uint32_t popup_owner_id, bool popup_capacity,
+                    window_t *modal_parent);
 
-// Follow immutable popup links to the owning ordinary/root window.
+// Modal links point to a document. Focus roots follow both menus and dialogs.
+window_t *wm_modal_child(const window_t *parent);
+bool wm_is_pinned(const window_t *w);
 window_t *wm_focus_root(window_t *w);
 
-// Unlink/free and conditionally return focus to the popup parent. The client
+// Unlink/free and conditionally return focus to the immediate owner. The client
 // API enforces child-first destruction. Damages the vacated area.
 void wm_destroy(window_t *w);
 
@@ -364,10 +371,10 @@ void wm_move(window_t *w, int32_t x, int32_t y);
 // to GUI_WINDOW_TITLE_MAX as wm_create cuts it. A no-op when neither changes.
 void wm_set_title(window_t *w, const char *title, bool utf8);
 
-// Pin (or unpin) a window — see GUI_WINDOW_PINNED. Re-places it at the top
-// of its new band and damages its frame. A no-op if already in that state.
 void wm_corner_return_focus(window_t *w);
 void wm_corner_policy(window_t *w, bool skip, bool attention);
+// Pin either member through the document's bit. Reposition both frames
+// unless full screen determines their band.
 void wm_set_pinned(window_t *w, bool pinned);
 
 // The capacity rule, in ONE place because two allocators must agree on it:
@@ -428,12 +435,14 @@ window_t *wm_focused(void);
 uint64_t wm_focus_owner(void);
 
 // Snapshot up to max eligible ids, most recently focused first. Excludes
-// the desktop, popups and windows opting out of the switcher. Alt+Tab
+// the desktop, popups, modal children and opted-out windows. Alt+Tab
 // walks the snapshot without disturbing focus or recency until commit.
 size_t wm_recency_ids(uint32_t *ids, size_t max);
 #define ALTTAB_RING_MAX 16   // the most a snapshot holds; the cycle covers the top sixteen
 
-// Deliver an event and wake its waiter; event_queue.h defines overflow policy.
+// Return true if this distinct Alt+F4 press requests task termination.
+bool wm_modal_close(window_t *w, uint64_t tick);
+// Deliver an event and wake its waiter. event_queue.h defines overflow policy.
 void wm_deliver_event(window_t *w, const input_event_t *ev);
 // Caller holds kGuiLock through publication and this broadcast.
 void wm_appearance_changed(uint64_t generation);
@@ -552,7 +561,7 @@ void wm_set_minimized(window_t *w, bool minimized);
 
 // Enter or leave full screen (GUI_WINDOW_FULL_SCREEN), the one door for the
 // client call and Ctrl+Alt+F. Entering asks that the window is ordinary
-// (not the desktop, not a popup), that it or a popup it owns has focus and
+// and outside a modal pair, that it or a popup it owns has focus and
 // the glass is the desktop's, and that the screen fits its minimum and its
 // reservation; leaving always succeeds. Either edge goes through wm_resize
 // (one WINDOW_RESIZE when the size changed), posts the coalesced
@@ -561,7 +570,7 @@ void wm_set_minimized(window_t *w, bool minimized);
 // `by_chord` says who asked, for /sys/gui's counts only.
 typedef enum {
 	WM_FULL_SCREEN_DONE,
-	WM_FULL_SCREEN_DECLINED,    // the desktop or a popup
+	WM_FULL_SCREEN_DECLINED,    // desktop, popup or entry during a modal decision
 	WM_FULL_SCREEN_UNFOCUSED,   // neither it nor its popup has focus, or a text terminal holds the glass
 	WM_FULL_SCREEN_NO_FIT,      // the screen is under its minimum or over its reservation
 } wm_full_screen_result_t;

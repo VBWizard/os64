@@ -138,7 +138,10 @@ bool os64_decor_validate(const void *bytes, size_t length, os64_decor_view_t *ou
 /* Copy a validated header into a full current recipe, inheriting old symbols.
  * Output must be distinct from the borrowed header. Asset offsets stay intact. */
 void os64_decor_header_copy(const os64_decor_header_t *,os64_decor_header_t *);
-/* Remove unsupported settings slots, including their automatic spacing. */
+/* Filter before measuring, painting and hit testing. The shorter form
+ * keeps maximize available for frame previews and ordinary windows. */
+void os64_decor_filter_controls(const os64_decor_header_t *,bool settings,bool maximize,
+                                os64_decor_header_t *);
 void os64_decor_filter(const os64_decor_header_t *,bool settings,os64_decor_header_t *);
 os64_decor_insets_t os64_decor_insets(const os64_decor_header_t *, bool titlebar);
 bool os64_decor_layout(const os64_decor_header_t *, int32_t width, int32_t height,

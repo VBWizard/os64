@@ -518,6 +518,28 @@ static void settings_filter(void)
     os64_decor_layout_t l;
     assert(os64_decor_layout(&shown,600,400,true,&l));
     assert(os64_decor_hit(&shown,&l,l.buttons[3].x,l.buttons[3].y)==OS64_DECOR_SETTINGS);
+    // Move Maximize between two active controls so the test observes
+    // removal, compaction and the new hit targets, including Settings.
+    os64_decor_header_t policy=h;
+    policy.buttons[0].action=OS64_DECOR_MINIMIZE;
+    policy.buttons[1].action=OS64_DECOR_MAXIMIZE;
+    policy.buttons[2].action=OS64_DECOR_CLOSE;
+    for(unsigned mask=0; mask<4; ++mask) {
+        bool settings=(mask&1)!=0, maximize=(mask&2)!=0;
+        os64_decor_filter_controls(&policy,settings,maximize,&shown);
+        assert(shown.button_count==2u+settings+maximize);
+        assert(shown.buttons[0].action==OS64_DECOR_MINIMIZE);
+        assert(shown.buttons[1+maximize].action==OS64_DECOR_CLOSE);
+        if(settings) assert(shown.buttons[shown.button_count-1].action==OS64_DECOR_SETTINGS);
+        assert(os64_decor_layout(&shown,600,400,true,&l));
+        for(unsigned i=0;i<shown.button_count;++i)
+            assert(os64_decor_hit(&shown,&l,l.buttons[i].x,l.buttons[i].y)==shown.buttons[i].action);
+    }
+    policy.button_count=1;
+    policy.buttons[0].action=OS64_DECOR_MAXIMIZE;
+    os64_decor_filter_controls(&policy,true,false,&shown);
+    assert(!shown.button_count && os64_decor_layout(&shown,600,400,true,&l));
+    assert(!os64_decor_hit(&shown,&l,580,8));
     h.buttons[2]=(os64_decor_button_t){OS64_DECOR_SPACER,0,OS64_DECOR_BARE,0};
     os64_decor_filter(&h,false,&hidden);
     assert(hidden.button_count==3 && hidden.buttons[2].action==OS64_DECOR_SPACER);

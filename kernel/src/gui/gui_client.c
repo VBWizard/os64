@@ -30,6 +30,8 @@
 // "a signal cut your wait short" is the system-wide sentinel, not a private
 // GUI code. signals.c pins every signal NUMBER this way; the one error value
 // that crosses subsystems gets the same treatment.
+_Static_assert(GUI_WINDOW_NO_MAXIMIZE == OS64_GUI_WINDOW_NO_MAXIMIZE &&
+               GUI_WINDOW_NO_RESIZE == OS64_GUI_WINDOW_NO_RESIZE, "frame policy ABI");
 _Static_assert(GUI_WINDOW_HAS_SETTINGS == OS64_GUI_WINDOW_HAS_SETTINGS,"settings capability ABI");
 _Static_assert(GUI_ERR_INTERRUPTED == OS64_INTERRUPTED,
                "GUI_ERR_INTERRUPTED must be OS64_INTERRUPTED (os64/signal.h) — one sentinel for every interrupted wait");
@@ -191,6 +193,22 @@ window_t *gui_handle_owned_locked(int64_t handle, int64_t *err)
 	return handle_lookup_owned(handle, err);
 }
 
+// Check before allocating the canvas and again at publication. Modal
+// questions may arrive in the background. Menus require current focus.
+static int64_t owner_admission(window_t *parent, bool modal)
+{
+    if (!modal)
+        return !parent->retiring && wm_focused() == parent ? 0 : GUI_ERR_NOT_FOCUSED;
+    if (parent->retiring || parent->attention || parent->skip_switcher ||
+        (parent->flags & (GUI_WINDOW_DESKTOP | GUI_WINDOW_POPUP)))
+        return GUI_ERR_BAD_ARGS;
+    if (parent->modal_owner_id || wm_modal_child(parent)) return GUI_ERR_BUSY;
+    for (unsigned i=0; i<GUI_MAX_WINDOWS; ++i)
+        if (s_handles[i] && s_handles[i]->popup_owner_id == parent->id)
+            return GUI_ERR_BUSY;
+    return 0;
+}
+
 // Future syscall: SYSCALL_GUI_WINDOW_CREATE (16), user_ptr_mask 0b000001
 // (title string; copied with copy_user_string before reaching here).
 int64_t gui_window_create(const char *title, int32_t x, int32_t y,
@@ -208,7 +226,8 @@ int64_t gui_window_create(const char *title, int32_t x, int32_t y,
 	const uint32_t client_flags = GUI_WINDOW_NO_DECORATIONS |
 	                              GUI_WINDOW_START_UNFOCUSED |
 	                              GUI_WINDOW_PINNED |
-	                              GUI_WINDOW_DESKTOP | GUI_WINDOW_TITLE_UTF8 | GUI_WINDOW_HAS_SETTINGS;
+	                              GUI_WINDOW_DESKTOP | GUI_WINDOW_TITLE_UTF8 | GUI_WINDOW_HAS_SETTINGS |
+                                  GUI_WINDOW_NO_MAXIMIZE | GUI_WINDOW_NO_RESIZE;
 	uint32_t create_flags = (uint32_t)flags & client_flags;
 
 	// DESKTOP AND PINNED ARE A CONTRADICTION, AND IT USED TO RESOLVE BADLY
@@ -232,23 +251,28 @@ int64_t gui_window_create(const char *title, int32_t x, int32_t y,
         (create_flags & (GUI_WINDOW_NO_DECORATIONS | GUI_WINDOW_PINNED)) !=
         (GUI_WINDOW_NO_DECORATIONS | GUI_WINDOW_PINNED)) return GUI_ERR_BAD_ARGS;
     uint16_t parent_handle = (uint16_t)((flags & OS64_GUI_CREATE_OWNER_MASK) >> OS64_GUI_CREATE_OWNER_SHIFT);
+    bool modal = (flags & OS64_GUI_CREATE_MODAL) != 0;
+    if (modal && (!parent_handle || (flags & OS64_GUI_CREATE_PRIMARY) ||
+        (create_flags & (GUI_WINDOW_DESKTOP | GUI_WINDOW_PINNED |
+                         GUI_WINDOW_START_UNFOCUSED | GUI_WINDOW_NO_DECORATIONS))))
+        return GUI_ERR_BAD_ARGS;
     bool start_maximized = (flags & OS64_GUI_CREATE_MAXIMIZED) != 0;
-    if (start_maximized && (parent_handle || popup_capacity ||
+    if (start_maximized && (parent_handle || popup_capacity || (create_flags & GUI_WINDOW_NO_MAXIMIZE) ||
         (create_flags & GUI_WINDOW_DESKTOP) ||
         (create_flags & (GUI_WINDOW_NO_DECORATIONS | GUI_WINDOW_PINNED)) ==
         (GUI_WINDOW_NO_DECORATIONS | GUI_WINDOW_PINNED))) return GUI_ERR_BAD_ARGS;
     uint32_t parent_id = 0;
     int64_t failure = GUI_ERR_NO_RESOURCES;
     if (parent_handle) {
-        if ((create_flags & (GUI_WINDOW_NO_DECORATIONS | GUI_WINDOW_PINNED)) !=
+        if (!modal && ((create_flags & (GUI_WINDOW_NO_DECORATIONS | GUI_WINDOW_PINNED)) !=
             (GUI_WINDOW_NO_DECORATIONS | GUI_WINDOW_PINNED) ||
-            (create_flags & GUI_WINDOW_START_UNFOCUSED)) return GUI_ERR_BAD_ARGS;
+            (create_flags & GUI_WINDOW_START_UNFOCUSED))) return GUI_ERR_BAD_ARGS;
         uint64_t lock = gui_lock(GUI_LOCK_WINDOW);
         int64_t err;
         window_t *parent = handle_lookup_owned(parent_handle, &err);
         if (parent) {
             parent_id = parent->id;
-            err = (wm_focused() == parent && !parent->retiring) ? 0 : GUI_ERR_NOT_FOCUSED;
+            err = owner_admission(parent, modal);
         }
         gui_unlock(lock);
         if (err) return err;
@@ -382,18 +406,23 @@ int64_t gui_window_create(const char *title, int32_t x, int32_t y,
 		goto undo_pivot;
 	}
 
+    window_t *parent = NULL;
     if (parent_handle) {
         int64_t err;
-        window_t *parent = handle_lookup_owned(parent_handle, &err);
-        if (!parent || parent->id != parent_id || parent->retiring || wm_focused() != parent) {
-            failure = !parent ? err : GUI_ERR_NOT_FOCUSED;
+        parent = handle_lookup_owned(parent_handle, &err);
+        if (parent)
+            err = parent->id == parent_id ? owner_admission(parent,modal) :
+                (modal ? GUI_ERR_INVALID_HANDLE : GUI_ERR_NOT_FOCUSED);
+        if (err) {
+            failure = err;
             gui_unlock(irqflags);
             goto undo_pivot;
         }
     }
     // Identity and association precede birth focus delivery in this lock hold.
     window_t *win = wm_create(title, (rect_t){x, y, (int32_t)w, (int32_t)h},
-                              create_flags, gui_current_task_id(), (uint16_t)handle, parent_id, popup_capacity);
+                              create_flags, gui_current_task_id(), (uint16_t)handle,
+                              modal ? 0 : parent_id, popup_capacity, modal ? parent : NULL);
 	if (!win) {
 		gui_unlock(irqflags);
 		goto undo_pivot;
@@ -467,7 +496,8 @@ int64_t gui_window_destroy(int64_t handle)
 		return err;
 	}
     for (unsigned i = 0; i < GUI_MAX_WINDOWS; ++i) {
-        if (s_handles[i] && s_handles[i]->popup_owner_id == win->id) {
+        if (s_handles[i] && (s_handles[i]->popup_owner_id == win->id ||
+                             s_handles[i]->modal_owner_id == win->id)) {
             gui_unlock(irqflags);
             return GUI_ERR_BUSY;
         }
@@ -553,8 +583,10 @@ int64_t gui_window_get_state(int64_t handle, os64_gui_window_state_t *out)
 	                            GUI_WINDOW_DESKTOP |   // the band is state too (Codex #31 rd3): without it a saved-and-recreated desktop came back an ordinary window
 	                            GUI_WINDOW_MAXIMIZED |
 	                            GUI_WINDOW_MINIMIZED |
-	                            GUI_WINDOW_COVERED | GUI_WINDOW_TITLE_UTF8 | GUI_WINDOW_HAS_SETTINGS |   // can anyone see me? — the frame clock's question
+	                            GUI_WINDOW_COVERED | GUI_WINDOW_TITLE_UTF8 | GUI_WINDOW_HAS_SETTINGS |
+                                GUI_WINDOW_NO_MAXIMIZE | GUI_WINDOW_NO_RESIZE |
 	                            GUI_WINDOW_FULL_SCREEN);   // a layer over the rest: the frame above is the live one, the screen
+	if (wm_is_pinned(win)) out->flags |= GUI_WINDOW_PINNED;
 	gui_unlock(irqflags);
 	return 0;
 }
@@ -590,7 +622,7 @@ int64_t gui_corner_place(int64_t handle, uint64_t options, uint64_t right, uint6
 	if (w) {
 		if (options == OS64_GUI_CORNER_RETURN_FOCUS)
 			wm_corner_return_focus(w);
-		else if (right > kFrameBuffer.width || top > kFrameBuffer.height ||
+		else if (w->modal_owner_id || wm_modal_child(w) || right > kFrameBuffer.width || top > kFrameBuffer.height ||
 		    (w->flags & (GUI_WINDOW_DESKTOP | GUI_WINDOW_FULL_SCREEN | GUI_WINDOW_POPUP)))
 			err = GUI_ERR_BAD_ARGS;
 		else {

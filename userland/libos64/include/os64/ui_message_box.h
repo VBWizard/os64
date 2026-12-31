@@ -35,9 +35,9 @@ typedef struct {
 } os64_ui_message_options_t;
 
 // UI thread, between dispatcher turns. Start with *box = NULL, a registered
-// parent and no active parent menu. Opening blocks the parent's input and
-// close commands through this dispatcher. Its lifecycle events and sibling
-// windows continue. This is application modality, not a WM ownership lock.
+// parent and no active parent menu. The WM keeps the box above its parent
+// and redirects parent activation to the box. The dispatcher drains stale
+// parent commands. Lifecycle events and sibling windows continue.
 // Read the result after each turn. Escape and window close use cancel.
 // Close before acting on a result or destroying the parent. If an open
 // into an empty slot fails and leaves a box, it needs cleanup. Retain the

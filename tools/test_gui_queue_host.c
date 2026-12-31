@@ -2,9 +2,49 @@
 #include <assert.h>
 #include <stdio.h>
 #include "gui/event_queue.h"
+static void modal_close(unsigned offset)
+{
+    gui_event_queue_t q={.head=offset,.tail=offset};
+    input_event_t out, key={.type=INPUT_EVENT_KEY_DOWN}, pin={.type=INPUT_EVENT_WINDOW_PIN_CHANGED};
+    assert(gui_event_queue_push(&q,&key));
+    assert(!gui_event_queue_modal_close(&q,100,50));
+    assert(gui_event_queue_pending(&q) && q.close_armed);
+    assert(gui_event_queue_push(&q,&pin));
+    assert(gui_event_queue_pop(&q,&out) && out.type==key.type);
+    assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_WINDOW_CLOSE && out.tick==100);
+    assert(!q.close_armed && !q.close_pending);
+    assert(gui_event_queue_pop(&q,&out) && out.type==pin.type);
+    assert(!gui_event_queue_modal_close(&q,110,50));
+    assert(!gui_event_queue_modal_close(&q,161,50));
+    assert(gui_event_queue_modal_close(&q,211,50));
+    assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_WINDOW_CLOSE);
+    assert(!gui_event_queue_pending(&q));
+
+    // A focus eviction and then loss compaction delete records on both
+    // sides of the pending close. The retained pins still bracket it.
+    assert(gui_event_queue_push(&q,&key));
+    assert(gui_event_queue_push(&q,&pin));
+    assert(gui_event_queue_push(&q,&key));
+    assert(!gui_event_queue_modal_close(&q,300,50));
+    assert(gui_event_queue_push(&q,&pin));
+    for(unsigned i=4;i<GUI_WINDOW_EVENTS_MAX-1;++i) assert(gui_event_queue_push(&q,&key));
+    assert(gui_event_queue_push(&q,&(input_event_t){.type=INPUT_EVENT_WINDOW_FOCUS})==2);
+    assert(!q.close_armed && q.close_pending);
+    assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_INPUT_LOST);
+    assert(gui_event_queue_pop(&q,&out) && out.type==pin.type);
+    assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_WINDOW_CLOSE);
+    assert(gui_event_queue_pop(&q,&out) && out.type==pin.type);
+    assert(gui_event_queue_pop(&q,&out) && out.type==INPUT_EVENT_WINDOW_FOCUS);
+    assert(!gui_event_queue_pending(&q));
+    for(unsigned i=0;i<GUI_WINDOW_EVENTS_MAX-1;++i) assert(gui_event_queue_push(&q,&key));
+    assert(!gui_event_queue_modal_close(&q,500,50));
+    assert(gui_event_queue_modal_close(&q,501,50));
+}
+
 int main(void)
 {
     for(unsigned offset=0;offset<GUI_WINDOW_EVENTS_MAX;++offset){
+        modal_close(offset);
         gui_event_queue_t q={.head=offset,.tail=offset};input_event_t out;
         input_event_t pin={.type=INPUT_EVENT_WINDOW_PIN_CHANGED};
         // Dropped pin hints report input loss; retained hints survive gesture

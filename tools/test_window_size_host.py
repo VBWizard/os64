@@ -36,7 +36,9 @@ header=r'''
 typedef os64_gui_rect_t rect_t;
 typedef os64_gui_surface_t surface_t;
 typedef os64_gui_event_t input_event_t;
-typedef struct {unsigned flags,id;rect_t frame,restoreFrame,fullFrom;uint32_t min_content_w,min_content_h,canvas_cap_w,canvas_cap_h;surface_t content,canvas;} window_t;
+typedef struct {unsigned flags,id;rect_t frame,restoreFrame,fullFrom;uint32_t min_content_w,min_content_h,canvas_cap_w,canvas_cap_h;surface_t content,canvas;bool attention,skip_switcher;} window_t;
+static void wm_corner_policy(window_t *w,bool skip,bool attention)
+{w->skip_switcher=skip;w->attention=attention;}
 static struct {uint32_t width,height;} kFrameBuffer={800,600};
 static uint64_t kTicksSinceStart;
 static window_t window;

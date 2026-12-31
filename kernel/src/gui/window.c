@@ -45,12 +45,21 @@ static uint32_t s_next_id = 1;
 
 static os64_decor_view_t s_decoration;
 
+// Removing the last button can change both height and minimum width.
+// Measure, hit test and paint from the same filtered recipe.
+static void window_recipe(const os64_decor_header_t *recipe, uint32_t flags,
+                          os64_decor_header_t *out)
+{
+    os64_decor_filter_controls(recipe, (flags & GUI_WINDOW_HAS_SETTINGS) != 0,
+                               !(flags & GUI_WINDOW_NO_MAXIMIZE), out);
+}
+
 static uint32_t decoration_min_width(const os64_decor_view_t *v,uint32_t flags)
 {
     if(!wm_has_titlebar(flags))return 0;
     if(!v->header)return flags & GUI_WINDOW_HAS_SETTINGS ? 64 : 0;
     os64_decor_header_t h;
-    os64_decor_filter(v->header,(flags & GUI_WINDOW_HAS_SETTINGS)!=0,&h);
+    window_recipe(v->header,flags,&h);
     return os64_decor_min_width(&h);
 }
 static rect_t fallback_settings(const window_t *w)
@@ -64,7 +73,7 @@ static os64_decor_insets_t decoration_insets(const os64_decor_view_t *v, uint32_
 	if (flags & GUI_WINDOW_NO_DECORATIONS) return (os64_decor_insets_t){1,1,1,1};
 	if (v->header) {
         os64_decor_header_t h;
-        os64_decor_filter(v->header,(flags & GUI_WINDOW_HAS_SETTINGS)!=0,&h);
+        window_recipe(v->header,flags,&h);
         return os64_decor_insets(&h,true);
     }
 	return (os64_decor_insets_t){GUI_BORDER_WIDTH,GUI_TITLEBAR_HEIGHT,GUI_BORDER_WIDTH,GUI_BORDER_WIDTH};
@@ -93,13 +102,14 @@ uint32_t wm_decoration_hit(const window_t *w,int32_t x,int32_t y)
             lx<r.x+r.w && ly<r.y+r.h ? OS64_DECOR_SETTINGS : 0;
     }
     os64_decor_header_t h;
-    os64_decor_filter(s_decoration.header,(w->flags & GUI_WINDOW_HAS_SETTINGS)!=0,&h);
+    window_recipe(s_decoration.header,w->flags,&h);
 	os64_decor_layout_t layout;
 	if (!os64_decor_layout(&h,w->frame.w,w->frame.h,true,&layout)) return 0;
 	return os64_decor_hit(&h,&layout,(int32_t)lx,(int32_t)ly);
 }
 uint32_t wm_decoration_disabled(const window_t *w)
 {
+	if (w->flags & GUI_WINDOW_NO_MAXIMIZE) return 1u << OS64_DECOR_MAXIMIZE;
 	rect_t target=(w->flags & GUI_WINDOW_MAXIMIZED)?w->restoreFrame:
 		(rect_t){0,0,(int32_t)kFrameBuffer.width,(int32_t)kFrameBuffer.height};
 	rect_t clamped=wm_clamp_frame(w,target);
@@ -113,7 +123,7 @@ void wm_decoration_state(window_t *w,uint32_t hover,uint32_t pressed)
 }
 void wm_decoration_action(window_t *w,uint32_t action,uint64_t tick)
 {
-	if (!w || (w->flags & GUI_WINDOW_DESKTOP) || wm_is_hidden(w) ||
+	if (!w || (w->flags & GUI_WINDOW_DESKTOP) || wm_is_hidden(w) || wm_modal_child(w) ||
 		((w->flags & GUI_WINDOW_POPUP) && action!=OS64_DECOR_CLOSE)) return;
 	if (action==OS64_DECOR_CLOSE) {
 		input_event_t close={.type=INPUT_EVENT_WINDOW_CLOSE,.tick=tick};
@@ -123,7 +133,7 @@ void wm_decoration_action(window_t *w,uint32_t action,uint64_t tick)
         wm_deliver_event(w,&request);
 	} else if (action==OS64_DECOR_MINIMIZE) wm_set_minimized(w,true);
 	else if (action==OS64_DECOR_MAXIMIZE) wm_set_maximized(w,!(w->flags & GUI_WINDOW_MAXIMIZED));
-	else if (action==OS64_DECOR_PIN) wm_set_pinned(w,!(w->flags & GUI_WINDOW_PINNED));
+	else if (action==OS64_DECOR_PIN) wm_set_pinned(w,!wm_is_pinned(w));
 }
 
 static bool decoration_frame(rect_t old, os64_decor_insets_t before,
@@ -222,24 +232,57 @@ bool wm_set_decoration(const os64_decor_view_t *view, void **retired)
 // reason it is a function and not a field write.
 static uint64_t s_focus_serial = 0;
 static uint64_t s_focus_owner = 0;   // wm_focus_owner's word
+// Owner IDs are stable across handle reuse. A retiring child no longer
+// blocks focus succession. The live list and links share kGuiLock.
+static window_t *live_owner(const window_t *w, uint32_t id)
+{
+    window_t *p = id ? wm_window_by_id(id) : NULL;
+    return p && !p->retiring && p->owner == w->owner ? p : NULL;
+}
+
+window_t *wm_modal_child(const window_t *parent)
+{
+    if (!parent || parent->retiring || parent->modal_owner_id) return NULL;
+    for (window_t *p = s_top; p; p = p->below)
+        if (p->modal_owner_id == parent->id && !p->retiring && p->owner == parent->owner)
+            return p;
+    return NULL;
+}
+
+static window_t *modal_parent(const window_t *w)
+{
+    return live_owner(w, w->modal_owner_id);
+}
+
+bool wm_is_pinned(const window_t *w)
+{
+    const window_t *parent = modal_parent(w);
+    return ((parent ? parent : w)->flags & GUI_WINDOW_PINNED) != 0;
+}
+
+static window_t *immediate_owner(const window_t *w)
+{
+    return live_owner(w, w->popup_owner_id ? w->popup_owner_id : w->modal_owner_id);
+}
+
 window_t *wm_focus_root(window_t *w)
 {
-    while (w && w->popup_owner_id) {
-        window_t *parent = wm_window_by_id(w->popup_owner_id);
-        if (!parent || parent->owner != w->owner || parent->retiring) break;
-        w = parent;
-    }
+    window_t *p;
+    while (w && (p = immediate_owner(w))) w = p;
+    return w;
+}
+
+// Menu focus keeps its owning title active. A dialog has its own title.
+static window_t *active_title(window_t *w)
+{
+    window_t *p;
+    while (w && (p = live_owner(w, w->popup_owner_id))) w = p;
     return w;
 }
 
 static void damage_focus_chain(window_t *w)
 {
-    while (w) {
-        gui_damage_add_locked(w->frame);
-        window_t *parent = wm_window_by_id(w->popup_owner_id);
-        if (!parent || parent->owner != w->owner || parent->retiring) break;
-        w = parent;
-    }
+    for (; w; w = immediate_owner(w)) gui_damage_add_locked(w->frame);
 }
 
 static void front_set(window_t *next, window_t *anchor);
@@ -256,9 +299,15 @@ static window_t *front_for(window_t *w)
 static void focus_window(window_t *w)
 {
 	window_t *old = s_focused;
+	window_t *child = wm_modal_child(w);
+	if (child) w = child;
+	if (old && old != w) old->event_queue.close_armed = false;
 	s_focused = w;
-	if (w)
+	if (w) {
 		w->focusSerial = ++s_focus_serial;
+		window_t *parent = modal_parent(w);
+		if (parent) parent->focusSerial = w->focusSerial;
+	}
 	__atomic_store_n(&s_focus_owner, w ? w->owner : 0, __ATOMIC_RELEASE);
 	// Band 3 follows focus (a refocus of the window that has it moves nothing).
 	front_set(front_for(w), wm_focus_root(w));
@@ -316,8 +365,8 @@ static void unlink_window(window_t *w)
 // Stacking bands, highest first.
 //   4  ATTENTION — compact alert indicator, independent of keyboard focus
 //   3  FRONT    — the full-screen window whose own focus chain holds focus,
-//                 and the popups it owns (s_front); nothing else ranks here
-//   2  PINNED   — always on top; focused, moved and typed at, never buried
+//                 and its dialogs and menus (s_front)
+//   2  PINNED   — above ordinary windows
 //   1  ordinary — everything else
 //   0  DESKTOP  — always at the bottom; the thing clicks land on when they
 //                 land on nothing
@@ -325,9 +374,8 @@ static void unlink_window(window_t *w)
 // Expressed as a NUMBER rather than as two more branches, because the old
 // two-band code already carried the warning: "three copies of find the band
 // boundary is three chances to disagree". A rank makes link_on_top and
-// at_band_top say the same thing by construction. A band read off a
-// window's own flags costs one line here; one that moves with focus, as
-// rank 3 does, also needs front_set to relink the windows it moves.
+// at_band_top agree. Modal children take the parent's pin band. Rank 3
+// follows focus, so front_set relinks the windows it moves.
 //
 // The attention band follows wm_corner_policy. The front band follows focus. front_set, which
 // focus_window calls at every focus change, moves s_front and relinks the
@@ -344,14 +392,15 @@ static int band_of(const window_t *w)
 {
 	if (w->attention) return 4;
 	if (w->front) return 3;
+	const window_t *parent = modal_parent(w);
+	if (parent) w = parent;
 	if ((w->flags & GUI_WINDOW_PINNED) && !(w->flags & GUI_WINDOW_FULL_SCREEN)) return 2;
 	if (w->flags & GUI_WINDOW_DESKTOP) return 0;
 	return 1;
 }
 
 // Link `w` at the top of ITS BAND: directly beneath the lowest window of any
-// HIGHER band, and above everything of its own band or lower. ONE function
-// does the placement for create, raise and pin/unpin alike.
+// HIGHER band, and above everything of its own band or lower.
 static void link_on_top(window_t *w)
 {
 	window_t *above = NULL;   // the window that will sit directly above w
@@ -369,6 +418,28 @@ static void link_on_top(window_t *w)
 		above->below = w;
 	else
 		s_top = w;
+}
+
+// A background question must not jump over an unrelated window.
+static void link_above(window_t *child, window_t *parent)
+{
+    child->below = parent;
+    child->above = parent->above;
+    if (child->above) child->above->below = child;
+    else s_top = child;
+    parent->above = child;
+}
+
+static void restack_pair(window_t *parent, window_t *child)
+{
+    if (child) unlink_window(child);
+    unlink_window(parent);
+    link_on_top(parent);
+    gui_damage_add_locked(parent->frame);
+    if (child) {
+        link_above(child, parent);
+        gui_damage_add_locked(child->frame);
+    }
 }
 
 // Is `w` already as high as its band allows? (wm_raise's "nothing to relink"
@@ -391,7 +462,7 @@ static void link_beneath(window_t *w, window_t *anchor)
 	anchor->below = w;
 }
 
-// Make `next` the window ranked in band 3 with the popups it owns (NULL: no
+// Make `next` the window ranked in band 3 with its focus family (NULL: no
 // window), relinking every window whose rank changes. A window leaving the
 // band goes directly beneath `anchor` when that is of its new band and not
 // itself moving (the focus root that took focus from it: a full-screen
@@ -455,7 +526,8 @@ void wm_full_screen_status(wm_full_screen_status_t *out)
 }
 
 window_t *wm_create(const char *title, rect_t frame, uint32_t flags, uint64_t owner,
-                    uint16_t client_handle, uint32_t popup_owner_id, bool popup_capacity)
+                    uint16_t client_handle, uint32_t popup_owner_id, bool popup_capacity,
+                    window_t *modal_parent)
 {
 	// Content = frame minus chrome; refuse degenerate sizes rather than
 	// letting a 0-wide surface ripple NULLs through the compositor.
@@ -475,6 +547,7 @@ window_t *wm_create(const char *title, rect_t frame, uint32_t flags, uint64_t ow
 	w->owner = owner;
     w->client_handle = client_handle;
     w->popup_owner_id = popup_owner_id;
+    w->modal_owner_id = modal_parent ? modal_parent->id : 0;
 
 	// Both stores are reserved at CAPACITY and report the content size — the
 	// reservation that makes resize free of allocation, of pixel motion, and
@@ -516,18 +589,20 @@ window_t *wm_create(const char *title, rect_t frame, uint32_t flags, uint64_t ow
 	strncpy(w->title, title ? title : "", GUI_WINDOW_TITLE_MAX);
 	w->title[GUI_WINDOW_TITLE_MAX - 1] = '\0';
 
-	// A popup born to the full-screen window that holds focus ranks with it.
-	w->front = s_front != NULL && popup_owner_id != 0 && wm_focus_root(w) == s_front;
-	link_on_top(w);
-	// START_UNFOCUSED declines the focus grab a new window normally gets —
-	// unless nothing holds focus yet, because SOMETHING must (an all-
-	// declining boot would leave keys routing to NULL). See the flag's
-	// comment in window.h for the no-mouse race that earned it.
-	//
-	// focus_window damages the old and new owner chains; birth also damages
-	// the new surface when START_UNFOCUSED leaves focus elsewhere.
-	if (!(flags & GUI_WINDOW_START_UNFOCUSED) || s_focused == NULL)
-		focus_window(w);
+	// Sample visibility and activation after off-lock allocation. A
+	// minimized or background owner can acquire a question without focus.
+	w->front = s_front && (popup_owner_id || modal_parent) && wm_focus_root(w) == s_front;
+	if (modal_parent) {
+		modal_parent->closeAskedTick = 0;
+		gui_block_parent(modal_parent);
+		w->flags |= modal_parent->flags & GUI_WINDOW_MINIMIZED;
+		link_above(w, modal_parent);
+		if (s_focused == modal_parent) focus_window(w);
+	} else {
+		link_on_top(w);
+		if (!(flags & GUI_WINDOW_START_UNFOCUSED) || s_focused == NULL)
+			focus_window(w);
+	}
 	gui_damage_add_locked(w->frame);
 
 	printd(DEBUG_GUI, "wm: created window %u '%s' at (%d,%d) %dx%d\n",
@@ -546,7 +621,7 @@ void wm_destroy(window_t *w)
 	gui_damage_add_locked(w->frame);   // repaint what the window covered
     w->retiring = true;
     if (s_focused == w) {
-        window_t *next = wm_window_by_id(w->popup_owner_id);
+        window_t *next = immediate_owner(w);
         if (next && (next->owner != w->owner || next->retiring || wm_is_hidden(next)))
             next = NULL;
         if (next) wm_raise(next);
@@ -584,9 +659,14 @@ void wm_raise(window_t *w)
 {
 	window_t *old_focus = s_focused;
 
-	// The full-screen front shares band 3 with its own popups and stays
-	// beneath them: raised over them it would hide them whole.
-	if (!at_band_top(w) && w != s_front) {
+	// Restack the pair without an intermediate focus event. The blocked
+	// parent must stay below its prompt even in the full-screen band.
+	window_t *parent = modal_parent(w);
+	window_t *child = parent ? w : wm_modal_child(w);
+	if (child) {
+		restack_pair(parent ? parent : w, child);
+		w = child;
+	} else if (!at_band_top(w) && w != s_front) {
 		unlink_window(w);
 		link_on_top(w);
 		// Newly exposed stacking: repaint the whole raised frame.
@@ -689,6 +769,8 @@ void wm_corner_policy(window_t *w, bool skip, bool attention)
 
 void wm_set_pinned(window_t *w, bool pinned)
 {
+	window_t *parent = modal_parent(w);
+	if (parent) w = parent;
 	if (desktop_declines(w, "pin"))
 		return;
 	if (pinned == ((w->flags & GUI_WINDOW_PINNED) != 0))
@@ -697,24 +779,21 @@ void wm_set_pinned(window_t *w, bool pinned)
 		w->flags |= GUI_WINDOW_PINNED;
 	else
 		w->flags &= ~GUI_WINDOW_PINNED;
-	// Re-place in the new band. Pinning lifts it above everything; unpinning
-	// drops it to the top of the ordinary band — still the most recent thing
-	// you touched, just buriable again. Either way the stacking under its
-	// frame changed, so the frame is damaged. A full-screen window's band
-	// does not change with its pin (band_of), so it stays where it is, under
-	// its own popups when it is the front.
-	if (!(w->flags & GUI_WINDOW_FULL_SCREEN)) {
-		unlink_window(w);
-		link_on_top(w);
+	window_t *child = wm_modal_child(w);
+	if (!(w->flags & GUI_WINDOW_FULL_SCREEN))
+		restack_pair(w, child);
+	else {
+		gui_damage_add_locked(w->frame);
+		if (child) gui_damage_add_locked(child->frame);
 	}
-	gui_damage_add_locked(w->frame);
-    input_event_t changed={.type=INPUT_EVENT_WINDOW_PIN_CHANGED,.tick=kTicksSinceStart};
-    wm_deliver_event(w,&changed);
+	input_event_t changed = {.type=INPUT_EVENT_WINDOW_PIN_CHANGED,.tick=kTicksSinceStart};
+	wm_deliver_event(w, &changed);
+	if (child) wm_deliver_event(child, &changed);
 }
 
 void wm_set_decorated(window_t *w, bool decorated)
 {
-	if (desktop_declines(w,"decorate") || popup_declines(w,"decorate") ||
+	if (w->modal_owner_id || wm_modal_child(w) || desktop_declines(w,"decorate") || popup_declines(w,"decorate") ||
 	    full_screen_declines(w,"decorate")) return;
 	if (decorated == !(w->flags & GUI_WINDOW_NO_DECORATIONS)) return;
 	uint32_t next_flags=decorated?w->flags & ~GUI_WINDOW_NO_DECORATIONS:w->flags | GUI_WINDOW_NO_DECORATIONS;
@@ -742,7 +821,7 @@ static void set_maximized(window_t *w, bool maximized, bool raise)
 	// A desktop already fills the screen; "maximize" would be a no-op that
 	// still clobbered restoreFrame, and un-maximizing would then shrink your
 	// desktop to a window.
-	if (desktop_declines(w, "maximize") || popup_declines(w, "maximize") ||
+	if (wm_modal_child(w) || desktop_declines(w, "maximize") || popup_declines(w, "maximize") ||
 	    full_screen_declines(w, "maximize"))
 		return;
 	if (maximized == ((w->flags & GUI_WINDOW_MAXIMIZED) != 0))
@@ -789,8 +868,11 @@ void wm_maximize_at_birth(window_t *w)
 
 void wm_set_minimized(window_t *w, bool minimized)
 {
-	// And there would be no way back: the desktop is skipped by Alt+Tab,
-	// which is the only route a minimized window has home.
+	// Restore selects the document in the switcher. The desktop has no
+	// such entry, and a modal child shares its parent's entry.
+	window_t *parent = modal_parent(w);
+	if (parent) w = parent;
+	window_t *child = wm_modal_child(w);
 	if (desktop_declines(w, "minimize") || popup_declines(w, "minimize"))
 		return;
 	if (minimized == wm_is_hidden(w))
@@ -800,14 +882,19 @@ void wm_set_minimized(window_t *w, bool minimized)
 		gui_cancel_decoration(w);
 		w->flags |= GUI_WINDOW_MINIMIZED;
 		gui_damage_add_locked(w->frame);   // what it covered comes back
-		if (s_focused == w) {
+		if (child) {
+			gui_block_parent(child);
+			child->flags |= GUI_WINDOW_MINIMIZED;
+			gui_damage_add_locked(child->frame);
+		}
+		if (s_focused == w || (child && s_focused == child)) {
 			// Focus goes to the most recently used VISIBLE window — which is
 			// what Alt+Tab would have picked — not merely the next one down
 			// the stack. NULL if nothing is left showing; keys then go
 			// nowhere, which beats going somewhere invisible.
 			window_t *next = NULL;
 			for (window_t *c = s_top; c; c = c->below)
-				if (!wm_is_hidden(c) && (next == NULL || c->focusSerial > next->focusSerial))
+				if (!c->retiring && !wm_is_hidden(c) && (next == NULL || c->focusSerial > next->focusSerial))
 					next = c;
 			focus_window(next);
 			if (next)
@@ -815,6 +902,7 @@ void wm_set_minimized(window_t *w, bool minimized)
 		}
 	} else {
 		w->flags &= ~GUI_WINDOW_MINIMIZED;
+		if (child) child->flags &= ~GUI_WINDOW_MINIMIZED;
 		wm_raise(w);   // back on top, focused, damaged
 	}
 }
@@ -836,7 +924,7 @@ wm_full_screen_result_t wm_set_full_screen(window_t *w, bool on, bool by_chord)
 {
 	if (on == ((w->flags & GUI_WINDOW_FULL_SCREEN) != 0))
 		return WM_FULL_SCREEN_DONE;
-	if (desktop_declines(w, "full screen") || popup_declines(w, "full screen"))
+	if (w->modal_owner_id || (on && wm_modal_child(w)) || desktop_declines(w, "full screen") || popup_declines(w, "full screen"))
 		return WM_FULL_SCREEN_DECLINED;
 	rect_t screen = {0, 0, (int32_t)kFrameBuffer.width, (int32_t)kFrameBuffer.height};
 	if (on) {
@@ -877,10 +965,8 @@ wm_full_screen_result_t wm_set_full_screen(window_t *w, bool on, bool by_chord)
 	// Leaving from beneath another window: front_set moved nothing, but a
 	// pin the window kept ranks it in band 2 again (band_of), so it is
 	// relinked at that band's top.
-	if (!on && !was_front && (w->flags & GUI_WINDOW_PINNED)) {
-		unlink_window(w);
-		link_on_top(w);
-	}
+	if (!on && !was_front && (w->flags & GUI_WINDOW_PINNED))
+		restack_pair(w, wm_modal_child(w));
 	input_event_t ev = {.type = INPUT_EVENT_WINDOW_FULL_SCREEN, .tick = kTicksSinceStart};
 	wm_deliver_event(w, &ev);
 	printd(DEBUG_GUI, "wm: window %u %s full screen\n", w->id, on ? "entered" : "left");
@@ -1155,9 +1241,9 @@ size_t wm_recency_ids(uint32_t *ids, size_t max)
 	if (max > ALTTAB_RING_MAX)
 		max = ALTTAB_RING_MAX;
 	for (window_t *w = s_top; w; w = w->below) {
-		// Alt+Tab selects ordinary applications; their transient popups and
-		// the desktop are not independent switcher destinations.
-		if (w->skip_switcher || (w->flags & (GUI_WINDOW_DESKTOP | GUI_WINDOW_POPUP)))
+		// Dialog focus stamps the document's recency. Selecting the
+		// document resolves its current prompt when the hold ends.
+		if (w->modal_owner_id || w->skip_switcher || (w->flags & (GUI_WINDOW_DESKTOP | GUI_WINDOW_POPUP)))
 			continue;
 		size_t i = n;
 		while (i > 0 && serials[i - 1] < w->focusSerial) {
@@ -1171,13 +1257,8 @@ size_t wm_recency_ids(uint32_t *ids, size_t max)
 	return n;
 }
 
-void wm_deliver_event(window_t *w, const input_event_t *ev)
+static void wake_waiter(window_t *w)
 {
-	int stored = gui_event_queue_push(&w->event_queue, ev);
-	if (!stored) return;
-	if (stored == 2)
-		printd(DEBUG_GUI, "wm: window %u queue full — oldest event evicted to deliver a focus change\n", w->id);
-
 	// Aim a wake at the event_wait-er. Runs in THREAD context under
 	// kGuiLock — the compositor's thread, or a client's own thread inside a
 	// create/destroy/ring syscall or appearance publication, since those deliver
@@ -1192,6 +1273,24 @@ void wm_deliver_event(window_t *w, const input_event_t *ev)
 	// re-checks an empty queue.
 	if (w->waiter != NULL)
 		scheduler_wake_or_owe(w->waiter);
+}
+
+bool wm_modal_close(window_t *w, uint64_t tick)
+{
+    if (gui_event_queue_modal_close(&w->event_queue, tick, GUI_CLOSE_ESCALATE_TICKS))
+        return true;
+    wake_waiter(w);
+    return false;
+}
+
+void wm_deliver_event(window_t *w, const input_event_t *ev)
+{
+	int stored = gui_event_queue_push(&w->event_queue, ev);
+	if (!stored) return;
+	if (stored == 2)
+		printd(DEBUG_GUI, "wm: window %u queue full — oldest event evicted to deliver a focus change\n", w->id);
+
+	wake_waiter(w);
 }
 
 void wm_appearance_changed(uint64_t generation)
@@ -1244,7 +1343,7 @@ bool wm_pop_event(window_t *w, input_event_t *out)
 static void composite_one(surface_t *backbuffer, const window_t *w, rect_t damage)
 {
 	surface_t view = surface_view(backbuffer, damage);
-	bool focused = (w == s_focused || w == wm_focus_root(s_focused));
+	bool focused = (w == s_focused || w == active_title(s_focused));
 	// Frame in VIEW coordinates; everything below is drawn in that space.
 	rect_t f = {w->frame.x - damage.x, w->frame.y - damage.y,
 	            w->frame.w, w->frame.h};
@@ -1256,12 +1355,12 @@ static void composite_one(surface_t *backbuffer, const window_t *w, rect_t damag
 		os64_decor_state_t state={w->decor_hover,w->decor_pressed,wm_decoration_disabled(w),
 			(w->flags & GUI_WINDOW_MAXIMIZED)!=0};
         os64_decor_header_t filtered;
-        os64_decor_filter(s_decoration.header,(w->flags & GUI_WINDOW_HAS_SETTINGS)!=0,&filtered);
+        window_recipe(s_decoration.header,w->flags,&filtered);
         os64_decor_view_t effective=s_decoration;effective.header=&filtered;
 		(void)os64_decor_paint(&effective,&dst,
 			(os64_decor_rect_t){f.x,f.y,f.w,f.h},
 			(os64_decor_rect_t){0,0,(int32_t)view.width,(int32_t)view.height},
-			true,focused,(w->flags & GUI_WINDOW_PINNED)!=0,w->title,n,
+			true,focused,wm_is_pinned(w),w->title,n,
 			!(w->flags & GUI_WINDOW_TITLE_UTF8),&state);
 	} else {
 	// Border around everything (the titlebar overwrites the top edge) — for
@@ -1300,7 +1399,7 @@ static void composite_one(surface_t *backbuffer, const window_t *w, rect_t damag
 			paint_title=fallback;title_len=n;
 		}
         int32_t title_room=bar.w-12-((w->flags & GUI_WINDOW_HAS_SETTINGS)?28:0)-
-            ((w->flags & GUI_WINDOW_PINNED)?14:0);
+            (wm_is_pinned(w)?14:0);
         if(title_len>(size_t)(title_room>0?title_room/8:0))title_len=(size_t)(title_room>0?title_room/8:0);
 		surface_draw_text(&view,bar.x+6,bar.y+(bar.h-16)/2,
 			paint_title,title_len,GUI_COLOR_WHITE,bar_color);
@@ -1317,7 +1416,7 @@ static void composite_one(surface_t *backbuffer, const window_t *w, rect_t damag
             }
         }
 		// Keep the pin indicator beside Settings when both are present.
-		if (w->flags & GUI_WINDOW_PINNED)
+		if (wm_is_pinned(w))
 			surface_fill_rect(&view, (rect_t){bar.x + bar.w - 14 - ((w->flags & GUI_WINDOW_HAS_SETTINGS)?28:0), bar.y + (bar.h - 8) / 2, 8, 8},
 			                  GUI_COLOR_WHITE);
 	}

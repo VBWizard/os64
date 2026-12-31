@@ -95,11 +95,19 @@ void os64_decor_header_copy(const os64_decor_header_t *h,os64_decor_header_t *ou
 
 void os64_decor_filter(const os64_decor_header_t *h,bool settings,os64_decor_header_t *out)
 {
+    os64_decor_filter_controls(h,settings,true,out);
+}
+
+void os64_decor_filter_controls(const os64_decor_header_t *h,bool settings,bool maximize,
+                                os64_decor_header_t *out)
+{
     os64_decor_header_copy(h,out);
-    if(settings)return;
+    if(settings && maximize)return;
     uint32_t count=0;
     for(uint32_t i=0;i<h->button_count;++i)
-        if(h->buttons[i].action!=OS64_DECOR_SETTINGS)out->buttons[count++]=h->buttons[i];
+        if((settings || h->buttons[i].action!=OS64_DECOR_SETTINGS) &&
+           (maximize || h->buttons[i].action!=OS64_DECOR_MAXIMIZE))
+            out->buttons[count++]=h->buttons[i];
     out->button_count=count;
     while(count<OS64_DECOR_BUTTONS_MAX)out->buttons[count++]=(os64_decor_button_t){0};
 }
