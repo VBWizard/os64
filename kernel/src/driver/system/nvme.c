@@ -1243,7 +1243,7 @@ void nvme_write_disk(nvme_controller_t* controller, uint64_t LBA, size_t length,
 // the NAND. Same critical-section dance as nvme_do_io, minus the entire data
 // phase: NSID + opcode IS the whole command (NVMe 1.x §6.8 — no PRPs, no
 // LBAs; the drive flushes everything for that namespace).
-static void nvme_flush_controller(nvme_controller_t* controller)
+static int nvme_flush_controller(nvme_controller_t* controller)
 {
     nvme_submission_queue_entry_t cmdOnStack;
     nvme_submission_queue_entry_t* cmd = &cmdOnStack;
@@ -1259,16 +1259,21 @@ static void nvme_flush_controller(nvme_controller_t* controller)
         (volatile nvme_completion_queue_entry_t*)&controller->cmdCompQueue[controller->cmdCompQueueHeadIndex];
     nvme_wait_for_completion(controller, false, completionEntry, cmd);
 
-    // A flush error at shutdown is REPORTED, never panicked: the descent
-    // must reach "safe to turn off" regardless — a panic here would strand
-    // the operator less safe than the flush failure did.
-    if (completionEntry->status.status_code || completionEntry->status.status_code_type)
+    // Sample the status before returning the completion slot to the device.
+    bool failed = completionEntry->status.status_code || completionEntry->status.status_code_type;
+    if (failed)
         printd(DEBUG_NVME, "NVME: FLUSH failed (sct=%u sc=%u) — drive cache state unknown\n",
                completionEntry->status.status_code_type, completionEntry->status.status_code);
 
     controller->cmdCompQueueHeadIndex = (controller->cmdCompQueueHeadIndex + 1) % controller->queueDepth;
     nvme_ring_doorbell(controller, 1, false, controller->cmdCompQueueHeadIndex);
     nvme_io_unlock(controller, lockFlags);
+    return failed ? -1 : 0;
+}
+
+static int nvme_flush_device(block_device_info_t *device)
+{
+    return nvme_flush_controller(device->block_extra_info);
 }
 
 // Every NVMe device in the block table gets the order. (AHCI's ATA FLUSH
@@ -1326,6 +1331,7 @@ void init_vfs_block_device(nvme_controller_t* controller, enum eATADeviceType de
 	blockDev->name = controller->deviceName;
 	block_operations_t* bops = kmalloc(sizeof(block_operations_t));
 	bops->read = (void*)nvme_vfs_read_disk;
+	bops->flush = nvme_flush_device;
 	bops->write = (void*)nvme_vfs_write_disk;
 	blockDev->ops = bops;
 	kBlockDeviceInfo[kBlockDeviceInfoCount].block_device = blockDev;

@@ -19,7 +19,7 @@ cat > "$scratch/kernel.h" <<'HEADER'
 extern volatile uint64_t kSystemCurrentTime, kTicksSinceStart;
 HEADER
 truncate -s 8M "$scratch/disk"
-mke2fs -q -t ext2 -F "$scratch/disk"
+mke2fs -q -t ext2 -b 1024 -F "$scratch/disk"
 cc -std=c11 -g -O1 -Wall -Wextra -Werror -fno-builtin -fsanitize=address,undefined \
     -I "$scratch" -I kernel/src/driver/filesystem/ext2 \
     -I kernel/include -I kernel/include/memory -I kernel/include/strings \

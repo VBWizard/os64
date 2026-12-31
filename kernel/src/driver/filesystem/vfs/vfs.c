@@ -733,6 +733,7 @@ void vfs_demote_mount_readonly(vfs_filesystem_t *fs)
 	if (fs->fops != NULL)
 	{
 		fs->fops->write   = NULL;
+		fs->fops->truncate = NULL;
 		fs->fops->sync    = NULL;
 		fs->fops->flush   = NULL;
 		fs->fops->fputs   = NULL;
@@ -805,6 +806,7 @@ static bool vfs_ops_for_part(block_device_info_t *devinfo, partEntry_t *part,
 			if (ro)
 			{
 				fileOps->write   = NULL;
+				fileOps->truncate = NULL;
 				fileOps->sync    = NULL;
 				fileOps->flush   = NULL;
 				fileOps->fputs   = NULL;

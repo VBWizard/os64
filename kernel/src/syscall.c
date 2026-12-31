@@ -178,6 +178,7 @@ static uint64_t syscall_wifi_station(uint64_t arg0, uint64_t arg1, uint64_t arg2
     uint64_t arg3, uint64_t arg4, uint64_t arg5);
 static uint64_t syscall_klog_read(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     uint64_t arg3, uint64_t arg4, uint64_t arg5);
+static uint64_t syscall_ftruncate(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 static uint64_t syscall_sync(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     uint64_t arg3, uint64_t arg4, uint64_t arg5);
 static uint64_t syscall_thread(uint64_t arg0, uint64_t arg1, uint64_t arg2,
@@ -319,6 +320,7 @@ syscall_entry_t syscall_table[MAX_SYSCALLS] = {
 	SYSCALL_DEFINE(SYSCALL_SETENV,    "setenv",    syscall_setenv,    false, 0x01),  // arg0 = key; arg1 = value OR NULL, which means unset (the handler's guarded copy vets it, so the mask leaves it out)
 	SYSCALL_DEFINE(SYSCALL_KLOG_READ, "klog_read", syscall_klog_read, false, 0x01),  // arg0 = os64_logent_t[] out, arg1 = max entries
 	SYSCALL_DEFINE(SYSCALL_WIFI_STATION, "wifi_station", syscall_wifi_station, false, 0x00),
+	SYSCALL_DEFINE(SYSCALL_FTRUNCATE, "ftruncate", syscall_ftruncate, false, 0x00),
 	SYSCALL_DEFINE(SYSCALL_SYNC,      "sync",      syscall_sync,      false, 0x00),  // arg0 = handle (an int, not a pointer)
 	// arg0/arg2 are CODE addresses in the caller's own text, not buffers —
 	// they are not in the pointer mask because user_range_accessible checks
@@ -1514,6 +1516,13 @@ static void file_do_write(void *arg)
 	vfs_file_t *f = p->file;
 	p->result = (f->fops != NULL && f->fops->write != NULL)
 	                ? f->fops->write(f, p->buf, p->len) : -1;
+}
+
+static void file_do_truncate(void *arg)
+{
+	file_io_params_t *p = arg;
+	vfs_file_t *f = p->file;
+	p->result = f->fops && f->fops->truncate ? f->fops->truncate(f, p->len) : -1;
 }
 
 // Commit a file's written bytes AND its directory entry to the device.
@@ -3301,7 +3310,7 @@ static uint64_t syscall_close(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 // with HANDLE lifetime, not syscall lifetime. handle_file_object_close frees
 // it when the handle dies; this block itself dies with the syscall.
 typedef struct {
-	char        mode[4];      // "r"/"u"/"w"/"a"/"c"/"x"/"d" — validated before we get here
+	char        mode[4];      // validated mode letter and terminator
 	char       *path_copy;    // kmalloc'd, becomes f_path, outlives the syscall
 	vfs_filesystem_t *fs;     // mount-resolved BEFORE kernel context (pure
 	                          // string matching); path_copy is the fs-local
@@ -3368,12 +3377,12 @@ static void readdir_do(void *arg)
 	                ? d->dops->read(d, &p->entry) : -1;
 }
 
-// open(path, mode) — open a file on the root filesystem, return a handle
-// (>= 3, the standard streams are never displaced), or a SYSCALL_RESULT_*
-// sentinel. mode is a 1-letter string, validated HERE at the boundary:
+// open(path, mode) returns a handle or a negative error. Validate the mode
+// before dispatch. A lease lookup distinguishes busy and missing leaves.
 //   "r" read existing   "u" update existing without truncation
 //   "w"/"c" create-or-truncate for writing   "a" append
-//   "x" exclusively create a new file for writing
+//   "x" exclusively create a new file for writing   "d" directory
+//   "L" lease an existing file   "X" create and lease a new file
 // NULL mode means "r". The handle then plugs into read/write/seek/close —
 // and into spawn's redirection slots, where `upper < file` falls out for free.
 static uint64_t syscall_open(uint64_t arg0, uint64_t arg1, uint64_t arg2,
@@ -3428,6 +3437,7 @@ static uint64_t syscall_open(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	if (p->mode[1] != '\0' ||
 	    (p->mode[0] != 'r' && p->mode[0] != 'u' && p->mode[0] != 'w' &&
 	     p->mode[0] != 'a' && p->mode[0] != 'c' && p->mode[0] != 'x' &&
+	     p->mode[0] != 'L' && p->mode[0] != 'X' &&
 	     p->mode[0] != 'd'))
 	{
 		kfree(p);
@@ -3445,6 +3455,13 @@ static uint64_t syscall_open(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	{
 		kfree(p);
 		return SYSCALL_RESULT_INVALID;   // nothing mounted yet
+	}
+
+	bool lease = p->mode[0] == 'L' || p->mode[0] == 'X';
+	if (lease && (!p->fs->fops || !p->fs->fops->truncate))
+	{
+		kfree(p);
+		return SYSCALL_RESULT_INVALID;
 	}
 
 	// THE HANDLE ALIAS (devfs, 2026-08-20). Two paths in the namespace —
@@ -3500,7 +3517,7 @@ static uint64_t syscall_open(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	p->result = -1;
 	bool is_dir = (p->mode[0] == 'd');
 	int reserved_h = -1;
-	if (p->mode[0] == 'x')
+	if (p->mode[0] == 'x' || lease)
 	{
 		// Exclusive creation may publish a new name. Reserve the return slot
 		// first so a full task table refuses without touching the filesystem.
@@ -3523,8 +3540,11 @@ static uint64_t syscall_open(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 		if (reserved_h >= 0)
 			(void)handle_cancel_reserved(task, reserved_h);
 		kfree(p->path_copy);
+		long error = p->result;
 		kfree(p);
-		return SYSCALL_RESULT_INVALID;   // no such file/directory / bad path
+		if (lease && (error == OS64_OPEN_BUSY || error == OS64_OPEN_ABSENT))
+			return (uint64_t)error;
+		return SYSCALL_RESULT_INVALID;
 	}
 
 	int h;
@@ -5653,24 +5673,16 @@ static uint64_t syscall_thread_exit(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 		__asm__ volatile("hlt");   // unreachable; the scheduler owns us now
 }
 
-// sync(handle) — make what a program has written VISIBLE and durable.
-// See the ABI header for why this is its own verb rather than something
-// write() does implicitly: syncing on every write would tax every file
-// writer in the system to serve the one program that actually needs its
-// bytes readable by others while it still holds the file open.
-static uint64_t syscall_sync(uint64_t arg0, uint64_t arg1, uint64_t arg2,
-    uint64_t arg3, uint64_t arg4, uint64_t arg5)
+// Both operations pin the file across the kernel-context call.
+static uint64_t file_control(uint64_t handle, uint64_t length, void (*operation)(void *))
 {
-	(void)arg1; (void)arg2; (void)arg3; (void)arg4; (void)arg5;
-
 	core_local_storage_t *cls = get_core_local_storage();
 	task_t *task = cls ? cls->task : NULL;
 	if (task == NULL)
 		return SYSCALL_RESULT_INVALID;
 
-	// Pinned (handle.c § The pin) across the kernel-context flush.
 	handle_t pinned;
-	if (!handle_pin(task, (int)(int64_t)arg0, &pinned))
+	if (!handle_pin(task, (int)(int64_t)handle, &pinned))
 		return SYSCALL_RESULT_INVALID;
 	if (pinned.type != HANDLE_FILE)
 	{
@@ -5686,14 +5698,28 @@ static uint64_t syscall_sync(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	{
 		fp->file = (vfs_file_t *)pinned.object;
 		fp->buf = NULL;
-		fp->len = 0;
+		fp->len = length;
 		fp->result = -1;
-		call_in_kernel_context(file_do_sync, fp);
+		call_in_kernel_context(operation, fp);
 		rc = fp->result;
 		kfree(fp);
 	}
 	handle_unpin(&pinned);
 	return (rc < 0) ? SYSCALL_RESULT_INVALID : 0;
+}
+
+static uint64_t syscall_sync(uint64_t handle, uint64_t a, uint64_t b,
+    uint64_t c, uint64_t d, uint64_t e)
+{
+	(void)a; (void)b; (void)c; (void)d; (void)e;
+	return file_control(handle, 0, file_do_sync);
+}
+
+static uint64_t syscall_ftruncate(uint64_t handle, uint64_t length, uint64_t b,
+    uint64_t c, uint64_t d, uint64_t e)
+{
+	(void)b; (void)c; (void)d; (void)e;
+	return file_control(handle, length, file_do_truncate);
 }
 
 // SYSCALL_SYNC_ALL — sync(1)'s engine. Takes nothing, syncs every open file

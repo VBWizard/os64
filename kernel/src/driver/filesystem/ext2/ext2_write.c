@@ -26,18 +26,14 @@
 //
 // Two standing invariants ride along: i_blocks counts 512-byte sectors and
 // INCLUDES indirect blocks (e2fsck checks the sum); i_block[] and i_size
-// land in the SAME single inode write-back, so a reader never sees a size
-// that outruns the map.
+// are published together when growing a file. Leased shrink detaches
+// discarded pointers before release and settles i_blocks after release.
 //
 // ── DURABILITY: FULL WRITE-THROUGH (Chris's ruling, 2026-08-04) ────────────
 // Every write-shaped op commits everything it changed — data, bitmaps,
 // group descriptors, superblock counts, the inode — before it returns.
-// There is no dirty cache, so fops->sync has nothing left to do and returns
-// success immediately. This makes ext2 honestly BETTER than FAT here: a file
-// being appended reads at its true length to every other program the moment
-// the write returns, where FAT holds the length in memory until sync/close
-// (the looks-empty-until-sync behavior that forced the sync syscall into
-// existence). DIVERGENCES.md records it.
+// No ext2 data waits for close. Ordinary sync is a no-op. Leased files
+// also request a device cache flush to order writes across files.
 //
 // WITHIN one op the disk traffic is BATCHED (ext2_batch_t, above the
 // allocator): a write() call's data blocks go to the device in contiguous
@@ -54,6 +50,7 @@
 // doctrine atop ext2.c). Under that lock the CACHED sb/GDT are the source of
 // truth and the disk is written back FROM them.
 
+#include "syscall_numbers.h"
 #include "CONFIG.h"
 #include "kmalloc.h"
 #include "ext2_vfs.h"
@@ -1463,9 +1460,9 @@ static uint32_t ext2_create_file(vfs_filesystem_t *fs, ext2_fs_t *e,
 		return 0;
 	}
 
-	// Name already taken? (The open path checks existence first, but mkdir
-	// and future callers come through here too — cheap and load-bearing.)
-	if (ext2_dir_find(fs, e, &parent, name, len) != 0)
+	// A failed directory read is not permission to create a second entry.
+	uint32_t existing;
+	if (!ext2_dir_lookup(fs, e, &parent, name, len, &existing) || existing)
 	{
 		ext2_openref_cancel(e, open_slot);
 		return 0;
@@ -1718,11 +1715,18 @@ static int ext2_write(vfs_file_t *vfs_file, const void *buffer, size_t size)
 	// DID land are durable and accounted.
 	if (done > 0 || h->inode.i_blocks != 0)
 	{
-		if (h->pos > h->size)
+		if (done && h->pos > h->size)
 			h->inode.i_size = (uint32_t)h->pos;
 		h->inode.i_mtime = (uint32_t)kSystemCurrentTime;
 		if (ext2_write_inode_disk(fs, e, h->ino, &h->inode) != 0)
-			io_error = true;
+		{
+			// Data may have landed without its block map or new length.
+			h->pos = start_pos;
+			(void)ext2_read_inode(fs, e, h->ino, &h->inode);
+			h->size = ext2_regular_file_size(&h->inode);
+			spinlock_release_irqrestore(&e->write_lock, lock_flags);
+			return -1;
+		}
 		h->size = ext2_regular_file_size(&h->inode);
 	}
 
@@ -1733,14 +1737,13 @@ static int ext2_write(vfs_file_t *vfs_file, const void *buffer, size_t size)
 	return (int)done;
 }
 
-// WRITE-THROUGH makes sync a completed promise, not a pending one: by the
-// time any write returns, its data, metadata, and inode are already on the
-// device. Contrast fat_sync, which exists precisely because FatFs defers
-// the length to sync/close. (DIVERGENCES.md records the difference.)
-static int ext2_sync(vfs_file_t *vfs_file)
+// Ordinary handles use ext2 write-through. Leased writers also need
+// ordering across the device cache between journal and database writes.
+static int ext2_sync(vfs_file_t *file)
 {
-	(void)vfs_file;
-	return 0;
+	ext2_handle_t *h = file->handle;
+	vfs_filesystem_t *fs = file->owner;
+	return h->leased ? fs->bops->flush(fs->block_device_info) : 0;
 }
 
 static int ext2_fputs(vfs_file_t *vfs_file, char *buffer)
@@ -1767,8 +1770,127 @@ static int ext2_fprintf(vfs_file_t *vfs_file, const char *fmt, ...)
 	return ext2_write(vfs_file, buffer, (size_t)len);
 }
 
+// Keep the first keep data blocks in a partially retained indirect tree.
+// Disconnect discarded children on disk before returning their blocks to
+// the allocator. Only the child straddling EOF needs another trim.
+static int trim_indirect(ext2_batch_t *b, uint32_t block, unsigned depth,
+                         uint64_t span, uint64_t keep)
+{
+	ext2_fs_t *e = b->e;
+	uint64_t child_span = span / e->ptrs_per_block;
+	unsigned first = keep / child_span;
+	uint32_t *entries = (uint32_t *)wr_scratch_get(e);
+	if (!entries) return -1;
+	int rc = -1;
+	if (ext2_read_fs_block(b->fs, e, block, entries)) goto out;
+	if (keep % child_span)
+	{
+		if (entries[first] && trim_indirect(b, entries[first], depth - 1,
+		                                   child_span, keep % child_span)) goto out;
+		first++;
+	}
+	if (first < e->ptrs_per_block)
+	{
+		uint32_t offset = first * sizeof(uint32_t);
+		// A release batch does not use the allocation leaf buffer.
+		memset(b->leaf, 0, e->block_size);
+		if (ext2_rmw_fs_block(b->fs, e, block, offset, b->leaf,
+		                      e->block_size - offset)) goto out;
+		for (unsigned i = first; i < e->ptrs_per_block; i++)
+			if (ext2_free_chain(b->fs, e, entries[i], depth - 1, b)) goto out;
+	}
+	rc = 0;
+out:
+	wr_scratch_put(e, (uint8_t *)entries);
+	return rc;
+}
+
+// The lease excludes stale inode copies. Preserve the cursor, including
+// when it lies past the new EOF. Sparse growth needs only a length update
+// because shrink clears the retained block tail.
+static int ext2_resize(vfs_file_t *file, uint64_t length)
+{
+	ext2_handle_t *h = file->handle;
+	vfs_filesystem_t *fs = file->owner;
+	ext2_fs_t *e = fs->fs_specific;
+	if (!h->leased || length > EXT2_MAX_FILE_SIZE) return -1;
+	uint64_t flags = spinlock_acquire_irqsave(&e->write_lock);
+	int rc = -1;
+	ext2_inode_t node;
+	if (fs->read_only || ext2_read_inode(fs, e, h->ino, &node)) goto out;
+	uint32_t old_size = node.i_size;
+	node.i_size = length;
+	node.i_mtime = (uint32_t)kSystemCurrentTime;
+	if (length >= old_size)
+	{
+		rc = ext2_write_inode_disk(fs, e, h->ino, &node);
+		goto out;
+	}
+
+	ext2_batch_t batch;
+	if (!ext2_batch_begin(&batch, fs, e)) goto out;
+	uint32_t tail = length % e->block_size;
+	if (tail)
+	{
+		ext2_bmap_cache_t cursor;
+		ext2_bmap_cache_init(&cursor);
+		uint32_t block = ext2_bmap_cached(fs, e, &node, length / e->block_size, &cursor);
+		ext2_bmap_cache_free(&cursor);
+		memset(batch.leaf, 0, e->block_size);
+		if (cursor.failed || (block && ext2_rmw_fs_block(fs, e, block, tail,
+		                       batch.leaf, e->block_size - tail))) goto finish;
+	}
+
+	uint64_t keep = (length + e->block_size - 1) / e->block_size;
+	uint64_t span = 1, start = 0;
+	uint32_t detached[EXT2_TIND_BLOCK + 1] = {0};
+	for (unsigned i = 0; i <= EXT2_TIND_BLOCK; i++)
+	{
+		unsigned depth = i < EXT2_NDIR_BLOCKS ? 0 : i - EXT2_NDIR_BLOCKS + 1;
+		if (depth) span *= e->ptrs_per_block;
+		if (start >= keep)
+		{
+			detached[i] = node.i_block[i];
+			node.i_block[i] = 0;
+		}
+		else if (start + span > keep && node.i_block[i] &&
+		         trim_indirect(&batch, node.i_block[i], depth, span, keep - start))
+			goto finish;
+		start += span;
+	}
+	// Publish the shorter inode before releasing detached roots. A failed
+	// release can leak space for fsck, but cannot leave reusable blocks
+	// reachable from the live file.
+	if (ext2_write_inode_disk(fs, e, h->ino, &node)) goto finish;
+	for (unsigned i = 0; i <= EXT2_TIND_BLOCK; i++)
+	{
+		unsigned depth = i < EXT2_NDIR_BLOCKS ? 0 : i - EXT2_NDIR_BLOCKS + 1;
+		if (ext2_free_chain(fs, e, detached[i], depth, &batch)) goto finish;
+	}
+	rc = 0;
+finish:
+	if (ext2_batch_end(&batch)) rc = -1;
+	if (!rc && batch.released)
+	{
+		uint64_t sectors = (uint64_t)batch.released * e->sectors_per_block;
+		if (sectors > node.i_blocks) rc = -1;
+		else
+		{
+			node.i_blocks -= sectors;
+			rc = ext2_write_inode_disk(fs, e, h->ino, &node);
+		}
+	}
+out:
+	if (!rc) h->inode = node;
+	else (void)ext2_read_inode(fs, e, h->ino, &h->inode);
+	h->size = ext2_regular_file_size(&h->inode);
+	spinlock_release_irqrestore(&e->write_lock, flags);
+	return rc;
+}
+
 // ── The writable open ───────────────────────────────────────────────────────
-// The full mode vocabulary, matching the FAT glue's semantics exactly:
+// The ordinary modes follow FAT. L and X require writable NVMe ext2.
+//   "L"/"X"  — lease an existing/new single-link regular file for update
 //   "r"      — existing file, read (delegates to the shared open core)
 //   "u"      — existing file, read/write without truncating it
 //   "a"      — append: open at end, CREATING the file if absent
@@ -1812,6 +1934,60 @@ static int ext2_truncate_locked(vfs_filesystem_t *fs, ext2_fs_t *e,
 	// and here the only record is `old`, in memory).
 	(void)ext2_free_inode_blocks(fs, e, &old);
 	return 0;
+}
+
+// Called under write_lock. On success the reserved slot owns the inode.
+// No other lookup can pin the inode between the count check and commit.
+static int ext2_lease(vfs_filesystem_t *fs, ext2_fs_t *e, const char *path,
+                      int slot, bool create, uint32_t *ino, ext2_inode_t *node)
+{
+	ext2_inode_t parent;
+	const char *name;
+	uint32_t len;
+	block_device_info_t *dev = fs->block_device_info;
+	if (!dev || dev->bus != BUS_NVME || !fs->bops->flush) goto cancel;
+	uint32_t dir = ext2_split_path(fs, e, path, &parent, &name, &len);
+	if (!dir) goto cancel;
+	if (create)
+	{
+		*ino = ext2_create_file(fs, e, path, slot, node);
+		if (!*ino) return -1;
+	}
+	else
+	{
+		if (!ext2_dir_lookup(fs, e, &parent, name, len, ino)) goto cancel;
+		if (!*ino || ext2_openref_count(e, *ino))
+		{
+			ext2_openref_cancel(e, slot);
+			return *ino ? OS64_OPEN_BUSY : OS64_OPEN_ABSENT;
+		}
+		if (ext2_read_inode(fs, e, *ino, node) != 0 ||
+		    (node->i_mode & EXT2_S_IFMT) != EXT2_S_IFREG ||
+		    node->i_links_count != 1 || ext2_regular_file_size(node) > EXT2_MAX_FILE_SIZE ||
+		    !ext2_openref_commit(e, slot, *ino))
+			goto cancel;
+	}
+	uint64_t flags = spinlock_acquire_irqsave(&e->open_lock);
+	e->open_refs[slot].lease_parent = dir;
+	spinlock_release_irqrestore(&e->open_lock, flags);
+	return 0;
+cancel:
+	ext2_openref_cancel(e, slot);
+	return -1;
+}
+
+static bool ext2_leased(ext2_fs_t *e, uint32_t ino)
+{
+	uint64_t flags = spinlock_acquire_irqsave(&e->open_lock);
+	bool leased = false;
+	for (int i = 0; i < EXT2_OPEN_TABLE_SLOTS; i++)
+		if (e->open_refs[i].ino == ino && e->open_refs[i].lease_parent)
+		{
+			leased = true;
+			break;
+		}
+	spinlock_release_irqrestore(&e->open_lock, flags);
+	return leased;
 }
 
 static int ext2_open_rw(vfs_file_t **vfs_file, const char *path, const char *mode,
@@ -1896,6 +2072,8 @@ static int ext2_open_rw(vfs_file_t **vfs_file, const char *path, const char *mod
 			return ext2_open_existing(vfs_file, path, vfs_fs);
 		}
 
+		case 'L':
+		case 'X':
 		case 'x':
 		{
 			if (vfs_fs->read_only)
@@ -1931,19 +2109,28 @@ static int ext2_open_rw(vfs_file_t **vfs_file, const char *path, const char *mod
 			}
 
 			ext2_inode_t node;
-			uint32_t ino = ext2_create_file(vfs_fs, e, path, open_slot, &node);
+			uint32_t ino;
+			bool leased = mode[0] != 'x';
+			int rc;
+			if (leased)
+				rc = ext2_lease(vfs_fs, e, path, open_slot, mode[0] == 'X', &ino, &node);
+			else
+			{
+				ino = ext2_create_file(vfs_fs, e, path, open_slot, &node);
+				rc = ino ? 0 : -1;
+			}
 			spinlock_release_irqrestore(&e->write_lock, flags);
-			if (ino == 0)
+			if (rc)
 			{
 				kfree(h);
 				kfree(file);
-				return -1;
+				return rc;
 			}
 
 			// Use the inode we created, not a second path lookup. A concurrent
 			// unlink or replacement after write_lock drops cannot redirect this
 			// handle to another task's file.
-			ext2_open_handle_init(vfs_file, file, h, path, vfs_fs, ino, &node);
+			ext2_open_handle_init(vfs_file, file, h, path, vfs_fs, ino, &node, leased);
 			return 0;
 		}
 
@@ -2469,20 +2656,15 @@ static int ext2_rm(const char *filename, vfs_filesystem_t *vfs_fs)
 		goto refuse;
 
 	uint32_t child_ino = ext2_dir_find(vfs_fs, e, &parent, name, len);
-	if (child_ino == 0)
-		goto refuse;   // no such entry
+	if (!child_ino || ext2_leased(e, child_ino))
+		goto refuse;
 
 	ext2_inode_t child;
 	if (ext2_read_inode(vfs_fs, e, child_ino, &child) != 0)
 		goto refuse;
 
-	// Ruling 5 (2026-08-04) refused ANY open target. That refusal was right
-	// for two years' worth of consumers and wrong for the first one that
-	// mattered: replacing a running program. Since 2026-08-16 an open
-	// REGULAR file is unlinked from its parent and ORPHANED — the name goes
-	// now, the storage goes at last close (see the orphan section above).
-	// An open DIRECTORY still refuses: nobody has asked, and a handle
-	// mid-walk through a directory's blocks is a harder promise to keep.
+	// A lease was excluded above. An ordinary open regular file can
+	// lose its name and wait on the orphan chain for final close.
 	bool orphan_it = false;
 	if (ext2_openref_count(e, child_ino) > 0)
 	{
@@ -2728,11 +2910,29 @@ static bool ext2_is_ancestor(vfs_filesystem_t *fs, ext2_fs_t *e,
 		if (ext2_read_inode(fs, e, cur, &node) != 0)
 			return true;   // can't prove it safe — refuse
 		uint32_t up = ext2_dir_find(fs, e, &node, "..", 2);
-		if (up == 0 || up == cur)
+		if (!up) return true;
+		if (up == cur)
 			return false;  // reached the root: its ".." is itself
 		cur = up;
 	}
 	return true;   // absurd depth, or a loop already on disk — refuse
+}
+
+// A database and its rollback journal must keep resolving in the same
+// directory while leased. Snapshot parent numbers before doing disk I/O.
+// The caller holds write_lock, preventing new leases during the walk.
+static bool contains_lease(vfs_filesystem_t *fs, ext2_fs_t *e, uint32_t dir)
+{
+	uint32_t parents[EXT2_OPEN_TABLE_SLOTS];
+	int n = 0;
+	uint64_t flags = spinlock_acquire_irqsave(&e->open_lock);
+	for (int i = 0; i < EXT2_OPEN_TABLE_SLOTS; i++)
+		if (e->open_refs[i].lease_parent)
+			parents[n++] = e->open_refs[i].lease_parent;
+	spinlock_release_irqrestore(&e->open_lock, flags);
+	for (int i = 0; i < n; i++)
+		if (ext2_is_ancestor(fs, e, dir, parents[i])) return true;
+	return false;
 }
 
 // os64's rename verb (fops->rename): give a file a different name, possibly
@@ -2748,18 +2948,10 @@ static bool ext2_is_ancestor(vfs_filesystem_t *fs, ext2_fs_t *e,
 // new version safely" recipe since (editors, package managers, and now
 // os64get) is built on closing it.
 //
-// OPEN FILES, revised 2026-08-16 (the orphan slice, same afternoon):
-//   - an open SOURCE is fine, and the original refusal here was simply
-//     stricter than the facts. An ext2 handle holds an INODE NUMBER, not a
-//     path (ext2_handle_t), so a reader is entirely unaffected by what its
-//     file is called; renaming out from under one changes nothing it can
-//     observe. The rule was inherited from rm, where it was load-bearing,
-//     and repeated here where it never was. Directories still refuse, since
-//     a directory handle IS mid-walk through the thing being moved.
-//   - an open DESTINATION is the interesting one: it gets REPLACED, and its
-//     displaced inode goes on the orphan chain instead of being freed, so
-//     the program still reading it keeps reading it. That is what lets
-//     `os64 refresh` put a new /bin/husk in place while husk is running.
+// Ordinary file readers pin their inode. Replacing a name can put the
+// displaced open inode on the orphan chain until its last close. A lease
+// also pins the name, so neither endpoint may be leased and a directory
+// containing a lease cannot move.
 //
 // The refusals that survive:
 //   - the destination is a DIRECTORY, or the source is a directory and the
@@ -2835,10 +3027,10 @@ static int ext2_rename(const char *oldpath, const char *newpath,
 		goto refuse;
 	}
 
-	// An open SOURCE is only a problem for a DIRECTORY. A file's reader holds
-	// an inode number, not a name (ext2_handle_t), so it cannot tell that its
-	// file was renamed and has nothing to be protected from; a directory's
-	// reader is walking the very blocks a move rearranges the context of.
+	// Ordinary readers pin an inode. A lease also pins the name.
+	if (ext2_leased(e, src_ino) ||
+	    (src_kind == EXT2_S_IFDIR && contains_lease(vfs_fs, e, src_ino)))
+		goto refuse;
 	if (src_kind == EXT2_S_IFDIR && ext2_openref_count(e, src_ino) > 0)
 	{
 		printd(DEBUG_VFS, "ext2: refusing rename of directory '%s' (inode %u) — open elsewhere (busy)\n",
@@ -2864,7 +3056,10 @@ static int ext2_rename(const char *oldpath, const char *newpath,
 	ext2_inode_t dst;
 	bool replacing = false;
 	bool dst_open = false;   // ...and is somebody still reading what we displace?
-	uint32_t dst_ino = ext2_dir_find(vfs_fs, e, np, new_name, new_len);
+	uint32_t dst_ino;
+	if (!ext2_dir_lookup(vfs_fs, e, np, new_name, new_len, &dst_ino) ||
+	    (dst_ino && ext2_leased(e, dst_ino)))
+		goto refuse;
 	if (dst_ino != 0)
 	{
 		// This lookup and the eventual directory mutation share write_lock,
@@ -2888,7 +3083,7 @@ static int ext2_rename(const char *oldpath, const char *newpath,
 			       newpath, dst.i_mode, src.i_mode);
 			goto refuse;
 		}
-		// An open DESTINATION is no longer a refusal — it is the whole point.
+		// An ordinary open destination can be replaced.
 		// Note it now; step 6 sends the displaced inode to the orphan chain
 		// instead of freeing it, so whoever is reading it keeps reading it.
 		dst_open = ext2_openref_count(e, dst_ino) > 0;
@@ -3080,6 +3275,7 @@ void ext2_rw_tables_init(void)
 	ext2_rw_fops = ext2_fops;            // read slots: one implementation
 	ext2_rw_fops.open    = ext2_open_rw; // the full mode vocabulary
 	ext2_rw_fops.write   = ext2_write;
+	ext2_rw_fops.truncate = ext2_resize;
 	ext2_rw_fops.sync    = ext2_sync;
 	ext2_rw_fops.fputs   = ext2_fputs;
 	ext2_rw_fops.fprintf = ext2_fprintf;

@@ -110,6 +110,8 @@ struct block_operations
 	//int (*seek) (void *dev, long offset, int origin);
 	size_t (*read) (void* device, uint64_t sector, void * buffer, uint64_t sectorCount);
 	size_t (*write) (void* device, uint64_t sector, const void * buffer, uint64_t sectorCount);
+	// Optional ordering barrier for the device's volatile write cache.
+	int (*flush)(block_device_info_t *device);
 };
 
 typedef enum
@@ -451,8 +453,9 @@ struct file_operations
 	//     not interchangeable with files, and a silent rmdir hiding inside
 	//     a rename is exactly the surprise this house does not ship.
 	//   - an open DIRECTORY on either side. Its reader is walking the very
-	//     blocks whose naming context a move changes. Open regular files are
-	//     fine; their handles retain inode identity across rename/replacement.
+	//     blocks whose naming context a move changes. Ordinary file handles
+	//     retain inode identity across rename. A lease pins the path too,
+	//     including the directories leading to the leased inode.
 	//
 	// Nonzero OS64_RENAME_* flags ask the filesystem for a stronger policy:
 	// NOREPLACE refuses an existing destination atomically, while
@@ -508,6 +511,8 @@ struct file_operations
 	// meaningful answer (the synthetics) leaves the slot NULL and
 	// /sys/mounts prints dashes. Returns 0 on success.
 	int (*space) (vfs_filesystem_t* fs, uint64_t* total_bytes, uint64_t* free_bytes);
+	// Filesystems providing this method also implement L and X leases.
+	int (*truncate)(vfs_file_t *file, uint64_t length);
 };
 
 
@@ -697,13 +702,9 @@ void vfs_openfile_mark_closing(vfs_file_t *file);
 void vfs_openfile_unregister(vfs_file_t *file);
 
 // sync(1)'s engine: walk every registered open file and run its fops->sync.
-// Filesystems whose writes are already durable-and-visible (ext2's
-// write-through) have cheap or no-op syncs; FAT's f_sync is the one doing
-// real work (data flush + the directory-entry size update that makes a
-// still-open file's true length visible to fresh opens). Returns the number
-// of files synced, or negative if any individual sync reported failure —
-// after still attempting all the rest (a broom does not stop at the first
-// dusty corner).
+// Ordinary ext2 files use write-through. Leased files also flush the
+// device cache. FAT commits data and the directory-entry length. Visit
+// the rest after errors and return the number synced or a negative error.
 int64_t vfs_sync_all(void);
 
 // Does (device, partNo) back a mount whose filesystem can write? The

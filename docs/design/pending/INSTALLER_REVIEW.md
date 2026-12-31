@@ -37,10 +37,10 @@ what Nix calls generations. The design reaches both on its own.
 - **FAT replacement removes the destination first** (`fat_rename`,
   fat_glue.c:777-791), as the design says. A rename onto an ABSENT name has
   no such window.
-- **Nothing flushes the drive until shutdown.** `nvme_flush_all` has one
-  caller, shutdown.c:171. `ext2_sync` is a no-op because ext2 is
-  write-through to the device, and the whole-system sync (syscall.c:1314,
-  `vfs_sync_all`) does not issue Flush either.
+- **Ordinary installer writes need a drive barrier.** Shutdown calls
+  `nvme_flush_all`. Leased ext2 handles issue a device Flush on sync, but
+  ordinary ext2 handles use write-through. A system sync visits open
+  handles and cannot guarantee a Flush on the installer's target device.
 - **Stripping DWARF keeps the names traces need.** Ring 0 reads `.symtab`
   from the kernel file Limine kept (symbols.c); ring 3 reads the image's own
   tables (elf_loader.c). `objcopy --strip-debug` keeps both, and the root

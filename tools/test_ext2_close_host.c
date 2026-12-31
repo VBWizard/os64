@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include "syscall_numbers.h"
 #include "ext2_internal.h"
 #include "ext2_vfs.h"
 #include "CONFIG.h"
@@ -14,6 +15,8 @@ static FILE *disk;
 static vfs_filesystem_t fs;
 static spinlock_t *write_lock;
 static bool remove_on_lock;
+static unsigned fail_read;
+static int flush_result;
 static unsigned fail_write;
 static char alarm_line[1024];
 bool kTestingExpectedNoise;
@@ -59,9 +62,16 @@ void printd(__uint128_t level, const char *fmt, ...)
     }
 }
 
+static int flush_device(block_device_info_t *dev)
+{
+    assert(dev == fs.block_device_info);
+    return flush_result;
+}
+
 static size_t read_sectors(void *dev, uint64_t sector, void *out, uint64_t n)
 {
     (void)dev;
+    if (fail_read && --fail_read == 0) return (size_t)-1;
     assert(fseek(disk, (long)(sector * 512), SEEK_SET) == 0);
     return fread(out, 512, n, disk) == n ? 0 : (size_t)-1;
 }
@@ -113,6 +123,44 @@ static void check_unlink_failure(bool interior, uint32_t blocks, uint32_t inodes
     assert(ext2_free_blocks(&fs) == blocks && ext2_free_inodes(&fs) == inodes);
 }
 
+static void check_lease(uint32_t blocks, uint32_t inodes)
+{
+    vfs_file_t *file, *second;
+    fs.block_device_info->bus = BUS_NVME;
+    assert(fs.fops->open(&file, "/lease", "L", &fs) == OS64_OPEN_ABSENT);
+    fail_read = 2;  // root inode succeeded, directory block failed
+    assert(fs.fops->open(&file, "/lease", "L", &fs) == -1 && !fail_read);
+    assert(fs.fops->open(&file, "/lease", "X", &fs) == 0);
+    assert(fs.fops->open(&second, "/lease", "L", &fs) == OS64_OPEN_BUSY);
+    assert(fs.fops->open(&second, "/lease", "r", &fs) < 0);
+    assert(fs.fops->rm("/lease", &fs) < 0);
+    flush_result = -1;
+    assert(fs.fops->sync(file) < 0);
+    flush_result = 0;
+    assert(fs.fops->sync(file) == 0);
+    // A sparse triple-indirect write has a small physical footprint.
+    const int offset = 80 * 1024 * 1024;
+    assert(fs.fops->seek(file, offset, SEEK_SET) == 0);
+    assert(fs.fops->write(file, "hello", 5) == 5);
+    assert(fs.fops->seek(file, offset, SEEK_SET) == 0);
+    char bytes[5];
+    fail_read = 1;
+    assert(fs.fops->read(file, bytes, 5) == -1 && !fail_read);
+    assert(fs.fops->read(file, bytes, 5) == 5 && !memcmp(bytes, "hello", 5));
+    fail_write = 1;
+    assert(fs.fops->truncate(file, 0) < 0 && !fail_write);
+    assert(fs.fops->seek(file, offset, SEEK_SET) == 0);
+    assert(fs.fops->read(file, bytes, 5) == 5 && !memcmp(bytes, "hello", 5));
+    assert(fs.fops->truncate(file, offset + 1) == 0);
+    assert(fs.fops->truncate(file, offset + 5) == 0);
+    assert(fs.fops->seek(file, offset, SEEK_SET) == 0);
+    assert(fs.fops->read(file, bytes, 5) == 5 && !memcmp(bytes, "h\0\0\0\0", 5));
+    assert(fs.fops->truncate(file, 0) == 0);
+    assert(fs.fops->close(file) == 0);
+    assert(fs.fops->rm("/lease", &fs) == 0);
+    assert(ext2_free_blocks(&fs) == blocks && ext2_free_inodes(&fs) == inodes);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -123,7 +171,7 @@ int main(int argc, char **argv)
     vfs_partition_table_t table = {.parts = {&partition}};
     block_device_t device = {.partition_table = &table};
     block_device_info_t info = {.block_device = &device};
-    block_operations_t ops = {.read = read_sectors, .write = write_sectors};
+    block_operations_t ops = {.read = read_sectors, .write = write_sectors, .flush = flush_device};
     ext2_rw_tables_init();
     fs = (vfs_filesystem_t){.block_device_info = &info, .bops = &ops,
                             .fops = &ext2_rw_fops, .dops = &ext2_rw_dops};
@@ -131,6 +179,7 @@ int main(int argc, char **argv)
     ext2_fs_t *e = fs.fs_specific;
     write_lock = &e->write_lock;
     uint32_t blocks = ext2_free_blocks(&fs), inodes = ext2_free_inodes(&fs);
+    check_lease(blocks, inodes);
     vfs_file_t *held, *closing;
     assert(fs.fops->open(&held, "/held", "x", &fs) == 0);
     assert(fs.fops->write(held, "held", 4) == 4);

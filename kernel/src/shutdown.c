@@ -117,10 +117,7 @@ void kernel_park(void)
 //                            can run its final drain (this is why AP/scheduler
 //                            quiescing does NOT lead the list)
 //   3. vfs_sync_all        — FAT's deferred lengths, anything still open
-//   4. FLUSH CACHE (NVMe)  — the drive's volatile cache: the one tier no
-//                            fs-level sync can reach, and the entire reason
-//                            "sync then power button" was a ritual, not a
-//                            guarantee
+//   4. FLUSH CACHE (NVMe)  — include devices with no open leased files
 //   5. power off           — hypervisor exit ports; on hardware whose ACPI we
 //                            don't speak yet (a real S5 needs the DSDT's \_S5
 //                            out of an AML interpreter we haven't built), the
