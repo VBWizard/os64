@@ -33,14 +33,14 @@ then traces recovery after a writer dies.
 | S.3.5 | SQL files, query history and CSV export. | done | #1100 |
 | S.3.6 | Transaction controls, cancellation and responsive execution. | done | #1100 |
 | S.4 | Refine Quarry after desktop use. Verify scripts, desktop integration and editor recovery. | in progress | — |
-| S.4.1 | ADDED 2026-12-31. Build a reusable libos64 message box for save and transaction decisions in a separate review. | pending | — |
-| S.4.2 | ADDED 2026-12-31. Store Quarry settings, scratchpads, history and recent files in the user's workspace database. | in progress | — |
-| S.4.3 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | pending | — |
-| S.4.4 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |
-| S.4.5 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
-| S.4.6 | Follow interface and document font sizes, support editor clipboard commands and start Open DB with a removable database filter. | pending | — |
-| S.4.7 | ADDED 2026-12-31. Separate modal document and transaction decisions, exercise the desktop workflow and update the manual. | pending | — |
-| S.4.8 | ADDED 2026-12-31. Reopen recent databases from Open DB while keeping transaction commands directly accessible. | done | `codex/quarry-s4` |
+| S.4.1 | ADDED 2026-12-31. Reopen recent databases from Open DB while keeping transaction commands directly accessible. | done | #1101 |
+| S.4.2 | ADDED 2026-12-31. Build a reusable libos64 message box for save and transaction decisions in a separate review. | pending | — |
+| S.4.3 | ADDED 2026-12-31. Store Quarry settings, scratchpads, history and recent files in the user's workspace database. | in progress | #1101 |
+| S.4.4 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | pending | — |
+| S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |
+| S.4.6 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
+| S.4.7 | Follow interface and document font sizes, support editor clipboard commands and start Open DB with a removable database filter. | pending | — |
+| S.4.8 | ADDED 2026-12-31. Separate modal document and transaction decisions, exercise the desktop workflow and update the manual. | pending | — |
 
 ## S.3 desktop client
 
