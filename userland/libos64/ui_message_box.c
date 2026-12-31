@@ -171,10 +171,12 @@ static os64_font_status_t arrange(os64_ui_message_box_t *b,bool staged)
     if(body<ICON) body=ICON;
     int min_h=body+3*MARGIN+bh;
     if(h<min_h || w!=(int)b->draw.surf.width) {
-        if(!b->opening || os64_gui_window_set_min_size(b->window,w,min_h) ||
+        // Raising the minimum grows in place. Request the measured size
+        // first so the window manager shifts the decorated frame on screen.
+        if(h<min_h) h=min_h;
+        if(!b->opening || os64_gui_window_set_content_size(b->window,w,h) ||
            os64_draw_ctx_refresh(&b->draw)) return OS64_FONT_LIMIT;
-        h=(int)b->draw.surf.height;
-        if(h<min_h || (int)b->draw.surf.width<w) return OS64_FONT_LIMIT;
+        if((int)b->draw.surf.height!=h || (int)b->draw.surf.width!=w) return OS64_FONT_LIMIT;
     }
     int y=(h-bh-MARGIN-body)/2;
     place(&b->root,(os64_gui_rect_t){0,0,w,h},staged);

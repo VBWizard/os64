@@ -46,8 +46,10 @@ same message prefix. The control copies the text at open. Supply single-line
 Western UTF-8 strings. The title limit is 31 bytes, each caption 63 bytes,
 and the message and optional detail 512 bytes each. The two paragraphs wrap
 within a shared 32-line limit. A long path may wrap between text clusters.
-The control refuses content it cannot fit. A font change that does not fit
-keeps the previous layout.
+If wrapping or wide buttons enlarge the box at open, the window manager
+shifts the frame as needed to keep the buttons on screen. The control
+refuses content it cannot fit. A font change that does not fit keeps the
+previous layout.
 
 ## Integrate with the event loop
 

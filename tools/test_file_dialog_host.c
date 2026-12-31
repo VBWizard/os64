@@ -18,6 +18,23 @@ static unsigned minimum_calls, size_writes;
 static char saved_size[64];
 static bool fail_size_write, fail_screen_info;
 static uint32_t native_flags, screen_width = 1600, screen_height = 1000;
+static os64_gui_rect_t parent_area={12,32,780,600};
+static int32_t frame_x,frame_y;
+
+/* Model a fixed title bar and border. Creation and exact sizing fit the
+ * frame. Raising a minimum leaves its origin alone. */
+static bool fit_frame(uint32_t w,uint32_t h)
+{
+    uint32_t fw,fh;
+    os64_gui_frame_for_content(w,h,0,&fw,&fh);
+    if(fw>screen_width || fh>screen_height) return false;
+    if(frame_x<0) frame_x=0;
+    if(frame_y<0) frame_y=0;
+    if((uint32_t)frame_x>screen_width-fw) frame_x=(int32_t)(screen_width-fw);
+    if((uint32_t)frame_y>screen_height-fh) frame_y=(int32_t)(screen_height-fh);
+    return true;
+}
+
 static const char *startup_fonts;
 static uint32_t startup_font_size=32;
 static void native_resize(uint32_t width, uint32_t height)
@@ -81,6 +98,8 @@ uint64_t file_test_syscall(uint64_t nr,uint64_t a,uint64_t b,uint64_t c,
         CHECK(g & OS64_GUI_CREATE_FIT_SCREEN);
         if(e>screen_width)e=screen_width;
         if(f>screen_height)f=screen_height;
+        frame_x=(int32_t)b;frame_y=(int32_t)c;
+        (void)fit_frame(e,f);
         native_resize(e,f);native_flags=0;
         native_owned=true;return 91;
     }
@@ -92,9 +111,13 @@ uint64_t file_test_syscall(uint64_t nr,uint64_t a,uint64_t b,uint64_t c,
         if(native_owned)free(native_surface.pixels);
         native_surface=(os64_gui_surface_t){0};native_owned=false;return 0;
     case SYSCALL_GUI_WINDOW_GET_CONTENT_RECT:
-        *(os64_gui_rect_t *)(uintptr_t)b=(os64_gui_rect_t){12,32,780,600};return 0;
+        *(os64_gui_rect_t *)(uintptr_t)b=parent_area;return 0;
     case SYSCALL_GUI_WINDOW_GET_STATE:
         *(os64_gui_window_state_t *)(uintptr_t)b=(os64_gui_window_state_t){.flags=native_flags};return 0;
+    case SYSCALL_GUI_WINDOW_SET_CONTENT_SIZE:
+        if(!fit_frame(b,c))return (uint64_t)OS64_GUI_ERR_SCREEN_FIT;
+        native_resize(b,c);
+        return 0;
     case SYSCALL_GUI_WINDOW_SET_MIN_SIZE:
         ++minimum_calls;
         if(b>screen_width || c>screen_height)return (uint64_t)OS64_GUI_ERR_BAD_ARGS;
@@ -839,6 +862,35 @@ static void message_tests(const char *fonts)
     CHECK(shown==512);
     CHECK(!os64_ui_message_box_close(&box) && !box);
     CHECK(!os64_ui_dispatcher_turn(&d,false));
+    current="fit wrapped text and reply buttons above the bottom edge";
+    screen_width=1024;screen_height=768;
+    parent_area=(os64_gui_rect_t){700,500,300,250};
+    opts.detail=long_text;
+    CHECK(!os64_ui_message_box_open(&box,&d,1,&opts));
+    r=d.entries[2].ui->focus->bounds;
+    CHECK(native_surface.height>188);
+    CHECK(frame_y+OS64_GUI_TITLEBAR_HEIGHT+r.y+r.h<=(int32_t)screen_height);
+    CHECK(frame_y+OS64_GUI_TITLEBAR_HEIGHT+native_surface.height+OS64_GUI_BORDER_WIDTH<=screen_height);
+    CHECK(!os64_ui_message_box_close(&box) && !box);
+    CHECK(!os64_ui_dispatcher_turn(&d,false));
+    current="refuse an oversized prompt without gating the parent";
+    screen_height=240;
+    CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_LIMIT && !box && !native_owned);
+    CHECK(!os64_ui_dispatcher_turn(&d,false));
+    screen_height=768;
+    current="fit wide captions at the right edge without shrinking the height";
+    os64_ui_message_options_t wide={.title="Question",.message="Continue?",
+        .buttons=OS64_UI_MESSAGE_CUSTOM,.cancel=OS64_UI_REPLY_THIRD,
+        .labels={"Save a copy of this script","Discard","Cancel"}};
+    CHECK(!os64_ui_message_box_open(&box,&d,1,&wide));
+    CHECK(native_surface.width>520 && native_surface.height==156);
+    CHECK(frame_x+native_surface.width+2*OS64_GUI_BORDER_WIDTH<=screen_width);
+    CHECK(!os64_ui_message_box_close(&box) && !box);
+    CHECK(!os64_ui_dispatcher_turn(&d,false));
+    screen_width=1600;screen_height=1000;
+    parent_area=(os64_gui_rect_t){12,32,780,600};
+    opts.detail=NULL;
+    current="reject invalid input";
     opts.message="Invalid\ninput";
     CHECK(os64_ui_message_box_open(&box,&d,1,&opts)==OS64_UI_INVALID && !box);
     opts.message="Try again?";
