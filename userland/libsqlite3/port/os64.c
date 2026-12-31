@@ -109,6 +109,14 @@ static int control(sqlite3_file *file, int op, void *arg)
     }
     if (op == SQLITE_FCNTL_PRAGMA) {
         char **p = arg;
+        // Exclusive pager locking can invalidate a journal by zeroing
+        // its whole header, erasing the geometry check_pair needs after
+        // a killed writer. The kernel lease already excludes other opens.
+        if (p[2] && !sqlite3_stricmp(p[1], "locking_mode") &&
+            !sqlite3_stricmp(p[2], "exclusive")) {
+            p[0] = sqlite3_mprintf("Os64 live files require normal SQLite locking mode");
+            return SQLITE_ERROR;
+        }
         if (p[2] && (!sqlite3_stricmp(p[1], "journal_mode") ||
                      !sqlite3_stricmp(p[1], "synchronous"))) {
             p[0] = sqlite3_mprintf("Os64 live files use rollback journals and full sync");

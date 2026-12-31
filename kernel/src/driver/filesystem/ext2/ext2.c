@@ -561,8 +561,8 @@ static int ext2_read_body(vfs_file_t *vfs_file, void *buffer, size_t size)
 	vfs_filesystem_t *fs = (vfs_filesystem_t *)vfs_file->owner;
 	ext2_fs_t *e = (ext2_fs_t *)fs->fs_specific;
 
-	if (h->pos >= h->size)
-		return 0;   // end of file — 0, exactly like every other read in os64
+	if (!size || h->pos >= h->size)
+		return 0;
 	if (size > h->size - h->pos)
 		size = h->size - h->pos;
 
@@ -588,12 +588,10 @@ static int ext2_read_body(vfs_file_t *vfs_file, void *buffer, size_t size)
 			chunk = size - done;
 
 		uint32_t disk_block = ext2_bmap_cached(fs, e, &h->inode, fblock, &bmc);
+		// The cursor already advanced over completed chunks. Report those
+		// bytes on a map or data error so a retry starts at the failed block.
 		if (bmc.failed)
-		{
-			ext2_bmap_cache_free(&bmc);
-			kfree(scratch);
-			return -1;
-		}
+			break;
 		if (disk_block == 0)
 		{
 			// A hole: unwritten space inside the file's extent reads as
@@ -603,11 +601,7 @@ static int ext2_read_body(vfs_file_t *vfs_file, void *buffer, size_t size)
 		else
 		{
 			if (ext2_read_fs_block(fs, e, disk_block, scratch) != 0)
-			{
-				ext2_bmap_cache_free(&bmc);
-				kfree(scratch);
-				return done ? (int)done : -1;
-			}
+				break;
 			memcpy((uint8_t *)buffer + done, scratch + in_block, chunk);
 		}
 		done += chunk;
@@ -615,7 +609,7 @@ static int ext2_read_body(vfs_file_t *vfs_file, void *buffer, size_t size)
 	}
 	ext2_bmap_cache_free(&bmc);
 	kfree(scratch);
-	return (int)done;
+	return done ? (int)done : -1;
 }
 
 static int ext2_read(vfs_file_t *file, void *buffer, size_t size)
