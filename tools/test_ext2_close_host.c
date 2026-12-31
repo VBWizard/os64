@@ -15,6 +15,7 @@ static FILE *disk;
 static vfs_filesystem_t fs;
 static spinlock_t *write_lock;
 static bool remove_on_lock;
+static unsigned fail_alloc;
 static unsigned fail_read;
 static int flush_result;
 static unsigned fail_write;
@@ -40,7 +41,11 @@ void spinlock_release_irqrestore(spinlock_t *lock, uint64_t flags)
     *lock = 0;
 }
 
-void *kmalloc(uint64_t n) { return calloc(1, n); }
+void *kmalloc(uint64_t n)
+{
+    if (fail_alloc && --fail_alloc == 0) return NULL;
+    return calloc(1, n);
+}
 void kfree(void *p) { assert(p); free(p); }
 void vfs_openfile_register(vfs_file_t *file) { (void)file; }
 void vfs_openfile_mark_closing(vfs_file_t *file) { (void)file; }
@@ -138,6 +143,26 @@ static void check_lease(uint32_t blocks, uint32_t inodes)
     assert(fs.fops->sync(file) < 0);
     flush_result = 0;
     assert(fs.fops->sync(file) == 0);
+
+    // On this 1 KiB filesystem block 13 needs an indirect lookup.
+    // Fail the cache allocation, the pointer read and the data read in turn.
+    unsigned char input[13 * 1024], output[sizeof(input)];
+    for (size_t i = 0; i < sizeof(input); i++) input[i] = (unsigned char)(i / 1024 + 1);
+    assert(fs.fops->write(file, input, sizeof(input)) == sizeof(input));
+    for (unsigned fault = 0; fault < 3; fault++) {
+        assert(fs.fops->seek(file, 0, SEEK_SET) == 0);
+        assert(fs.fops->read(file, output, 0) == 0);
+        memset(output, 0, sizeof(output));
+        if (!fault) fail_alloc = 2;  // scratch succeeds, indirect buffer fails
+        else fail_read = fault == 1 ? 13 : 14;
+        int got = fs.fops->read(file, output, sizeof(output));
+        assert(!fail_alloc && !fail_read && got == 12 * 1024);
+        assert(fs.fops->tell(file) == got && !memcmp(input, output, got));
+        assert(fs.fops->read(file, output + got, sizeof(output) - got) == 1024);
+        assert(!memcmp(input, output, sizeof(input)));
+    }
+    assert(fs.fops->truncate(file, 0) == 0);
+
     // A sparse triple-indirect write has a small physical footprint.
     const int offset = 80 * 1024 * 1024;
     assert(fs.fops->seek(file, offset, SEEK_SET) == 0);
