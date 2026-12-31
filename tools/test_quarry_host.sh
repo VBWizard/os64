@@ -10,5 +10,5 @@ cc "$@" -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_WAL -DSQLITE_OMIT_LOAD_EXTENSION \
    -DSQLITE_DQS=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_DEFAULT_FOREIGN_KEYS=1 \
    -c "$up/sqlite3.c" -o "$tmp/engine.o"
 cc "$@" -std=c11 -Wall -Wextra -Werror -I"$dir" -I"$up" \
-   tools/test_quarry_host.c "$dir/sqlite.c" "$dir/csv.c" "$tmp/engine.o" -o "$tmp/test"
+   tools/test_quarry_host.c "$dir/sqlite.c" "$dir/csv.c" "$dir/workspace.c" "$tmp/engine.o" -o "$tmp/test"
 (cd "$tmp" && ./test)

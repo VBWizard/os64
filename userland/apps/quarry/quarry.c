@@ -1,13 +1,15 @@
 #include "workbench.h"
+#include "workspace.h"
+#include "os64/ui_menu.h"
 #include "os64/ui_window.h"
 #include "os64/ui_action.h"
 
 enum action {
-    NONE, OPEN_DB, NEW_DB, OPEN_SQL, SAVE_SQL, EXPORT, BEGIN, COMMIT, ROLLBACK,
-    DESCRIBE, RECALL, RUN, STOP, DISCONNECT, DISCARD, KEEP, QUIT
+    NONE, OPEN_DB, RECENT_DBS, NEW_DB, OPEN_SQL, SAVE_SQL, EXPORT, BEGIN, COMMIT, ROLLBACK,
+    DESCRIBE, RECALL, RUN, STOP, DISCONNECT, DISCARD, KEEP, QUIT, REOPEN
 };
 static const char *const commands[QUIT] = {
-    NULL, "Open DB", "New DB", "Open SQL", "Save SQL", "CSV", "Begin", "Commit",
+    NULL, "Open DB", "", "New DB", "Open SQL", "Save SQL", "CSV", "Begin", "Commit",
     "Rollback", "Inspect", "Recall", "Run  F5", "Stop", "Close DB", "Discard", "Keep"
 };
 enum { HISTORY = 20 };
@@ -18,7 +20,10 @@ static struct {
     os64_ui_dispatcher_t dispatcher;
     os64_ui_file_dialog_t dialog;
     os64_ui_widget_t root, buttons[QUIT], connection, status, schema, history, query, results;
-    os64_ui_class_t banner;
+    os64_ui_class_t banner, arrow;
+    os64_ui_menu_session_t *menus;
+    q_recents recents;
+    char workspace[OS64_DIRECTORY_PATH], reopen[Q_PATH];
     os64_ui_listbox_t objects, recent;
     os64_ui_textview_t editor;
     os64_ui_scrollbar_t vertical, horizontal;
@@ -67,13 +72,22 @@ static void banner(os64_ui_widget_t *w, os64_draw_ctx_t *d, const os64_ui_theme_
         b.x+9, b.y+(b.h-h)/2, w->text, os64_strlen(w->text), t->menu_hi_fg, t->menu_hi_bg);
 }
 
+static void arrow(os64_ui_widget_t *w, os64_draw_ctx_t *d, const os64_ui_theme_t *t)
+{
+    app.buttons[OPEN_DB].cls->paint(w, d, t);
+    int x = w->bounds.x + w->bounds.w/2, y = w->bounds.y + w->bounds.h/2 - 2;
+    for (int i = 0; i < 4; i++)
+        os64_draw_hline(&d->surf, x-3+i, y+i, 7-2*i, w->disabled ? t->disabled_fg : t->button_fg);
+}
+
 static bool enabled(enum action a)
 {
     if (app.picking) return false;
     if (app.busy) return a == STOP || a == QUIT;
     if (app.confirm) return a == DISCARD || a == KEEP;
     switch (a) {
-    case OPEN_DB: case NEW_DB: return !app.transaction;
+    case RECENT_DBS: return !app.transaction && app.menus && *app.workspace;
+    case OPEN_DB: case NEW_DB: case REOPEN: return !app.transaction;
     case DISCONNECT: case BEGIN: return app.db && !app.transaction;
     case COMMIT: case ROLLBACK: return app.transaction;
     case DESCRIBE: return app.db && app.objects.selected >= 0;
@@ -139,12 +153,18 @@ static void layout(os64_ui_t *ui)
     int lower = body + (bottom - body) * 57 / 100;
     place(&app.root, 0, 0, w, h);
     int toolbar[] = {OPEN_DB, NEW_DB, DISCONNECT, OPEN_SQL, SAVE_SQL, BEGIN, COMMIT, ROLLBACK};
-    int bw = (w - 2 * inset - 7 * gap - 16) / 8;
+    int drop = bh + 2;
+    int bw = (w - 2 * inset - 7 * gap - 16 - drop) / 8;
     int x = inset;
     for (unsigned i = 0; i < 8; i++) {
         if (i == 3 || i == 5) x += 8;
         place(&app.buttons[toolbar[i]], x, inset, bw, bh);
-        x += bw + gap;
+        x += bw;
+        if (toolbar[i] == OPEN_DB) {
+            place(&app.buttons[RECENT_DBS], x+1, inset, drop-1, bh);
+            x += drop;
+        }
+        x += gap;
     }
     place(&app.connection, 0, top, w, bh);
     place(&app.schema, inset, head, side - inset - 84, bh);
@@ -251,9 +271,15 @@ static void connect_to(const char *path, bool create)
     }
     if (app.db) app.provider->disconnect(app.db);
     app.db = next;
-    os64_strcopy(app.path, sizeof(app.path), path);
+    char cwd[OS64_DIRECTORY_PATH] = "";
+    bool resolved = (*path == '/' || os64_getcwd(cwd, sizeof(cwd)) >= 0) &&
+                    !os64_directory_path(cwd, path, app.path);
+    if (!resolved) os64_strcopy(app.path, sizeof(app.path), path);
     show("Connected. Run the selection or the entire script with F5.", false);
     refresh();
+    if (!*app.catalog.error && !os64_streq(app.path, app.workspace) &&
+        (!resolved || !q_remember_db(app.workspace, app.provider->name, app.path)))
+        note("Connected. Could not update recent databases.");
 }
 
 // SQL runs between dispatcher turns. Progress calls can repaint and
@@ -309,6 +335,52 @@ static void request(enum action a)
     if (!app.pending) app.pending = a;
 }
 
+// Freeze the paths for this popup. Another window may reorder the workspace
+// before the pick arrives. Open the chosen file between dispatcher turns.
+static void picked(void *user, size_t row)
+{
+    (void)user;
+    if (!row || row > app.recents.count) return;
+    os64_strcopy(app.reopen, sizeof(app.reopen), app.recents.paths[row-1]);
+    request(REOPEN);
+}
+
+static void recent_menu(void)
+{
+    if (!q_recent_dbs(app.workspace, app.provider->name, &app.recents)) {
+        note("Cannot read recent databases. Check the workspace is available.");
+        return;
+    }
+    const char *labels[Q_RECENTS + 1] = {"Recent databases"};
+    bool available[Q_RECENTS + 1] = {false};
+    char shortened[Q_RECENTS][128];
+    size_t count = app.recents.count + 1;
+    if (!app.recents.count) labels[0] = "No recent databases";
+    for (size_t i = 1; i < count; i++) {
+        const char *path = app.recents.paths[i-1];
+        available[i] = !app.db || !os64_streq(path, app.path);
+        labels[i] = path;
+        // Menu labels fit 127 bytes. Keep the filename when shortening a
+        // deep path and use the complete snapshot for the actual open.
+        size_t len = os64_strlen(path);
+        if (len >= sizeof(shortened[0])) {
+            const char *tail = path + len - (sizeof(shortened[0]) - 4);
+            while (((unsigned char)*tail & 0xc0) == 0x80) tail++;
+            os64_snprintf(shortened[i-1], sizeof(shortened[0]), "...%s", tail);
+            labels[i] = shortened[i-1];
+        }
+    }
+    os64_ui_widget_t *button = &app.buttons[RECENT_DBS];
+    os64_ui_menu_list_t list = {
+        .labels = labels, .enabled = available, .count = count, .selected = count,
+        .min_width = 240, .widget = button, .pick = picked
+    };
+    os64_gui_rect_t anchor = app.buttons[OPEN_DB].bounds;
+    anchor.w = button->bounds.x + button->bounds.w - anchor.x;
+    os64_ui_status_code_t rc = os64_ui_menu_open_list(app.menus, &list, anchor);
+    if (rc != OS64_UI_OK && rc != OS64_UI_BUSY) note("Cannot open the recent databases menu.");
+}
+
 static void clicked(os64_ui_widget_t *w, void *user)
 {
     (void)user;
@@ -344,6 +416,8 @@ static void perform(enum action a, bool discard)
     }
     switch (a) {
     case QUIT: app.running = false; break;
+    case RECENT_DBS: recent_menu(); break;
+    case REOPEN: connect_to(app.reopen, false); break;
     case OPEN_DB: case NEW_DB: case OPEN_SQL: case SAVE_SQL: case EXPORT:
         os64_ui_cancel_interaction(&app.ui);
         app.picking = a;
@@ -429,12 +503,13 @@ static void event(void *user, const os64_gui_event_t *e)
         e->type != OS64_GUI_EVENT_APPEARANCE && e->type != OS64_GUI_EVENT_WINDOW_FOCUS &&
         e->type != OS64_GUI_EVENT_WINDOW_COVERED && e->type != OS64_GUI_EVENT_WINDOW_UNCOVERED &&
         e->type != OS64_GUI_EVENT_INPUT_LOST) return;
-    if (e->type == OS64_GUI_EVENT_KEY_DOWN) {
+    if (e->type == OS64_GUI_EVENT_KEY_DOWN && !os64_ui_menu_active(app.menus)) {
         if (os64_ui_key_is_esc(e) && (app.confirm || app.busy)) {
             request(app.confirm ? KEEP : STOP);
             return;
         }
         static const struct { os64_ui_shortcut_t key; enum action action; } keys[] = {
+            {{'r', OS64_GUI_MOD_CTRL}, RECENT_DBS},
             {{OS64_UI_KEY_F5, 0}, RUN}, {{OS64_UI_KEY_ENTER, OS64_GUI_MOD_CTRL}, RUN},
             {{'o', OS64_GUI_MOD_CTRL}, OPEN_SQL}, {{'s', OS64_GUI_MOD_CTRL}, SAVE_SQL},
             {{'q', OS64_GUI_MOD_CTRL}, QUIT}
@@ -486,6 +561,15 @@ static bool build(void)
         os64_ui_button(&app.buttons[i], commands[i], clicked, NULL);
         os64_ui_add_child(&app.root, &app.buttons[i]);
     }
+    // Borrow the runtime button class. A direct reference to the shared
+    // data symbol would make the linker emit a copy relocation.
+    app.arrow = *app.buttons[OPEN_DB].cls;
+    app.arrow.paint = arrow;
+    app.buttons[RECENT_DBS].cls = &app.arrow;
+    char home[OS64_DIRECTORY_PATH];
+    if (!os64_directory_home(home))
+        os64_directory_join(home, ".quarry.db", app.workspace);
+    (void)os64_ui_menu_session_create(&app.dispatcher, &app.ui, app.window, NULL, NULL, NULL, &app.menus);
     os64_ui_add_child(&app.root, &app.editor.w);
     os64_ui_add_child(&app.root, &app.vertical.w);
     os64_ui_add_child(&app.root, &app.horizontal.w);
@@ -538,12 +622,14 @@ int main(int argc, char **argv)
             }
             if (app.picking) file_step();
             controls();
-            if (!app.picking && !app.confirm) os64_ui_set_focus(&app.ui, &app.editor.w);
+            if (!app.picking && !app.confirm && !os64_ui_menu_active(app.menus))
+                os64_ui_set_focus(&app.ui, &app.editor.w);
             os64_ui_paint(&app.ui);
         }
     } else os64_hprintf(OS64_STDERR, "Quarry could not initialize the workbench.\n");
     if (app.db) app.provider->disconnect(app.db);
     if (os64_ui_file_dialog_close(&app.dialog)) return 1;
+    if (app.menus && os64_ui_menu_session_dispose(app.menus)) return 1;
     if (os64_ui_font_release(&app.ui) != OS64_FONT_OK) return 1;
     os64_ui_selection_dispose(&app.table.selection);
     sbuf_free(&app.buffer);
