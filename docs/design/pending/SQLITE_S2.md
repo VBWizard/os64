@@ -1,7 +1,17 @@
 # SQLite S.2 — Live database files on Os64
 
-**Review target** · `d43be5144` over S.1 `939a4c5f3` ([#1094](https://github.com/VBWizard/os64/pull/1094)).
-This document records the specification and the implementation at that revision.
+The S.2 review stack builds on [S.1 #1094](https://github.com/VBWizard/os64/pull/1094).
+Read the diffs in order and use the application branch for combined tests.
+
+| Layer | Review | Implementation |
+|---|---|---|
+| Kernel and ABI | [#1096](https://github.com/VBWizard/os64/pull/1096) | `1ec6fea28` |
+| libos64, SQLite VFS and native fixture | [#1097](https://github.com/VBWizard/os64/pull/1097) | `19065acea` |
+| Client and QEMU tests | [#1098](https://github.com/VBWizard/os64/pull/1098) | `0b95bc628` |
+
+The three implementation commits reproduce the tested S.2 implementation
+at `d43be5144`. The shared design and tracker are in the application PR.
+
 The [slice tracker](SQLITE.md) covers both slices. The [client guide](../../../userland/apps/sqlite3/USAGE.md)
 covers commands and file handling.
 

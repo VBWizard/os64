@@ -13,14 +13,14 @@ then traces recovery after a writer dies.
 | S.1.4 | Test errors, transactions, scripts and host interoperability in QEMU. | done | #1094 |
 | S.1.5 | ADDED 2026-12-30. Wait for the kernel teardown measurements before launching any clients. The early workload overlapped the free-memory samples. | done | #1094 |
 | S.1.6 | ADDED 2026-12-30. Record the P5 check of a database saved and queried on hardware to complement QEMU exchange. | done | #1094 |
-| S.2 | Live database files. Prove locking across processes, truncate, sync, rollback recovery and failure handling before allowing in-place edits. | done | — |
-| S.2.1 | Exclude concurrent opens and namespace changes for live files. | done | — |
-| S.2.2 | Support file resizing, device flush and explicit I/O errors. | done | — |
-| S.2.3 | Connect the SQLite rollback pager to Os64 files and the native CLI. | done | — |
-| S.2.4 | Exercise contention, interrupted transactions, rollback, shrink and host interoperability in QEMU. | done | — |
-| S.2.5 | ADDED 2026-12-30. Distinguish an unreadable block map or directory from a hole or absent journal so an I/O error cannot bypass recovery. | done | — |
-| S.2.6 | ADDED 2026-12-30. Check the same storage changes against the alternate thread ABI before hardware testing. | done | — |
-| S.2.7 | ADDED 2026-12-30. Document the storage contract and implementation for review across SQLite, libos64 and the kernel. | done | — |
+| S.2 | Live database files. Prove locking across processes, truncate, sync, rollback recovery and failure handling before allowing in-place edits. | done | #1096, #1097, #1098 |
+| S.2.1 | Exclude concurrent opens and namespace changes for live files. | done | #1096 |
+| S.2.2 | Support file resizing, device flush and explicit I/O errors. | done | #1096, #1097 |
+| S.2.3 | Connect the SQLite rollback pager to Os64 files and the native CLI. | done | #1097, #1098 |
+| S.2.4 | Exercise contention, interrupted transactions, rollback, shrink and host interoperability in QEMU. | done | #1097, #1098 |
+| S.2.5 | ADDED 2026-12-30. Distinguish an unreadable block map or directory from a hole or absent journal so an I/O error cannot bypass recovery. | done | #1096 |
+| S.2.6 | ADDED 2026-12-30. Check the same storage changes against the alternate thread ABI before hardware testing. | done | #1096, #1097, #1098 |
+| S.2.7 | ADDED 2026-12-30. Document the storage contract and implementation for review across SQLite, libos64 and the kernel. | done | #1098 |
 
 ## S.2 contract
 
