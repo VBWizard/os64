@@ -13,11 +13,27 @@ database path.
 /bin/quarry /home/orchard.db
 ```
 
-![Quarry on Os64 with the orchard database, an SQL query and two rows of fruit](quarry.png)
+![Quarry with the recent databases menu open above the orchard query and its two rows of fruit](quarry.png)
 
 The connection strip identifies the current connection. **Schema** and **History**
 are on the left. On the right, type SQL above the results grid. The bottom
 line reports errors, row and change counts, and elapsed time.
+
+## Reopen a recent database
+
+Click **Open DB** to browse for a file. Click the arrow beside it or press
+**Ctrl+R** to see the ten most recently opened databases, newest first.
+Choose a path with the mouse or use the arrow keys and Enter. Escape closes
+the menu. The current database is dimmed. Finish any open transaction before
+switching. If a file has moved or is busy, Quarry keeps the previous
+connection and reports the failure on the bottom line.
+
+Quarry stores normalized absolute paths in `$HOME/.quarry.db` (by default
+`/home/.quarry.db` when HOME is unset). Two databases with the same filename
+in different folders have separate entries. Reopening a database moves it to
+the top. Older entries drop off the list without deleting the database files.
+If the workspace is busy or unwritable, you can still use **Open DB**.
+Opening the workspace itself holds its exclusive lease until you close it.
 
 ## Make your first database
 
@@ -50,6 +66,7 @@ SELECT name, quantity FROM fruit ORDER BY name;
 |---|---|
 | Run selected SQL, or the whole editor if nothing is selected | **Run**, **F5** or **Ctrl+Enter** |
 | Request cancellation | **Stop** or **Esc** |
+| Reopen a recent database | Arrow beside **Open DB** or **Ctrl+R** |
 | Open an SQL script | **Open SQL** or **Ctrl+O** |
 | Save the whole editor to a chosen path | **Save SQL** or **Ctrl+S** |
 | Bring back a previous query without executing it | Select a History entry and choose **Recall** |

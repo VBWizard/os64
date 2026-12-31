@@ -1,6 +1,8 @@
 // Exercise the workbench contract in a private directory with the pinned
 // engine and SQLite's host filesystem. The Os64 VFS runs in QEMU.
 #include "provider.h"
+#include "workspace.h"
+#include <sqlite3.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -38,8 +40,46 @@ static void transact(q_operation op)
     assert(provider->transaction(db) == (op == Q_BEGIN));
 }
 
+static void recent_databases(void)
+{
+    const char *file = "workspace.db";
+    q_recents list;
+    assert(q_recent_dbs(file, "SQLite", &list) && !list.count);
+    assert(!q_remember_db(file, "SQLite", "relative.db"));
+    assert(q_remember_db(file, "SQLite", "/home/fruit.db"));
+    assert(q_remember_db(file, "SQLite", "/home/O'Brien/fruit.db"));
+    assert(q_remember_db(file, "SQLite", "/home/fruit.db"));
+    assert(q_remember_db(file, "Other", "/home/server"));
+    assert(q_recent_dbs(file, "SQLite", &list) && list.count == 2);
+    assert(!strcmp(list.paths[0], "/home/fruit.db"));
+    assert(!strcmp(list.paths[1], "/home/O'Brien/fruit.db"));
+    for (int i = 0; i <= Q_RECENTS; ++i) {
+        char path[50];
+        snprintf(path, sizeof(path), "/home/%d.db", i);
+        assert(q_remember_db(file, "SQLite", path));
+    }
+    assert(q_recent_dbs(file, "SQLite", &list) && list.count == Q_RECENTS);
+    assert(!strcmp(list.paths[Q_RECENTS-1], "/home/1.db"));
+    assert(q_recent_dbs(file, "Other", &list) && list.count == 1);
+
+    sqlite3 *other;
+    assert(sqlite3_open(file, &other) == SQLITE_OK);
+    assert(sqlite3_exec(other, "BEGIN EXCLUSIVE", NULL, NULL, NULL) == SQLITE_OK);
+    assert(!q_remember_db(file, "SQLite", "/home/locked.db"));
+    assert(!q_recent_dbs(file, "SQLite", &list) && !list.count);
+    assert(sqlite3_close(other) == SQLITE_OK);
+    assert(q_recent_dbs(file, "SQLite", &list) && list.count == Q_RECENTS);
+    assert(!strcmp(list.paths[Q_RECENTS-1], "/home/1.db"));
+    assert(sqlite3_open("unrelated.db", &other) == SQLITE_OK);
+    assert(sqlite3_exec(other, "CREATE TABLE fruit(name)", NULL, NULL, NULL) == SQLITE_OK);
+    assert(sqlite3_close(other) == SQLITE_OK);
+    assert(!q_remember_db("unrelated.db", "SQLite", "/home/no.db"));
+    assert(!q_recent_dbs("unrelated.db", "SQLite", &list) && !list.count);
+}
+
 int main(void)
 {
+    recent_databases();
     char error[Q_ERROR];
     assert(!provider->connect("new.db", false, error));
     db = provider->connect("new.db", true, error);
