@@ -122,6 +122,11 @@ int main(int argc, char **argv)
     CHECK(resize_test() == 0);
     sqlite3 *db = NULL;
     CHECK(sqlite3_open(DB, &db) == SQLITE_OK);
+    // Keep the same connection usable for commits after rejecting the
+    // pager mode that would erase the rollback header on invalidation.
+    CHECK(sqlite3_exec(db, "PRAGMA locking_mode=EXCLUSIVE", NULL, NULL, NULL) == SQLITE_ERROR);
+    CHECK(sqlite3_exec(db, "PRAGMA main.locking_mode('Exclusive')", NULL, NULL, NULL) == SQLITE_ERROR);
+    CHECK(sqlite3_exec(db, "PRAGMA locking_mode=NORMAL", NULL, NULL, NULL) == SQLITE_OK);
     CHECK(sqlite3_exec(db, "CREATE TABLE t(v); INSERT INTO t VALUES('committed')",
                        NULL, NULL, NULL) == SQLITE_OK);
     CHECK(sqlite3_close(db) == SQLITE_OK);
