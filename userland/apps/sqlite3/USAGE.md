@@ -48,6 +48,8 @@ The file and journal each have the ext2 growth limit of 2 GiB minus one
 byte. Reserve the `-journal`, `-wal` and `-shm` names for SQLite.
 
 A zero-byte `-journal` beside a committed database is normal on Os64.
+If you remove a clean database, a new live database at that path can
+reuse the empty journal. A nonempty journal blocks creation.
 Keep the pair together. If the writer dies, reopen the original path
 **without** `-readonly` so SQLite can play back the rollback journal.
 Then run `PRAGMA integrity_check;`. A read-only open refuses a nonempty

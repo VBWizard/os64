@@ -70,6 +70,22 @@ sqlite3 -readonly scratch/crash.db "select * from t" > clean
 echo $? > cleanexit
 sqlite3 invalid.db "create table guarded(x)"
 echo $? > collision
+sqlite3 -readonly scratch/first.db "select count(*) from sqlite_schema" > firstdirty
+echo $? > firsthot
+sqlite3 scratch/first.db "pragma integrity_check; select count(*) from sqlite_schema; pragma page_count" > firstclean
+echo $? > firstreplay
+sqlite3 reuse.db "create table t(x); insert into t values(1)"
+echo $? > initial
+rm reuse.db
+echo $? > removed
+sqlite3 reuse.db "create table t(x); insert into t values(2); select * from t; pragma integrity_check" > reuse
+sqlite3 wal.db "select 1"
+echo $? > wal
+sqlite3 orphan.db "create table t(x)"
+echo $? > orphan
+/tests/sqlitetest --timing > timed
+echo $? > timedexit
+sqlite3 -readonly timing/run.db "pragma integrity_check; select count(*) from t; pragma page_count" > timedcheck
 echo done > finished
 sync
 HUSK
@@ -90,7 +106,17 @@ cp "$tmp/host.db" "$tmp/invalid.db"
 # A zero prefix alone cannot identify a cold journal.
 truncate -s 4096 "$tmp/invalid.db-journal"
 printf 'not a journal' >> "$tmp/invalid.db-journal"
-for file in host.db run script.sql invalid.db invalid.db-journal; do
+cp "$tmp/host.db" "$tmp/wal.db"
+printf '\002\002' | dd of="$tmp/wal.db" bs=1 seek=18 conv=notrunc status=none
+cp "$tmp/host.db" "$tmp/orphan.db-journal"
+# A published zero-page rollback header must not excuse a WAL main header.
+# Magic, zero records, checksum seed, zero original pages, 4 KiB sector/page.
+printf '\331\325\005\371\040\241\143\327' > "$tmp/wal.db-journal"
+truncate -s 20 "$tmp/wal.db-journal"
+printf '\000\000\020\000\000\000\020\000' >> "$tmp/wal.db-journal"
+truncate -s 4096 "$tmp/wal.db-journal"
+guarded=(invalid.db invalid.db-journal wal.db wal.db-journal orphan.db-journal)
+for file in host.db run script.sql "${guarded[@]}"; do
     debugfs -w -R "write $tmp/$file /$dir/$file" "$data"
     debugfs -R "dump /$dir/$file $tmp/verify-$file" "$data"
     cmp "$tmp/$file" "$tmp/verify-$file"
@@ -148,7 +174,25 @@ check recovered $'ok\ncommitted'
 check cleanexit 0
 check clean committed
 check collision 1
-for file in invalid.db invalid.db-journal; do
+check firsthot 1
+check firstreplay 0
+check firstclean $'ok\n0\n0'
+for file in first.db first.db-journal; do
+    tools/vmget "/home/$dir/scratch/$file" "$tmp/out" "$port"
+    [[ ! -s "$tmp/out" ]]
+done
+check initial 0
+check removed 0
+check reuse $'2\nok'
+check wal 1
+check orphan 1
+if tools/vmget "/home/$dir/orphan.db" "$tmp/unexpected" "$port" 2>/dev/null; then
+    echo "Created a main file beside a nonempty orphan journal" >&2
+    exit 1
+fi
+check timedexit 0
+check timedcheck $'ok\n100\n2'
+for file in "${guarded[@]}"; do
     tools/vmget "/home/$dir/$file" "$tmp/out" "$port"
     cmp "$tmp/$file" "$tmp/out"
 done

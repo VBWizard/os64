@@ -6,11 +6,12 @@ Read the diffs in order and use the application branch for combined tests.
 | Layer | Review | Implementation |
 |---|---|---|
 | Kernel and ABI | [#1096](https://github.com/VBWizard/os64/pull/1096) | `1ec6fea28` |
-| libos64, SQLite VFS and native fixture | [#1097](https://github.com/VBWizard/os64/pull/1097) | `19065acea` |
+| libos64, SQLite VFS and native fixture | [#1097](https://github.com/VBWizard/os64/pull/1097) | `19065acea`, `682c7d91a` |
 | Client and QEMU tests | [#1098](https://github.com/VBWizard/os64/pull/1098) | `0b95bc628` |
 
-The three implementation commits reproduce the tested S.2 implementation
-at `d43be5144`. The shared design and tracker are in the application PR.
+The initial three layers reproduce the tested S.2 implementation at
+`d43be5144`. The library follow-up and the expanded QEMU suite on the
+application branch cover the review cases in [the verification matrix](#9-reproduce-the-evidence).
 
 The [slice tracker](SQLITE.md) covers both slices. The [client guide](../../../userland/apps/sqlite3/USAGE.md)
 covers commands and file handling.
@@ -46,13 +47,14 @@ The kernel exposes file operations usable by any native application.
 
 The snapshot limit is 64 MiB per image. Live files use the ext2 growth ceiling
 of 2,147,483,647 bytes **per file**, including the journal. A transaction may
-need space for both. The client and shared libraries must match a kernel that
-implements the lease modes and syscall 81.
+need space for both. Temporary storage lives in memory. Budget for
+a second copy of the rebuilt database in memory during `VACUUM`.
+The client and shared libraries must match a kernel that implements the
+lease modes and syscall 81.
 
 Use one calling thread per process across connections and one writable database
-per transaction. Native clients must apply the same attachment policy as the
-CLI when accepting arbitrary SQL. Keep the default rollback and full sync
-settings. Shared readers, byte-range locks, WAL, multi-database atomic commit,
+per transaction. Leave attachments read-only and keep the default rollback
+and full sync settings. Shared readers, byte-range locks, WAL, multi-database atomic commit,
 network filesystems, browser storage and the graphical client are outside S.2.
 
 The recovery model assumes a running kernel, a structurally sound filesystem,
@@ -72,7 +74,7 @@ protect a pair from an external edit between processes.
 | F5 | On a leased file, successful sync must include successful completion of a device Flush. Propagate reported failure to the pager. Keep the existing behavior of ordinary ext2 sync. |
 | F6 | With default rollback journaling, preserve recoverable originals before overwriting database pages. Sync database changes before invalidating the journal. A failed commit must be reported to the caller. |
 | F7 | After a pre-commit writer death with a valid hot journal, refuse live read-only access. A new writable client must restore the committed contents and original length before serving queries. A later read-only client must see the recovered state. |
-| F8 | Preserve standalone SQLite interoperability and memory-mode operation. Refuse unsupported live targets, WAL headers, unrecognized journal headers and attempts to disable the live journal through SQL. |
+| F8 | Preserve standalone SQLite interoperability and memory-mode operation. Refuse unsupported live targets, WAL headers, unrecognized journal headers and SQL attempts to disable journaling on a writable live main database. Attached files must remain read-only. |
 
 **A failed operation may have changed the file.** An error after the journal
 length reaches zero can leave the caller uncertain whether commit took
@@ -125,8 +127,13 @@ arguments.
   accommodates the temporary copy used by `VACUUM`.
 - [Client](../../../userland/apps/sqlite3/sqlite3.c) calls `sqlite3_open_v2`,
   sets `SQLITE_DBCONFIG_ENABLE_ATTACH_WRITE` to zero and forces a schema
-  read for live files. The setting belongs to the connection. Linking the
-  shared library alone does not set it for a native caller.
+  read for live files. The Os64 port also registers `connection_defaults`
+  via `sqlite3_auto_extension` to disable writable attachments when a native
+  connection opens. With a memory main, an unqualified `PRAGMA journal_mode=OFF`
+  can reach attached pagers without consulting the live file control.
+  An attachment can report OFF, but cannot modify its file. Native callers
+  that reset automatic extensions must reapply the setting before accepting
+  SQL. Enabling writable attachments falls outside the contract.
 - [Snapshot exchange](../../../userland/apps/sqlite3/sqlite3.c) uses `load`
   and `save`. Import checks the header and uses read-only deserialization.
   Export checks size before copying, writes with `"x"`, syncs, closes and
@@ -194,7 +201,9 @@ recycle the file object under the driver.
 **Lookup and I/O errors.** [`ext2_dir_lookup`](../../../kernel/src/driver/filesystem/ext2/ext2.c)
 separates successful lookup with inode zero from a failed scan. The cached
 block-map walker records failure separately from a zero block pointer.
-Checked directory scans and file reads inspect that flag. A real sparse
+Buffer allocation failure in the cached walk fails the operation. Checked
+directory scans and file reads inspect the failure flag. A malformed entry
+fails the directory scan. A real sparse
 hole yields zeros. The legacy `ext2_dir_find` interface still collapses
 a failed lookup to zero, so callers needing proof of absence must use the
 checked path. [`ext2_write`](../../../kernel/src/driver/filesystem/ext2/ext2_write.c)
@@ -220,14 +229,18 @@ Shrink follows the block map in this order.
 
 The ordering aims to keep freed blocks unreachable. Resize spans several
 writes. Tail clearing or pruning can precede publication of the new size.
-A late failure can leave changes, leaked space or stale counts. The error
+If pruning fails after clearing indirect pointers but before publishing
+the shorter inode, the file can retain its old size with holes that read
+as zeros. A late failure can also leave leaked space or stale counts. The error
 path attempts to reread the inode. It cannot undo the preceding writes.
 
 **Sync.** `ext2_sync` returns success for ordinary write-through handles.
 For leased handles it calls the device's `block_operations.flush`.
 [`nvme_flush_device` and `nvme_flush_controller`](../../../kernel/src/driver/system/nvme.c)
 issue Flush for the selected namespace under the controller I/O lock.
-The driver samples completion status before returning the queue slot.
+The driver polls with interrupts disabled under the controller I/O lock
+and samples completion status before returning the queue slot. A timeout
+in `nvme_wait_for_completion` panics.
 A failed completion propagates through sync to `SQLITE_IOERR_FSYNC`.
 This barrier can cover other writes to that namespace. It provides no
 cross-device ordering. System sync visits open files. Shutdown retains
@@ -250,11 +263,12 @@ its own path strings when looking up journal owners.
 | Observation in `open_main` | Action |
 |---|---|
 | Main `L` succeeds | Hold it while probing the journal with `L`. |
-| Main missing and create requested | Probe the journal first. Refuse an existing journal, even an empty one. Otherwise atomically create the main with `X`. |
-| Busy during either `L` | Return `SQLITE_BUSY`. Release any descriptors acquired on this attempted open. |
-| Missing main without create, failed lookup or failed `X` | Refuse the open. An exclusive-create race can return `SQLITE_CANTOPEN`. |
-| Nonempty main | Read 20 bytes. Require the 16-byte SQLite signature and rollback format values 1 at offsets 18 and 19. Leave schema validation to SQLite. |
+| Main missing and create requested | Probe the journal first. Reject a nonempty or unreadable journal. Keep a zero-length journal leased through creation of the main with `X`. |
+| Busy during either `L` | Return `SQLITE_BUSY`. Release descriptors acquired on this attempt. |
+| Main creation fails | For an ordinary create request, release any empty journal and retry the pair once, main first, with creation disabled. A winner still holding the lease yields busy. A closed winner can be opened normally. Exclusive creation fails without retry. |
+| Missing main without create or failed lookup | Refuse the open. |
 | Nonempty journal | Require at least 512 bytes. Check the first 28 bytes for rollback magic or eight zero bytes and plausible sector and page sizes at offsets 20 and 24. Each must be a power of two from 512 through 65536. Refuse read-only access even if the prefix is cold. |
+| Nonempty main | Require the SQLite signature and rollback format values 1 at offsets 18 and 19. Allow 20 leading zero bytes for recovery when a validated journal prefix has published magic and an original page count of zero at offset 16. |
 
 A plausible header cannot establish which database a journal belongs to.
 Reserve companion names for SQLite. The two path operations are separate.
@@ -313,6 +327,13 @@ Return commit result              main and journal leases remain until close
 | After database sync but before journal invalidation | The rollback information is still live. A completed database Flush alone does not establish commit. |
 | After journal truncation, before the caller receives success | The next opener sees an empty journal if truncation took effect. The transaction may be committed even if the writer never acknowledged it. |
 
+**A first transaction can spill before page one is written.** The file
+can grow beyond a sparse first page, with no committed SQLite signature.
+`check_pair` inspects the journal first so the pager can restore the
+original zero length. A cold header, a missing journal or a journal for
+an existing nonempty database gives no such exception. A WAL header
+still fails the main-file check.
+
 **Recovery.** On the next writable schema read, `sqlite3PagerSharedLock`
 uses `hasHotJournal`. A nonempty file alone does not establish that replay
 is needed. SQLite examines the lock state, database length and journal
@@ -342,15 +363,18 @@ tools/test_sqlite_qemu.sh
 | F3, F4, F5 | [Driver fixture](../../../tools/test_ext2_close_host.c) distinguishes a missing leaf from an injected directory read failure. It tests busy and denied opens, a failing and succeeding mock flush, a failed indirect lookup and a failed first truncate write. A sparse write at 80 MiB on 1 KiB blocks reaches triple indirection. Shrink and regrowth verify tail zeros. Free counts return to baseline. |
 | F4, F6 | Guest fixture shrinks 409600 bytes to 300001 then 60001, checks cursor preservation and samples the retained byte and 4095 zero bytes after regrowth. The [guest script](../../../tools/test_sqlite_qemu.sh) rolls back a delete, commits another insert, creates and drops a large table, then runs `VACUUM`. Both SQLite engines report `ok` and Apple, Pear, Plum. |
 | F6, F7 | The child changes `committed` to `uncommitted` and inserts a 400000-byte blob without committing. After the kill, the parent verifies size over 400000 and the eight journal magic bytes. A fresh read-only client fails. A writable client reports `ok` and just `committed`. A subsequent read-only client and host SQLite confirm the row. |
-| F8 | The script checks memory SQL, snapshot exchange in both directions, refusal of journal disabling, a device path and a malformed main file. It compares the main and an unrelated zero-prefixed journal byte for byte after refusal. |
+| F3, F7 | A second child spills during its first transaction. The fixture verifies the enlarged file, 20 leading zero bytes and published journal magic. Read-only open fails. Writable recovery returns `ok`, no schema entries and zero pages. Both files measure zero bytes afterward. |
+| F3, F8 | Remove a clean database, leaving its empty journal. Recreate the database and verify new data. Refuse creation beside a nonempty orphan journal. Reject a WAL header even beside a plausible published zero-page journal. Compare rejected inputs byte for byte. |
+| F8 | The script checks memory SQL, snapshot exchange in both directions, refusal of journal disabling, a device path and a malformed main file. It compares a main and an unrelated zero-prefixed journal byte for byte after refusal. The native fixture tries an unqualified journal change on a memory main, checks the attachment is read-only and expects `SQLITE_READONLY` on deletion. |
 
-The coverage column identifies the requirements exercised by each test.
-For example, F8 includes WAL refusal, which follows from the header check
-in `open_main`. The script has no dedicated WAL input. Likewise, the fixture
-observes the main file after the kill and the script checks the recovered
-rows. Neither records an NVMe command trace.
+A separate host experiment using the pinned engine and a file-call shim
+inserted a competing creator between the initial miss and `X`. Before the
+retry, both cases returned `SQLITE_CANTOPEN`. With the retry a held lease
+returned `SQLITE_BUSY` and a released file opened. This deterministic
+injection was separate from the guest suite, which tests contention after
+the writer acquires its leases.
 
-**Recorded results.** The S.2 QEMU runs on the S.1 stack and the separate
+**Recorded results.** The initial S.2 QEMU runs on the S.1 stack and the separate
 `ab1825974` compatibility build passed. The kernel reported 10/10 and
 11/11 late tests respectively. Both exported live and recovered databases
 measured 8192 bytes in both runs. These sizes are observations in the run
@@ -358,16 +382,55 @@ logs. The script asserts rows and integrity. The stopped data partitions
 passed `e2fsck -fn`. The [host runner](../../../tools/test_ext2_close_host.sh)
 passed with ASan, UBSan, leak detection and its own filesystem check.
 The driver fixture injects a callback failure, without inducing an actual
-NVMe hardware failure. S.1 hardware snapshot acceptance is separate from
-S.2 live-file testing.
+NVMe hardware failure. The expanded suite with `682c7d91a` passed on
+the S.1 stack with 10/10 late tests and a clean stopped filesystem.
+
+**P5 live-file timing, 2026-12-31.** These trials used the installed S.2
+build on `ab1825974` before the library review fixes. It ran SQLite
+3.55.0 with 4096-byte pages, DELETE journaling and FULL sync. Read `/sys/cpu/waits` immediately before and
+after each timed CLI command. The last two columns give the longest
+stretch since the preceding read. Each was in `gui_event_wait_any`.
+
+| CLI workload | Wall time | Before | After |
+|---|---:|---:|---:|
+| 100 separate autocommit inserts into a one-column table | 0.85 s | 28 µs | 4 µs |
+| Drop a table holding a 4 MiB zeroblob, then vacuum | 0.12 s | 14 µs | 5 µs |
+
+The long-stretch count (at least 1 ms) stayed at 398. The longest since
+boot stayed at 11,766 µs in `gui_event_wait_any`. The database shrank
+from 1,028 pages to two, retained 100 rows and passed `integrity_check`.
+The [wait accounting](../../../kernel/src/wait_if.c) measures stretches
+after a wait. A polling syscall can miss that path entirely.
+
+To measure file operations directly, run `/tests/sqlitetest --timing` in
+a fresh writable directory for each trial. The [timing fixture](../../../userland/tests/sqlitetest/timing.c)
+wraps the installed VFS callbacks with `os64_micros`. Setup and populating
+the large table happen outside the measured phases. Each run had 300
+`xSync` and 100 `xDelete` calls during inserts, then six syncs, two
+deletes and one `xTruncate` during drop and vacuum. Journal deletion
+includes its own resize and sync. Each result reopened read-only with
+100 rows, two pages and a successful integrity check.
+
+| Phase | Run | Elapsed (µs) | Max sync (µs) | Max delete (µs) | Main resize (µs) |
+|---|---:|---:|---:|---:|---:|
+| 100 commits | 1 | 790328 | 1330 | 2011 | — |
+| 100 commits | 2 | 828168 | 1434 | 2000 | — |
+| 100 commits | 3 | 809868 | 1332 | 2018 | — |
+| Drop and vacuum | 1 | 65386 | 1203 | 1881 | 12240 |
+| Drop and vacuum | 2 | 66215 | 1113 | 1756 | 12644 |
+| Drop and vacuum | 3 | 67287 | 975 | 1646 | 13462 |
+
+The resize took 12.24–13.46 ms in these trials. Callback time includes
+scheduling and syscall overhead. Measuring interrupt latency and effects
+on input or audio requires tracing the critical sections under load.
 
 ### 10. Review questions and limits of evidence
 
 | Area | What to check beyond the passing cases |
 |---|---|
 | Lease lifetime | Trace reservation failure, read-only demotion, sharing and delayed final unpin. The two-process test does not exercise concurrent last-close races with in-flight I/O. |
-| File identity | Check alternate spellings, mount changes, a competing creator between the two opens and an orphan journal beside a missing main. Header checks cannot pair a valid journal with a particular database. |
+| File identity | Check alternate spellings and mount changes. Mounting over an ancestor can redirect future path lookups while the original inode stays leased. Header checks cannot pair a valid journal with a particular database. |
 | Partial failures | Check disk exhaustion and failures after pruning, bitmap publication or the final inode update. The injected first-write failure precedes those stages. Check accounting, cached map validity and whether subsequent recovery can proceed. |
 | Commit boundary | Kill at additional points, especially header publication, journal invalidation and replay itself. Check outcomes after a failed final Flush. The demonstrated kill follows a successful spill and precedes commit. |
-| Concurrency and cost | Measure long shrink operations under the mount-wide spinlock and namespace Flush latency. Concurrent readers would require a coherent inode/block map and real shared/reserved/exclusive lock arbitration. |
+| Concurrency and cost | Measure time with interrupts disabled during shrink under the mount write lock and Flush under the controller I/O lock. Concurrent readers would require a coherent inode/block map and real shared/reserved/exclusive lock arbitration. |
 | Storage faults | NVMe data read/write completion errors still take the kernel panic path. ext2 metadata has no transactional power-loss guarantee. A process kill leaves the kernel and drive powered. Power interruption, media failure and torn writes require separate evidence. |

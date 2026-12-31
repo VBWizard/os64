@@ -21,6 +21,8 @@ then traces recovery after a writer dies.
 | S.2.5 | ADDED 2026-12-30. Distinguish an unreadable block map or directory from a hole or absent journal so an I/O error cannot bypass recovery. | done | #1096 |
 | S.2.6 | ADDED 2026-12-30. Check the same storage changes against the alternate thread ABI before hardware testing. | done | #1096, #1097, #1098 |
 | S.2.7 | ADDED 2026-12-30. Document the storage contract and implementation for review across SQLite, libos64 and the kernel. | done | #1098 |
+| S.2.8 | ADDED 2026-12-31. Measure commit and shrink latency on hardware because the wait counter can omit polling. | done | #1096, #1097, #1098 |
+| S.2.9 | ADDED 2026-12-31. Exercise and fix first-transaction recovery, empty journal reuse, attachment defaults and competing creates after review. | done | #1097, #1098 |
 
 ## S.2 contract
 
@@ -90,5 +92,4 @@ The P5 ran the client and shared library from 246964ed8. The operator
 created a fruit table, inserted Apple and Pear, saved the database and
 successfully queried it after reopening. In hexedit the file showed
 the SQLite header, the table definition and both fruit names. This
-exercised snapshot export and readback on hardware. Live writes and
-crash recovery belong to S.2.
+exercised snapshot export and readback on hardware. For S.2, see the [live P5 measurements and QEMU recovery evidence](SQLITE_S2.md#9-reproduce-the-evidence).
