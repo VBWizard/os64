@@ -10,18 +10,41 @@ static bool scalar(sqlite3 *db, const char *sql, int *value)
     return sqlite3_finalize(s) == SQLITE_OK && ok;
 }
 
-// QRY1. Don't install tables in an unrelated database at the workspace path.
+// S.4.1 workspaces have the QRY1 application ID and user_version zero.
+// Install the new tables in the caller's transaction. A collision or a
+// failed first write rolls the entire upgrade back, including the version.
 static bool initialize(sqlite3 *db)
 {
-    int id, occupied;
-    if (!scalar(db, "PRAGMA application_id", &id)) return false;
-    if (id) return id == 0x51525931;
-    if (!scalar(db, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema)", &occupied) || occupied)
-        return false;
+    int id, version, occupied;
+    if (!scalar(db, "PRAGMA application_id", &id) ||
+        !scalar(db, "PRAGMA user_version", &version)) return false;
+    if (id == 0x51525931) {
+        if (version != 0) return version == 1;
+        if (!scalar(db, "SELECT EXISTS(SELECT id,provider,path FROM recents)", &occupied))
+            return false;
+    } else {
+        if (id || version ||
+            !scalar(db, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema)", &occupied) || occupied)
+            return false;
+        if (sqlite3_exec(db,
+            "CREATE TABLE recents (id INTEGER PRIMARY KEY, provider TEXT NOT NULL,"
+            " path TEXT NOT NULL, UNIQUE(provider,path));"
+            "PRAGMA application_id=0x51525931", NULL, NULL, NULL) != SQLITE_OK) return false;
+    }
+    // Recents are evicted independently. Neither SQL table depends on a
+    // recent row, whose ID also changes each time a database is reopened.
     return sqlite3_exec(db,
-        "CREATE TABLE recents (id INTEGER PRIMARY KEY, provider TEXT NOT NULL,"
-        " path TEXT NOT NULL, UNIQUE(provider,path));"
-        "PRAGMA application_id=0x51525931", NULL, NULL, NULL) == SQLITE_OK;
+        "CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1),"
+        " save_history INTEGER NOT NULL CHECK(save_history IN (0,1))) STRICT;"
+        "INSERT INTO settings VALUES(1,1);"
+        "CREATE TABLE scratchpads (provider TEXT NOT NULL, path TEXT NOT NULL,"
+        " sql TEXT NOT NULL, PRIMARY KEY(provider,path)) STRICT;"
+        "CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " provider TEXT NOT NULL, path TEXT NOT NULL, sql TEXT NOT NULL,"
+        " last_used INTEGER NOT NULL DEFAULT (unixepoch()),"
+        " pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))) STRICT;"
+        "CREATE INDEX history_target ON history(provider,path,id DESC);"
+        "PRAGMA user_version=1", NULL, NULL, NULL) == SQLITE_OK;
 }
 
 static sqlite3 *open_workspace(const char *file)
@@ -29,7 +52,7 @@ static sqlite3 *open_workspace(const char *file)
     if (!file || !*file) return NULL;
     sqlite3 *db = NULL;
     if (sqlite3_open_v2(file, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) == SQLITE_OK &&
-        sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK && initialize(db))
+        sqlite3_exec(db, "PRAGMA trusted_schema=OFF; BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK && initialize(db))
         return db;
     sqlite3_close(db);
     return NULL;
@@ -44,23 +67,33 @@ static bool finish(sqlite3 *db, bool ok)
 
 static bool prepare(sqlite3 *db, sqlite3_stmt **s, const char *sql, const char *provider)
 {
-    return sqlite3_prepare_v2(db, sql, -1, s, NULL) == SQLITE_OK &&
+    return provider && *provider && sqlite3_prepare_v2(db, sql, -1, s, NULL) == SQLITE_OK &&
            sqlite3_bind_text(*s, 1, provider, -1, SQLITE_STATIC) == SQLITE_OK;
+}
+
+static bool valid_path(const char *path)
+{
+    if (!path || path[0] != '/') return false;
+    for (size_t n = 1; n < Q_PATH; ++n) if (!path[n]) return true;
+    return false;
+}
+
+static bool target(sqlite3 *db, sqlite3_stmt **s, const char *sql,
+                   const char *provider, const char *path)
+{
+    return prepare(db, s, sql, provider) &&
+           sqlite3_bind_text(*s, 2, path, -1, SQLITE_STATIC) == SQLITE_OK;
 }
 
 bool q_remember_db(const char *workspace, const char *provider, const char *path)
 {
-    if (!path || path[0] != '/') return false;
-    size_t n = 0;
-    while (n < Q_PATH && path[n]) n++;
-    if (n == Q_PATH) return false;
+    if (!valid_path(path)) return false;
     sqlite3 *db = open_workspace(workspace);
     if (!db) return false;
     sqlite3_stmt *s = NULL;
     // A fresh rowid on every visit gives a stable order even for opens in
     // the same clock tick. Eviction affects the recent list for this provider.
-    bool ok = prepare(db, &s, "INSERT OR REPLACE INTO recents(provider,path) VALUES(?1,?2)", provider) &&
-              sqlite3_bind_text(s, 2, path, (int)n, SQLITE_STATIC) == SQLITE_OK &&
+    bool ok = target(db, &s, "INSERT OR REPLACE INTO recents(provider,path) VALUES(?1,?2)", provider, path) &&
               sqlite3_step(s) == SQLITE_DONE;
     ok = sqlite3_finalize(s) == SQLITE_OK && ok;
     if (ok) {
@@ -98,5 +131,147 @@ bool q_recent_dbs(const char *workspace, const char *provider, q_recents *out)
     ok = sqlite3_finalize(s) == SQLITE_OK && ok;
     if (!finish(db, ok)) return false;
     out->count = count;
+    return true;
+}
+
+static bool valid_sql(const char *sql)
+{
+    if (!sql) return false;
+    for (size_t n = 0; n <= Q_SQL_LIMIT; ++n) if (!sql[n]) return true;
+    return false;
+}
+
+static bool history_setting(sqlite3 *db, int *enabled)
+{
+    return scalar(db, "SELECT save_history FROM settings WHERE id=1", enabled) &&
+           (*enabled == 0 || *enabled == 1);
+}
+
+static bool load_text(const char *workspace, const char *provider, const char *path,
+                      bool history, q_text_reader read, void *user)
+{
+    if (!valid_path(path) || !read) return false;
+    sqlite3 *db = open_workspace(workspace);
+    if (!db) return false;
+    int enabled;
+    if (history) {
+        if (!history_setting(db, &enabled)) return finish(db, false);
+        if (!enabled) return finish(db, true);
+    }
+    sqlite3_stmt *s = NULL;
+    const char *query = history ?
+        "SELECT id,sql FROM history WHERE provider=?1 AND path=?2 ORDER BY id DESC LIMIT ?3" :
+        "SELECT 0,sql FROM scratchpads WHERE provider=?1 AND path=?2";
+    bool ok = target(db, &s, query, provider, path) &&
+              (!history || sqlite3_bind_int(s, 3, Q_HISTORY) == SQLITE_OK);
+    while (ok) {
+        int rc = sqlite3_step(s);
+        if (rc == SQLITE_DONE) break;
+        if (rc != SQLITE_ROW || sqlite3_column_type(s, 1) != SQLITE_TEXT) {
+            ok = false;
+            break;
+        }
+        const char *sql = (const char *)sqlite3_column_text(s, 1);
+        int bytes = sqlite3_column_bytes(s, 1);
+        // Never offer a truncated statement for recall, even if the
+        // workspace was edited with another SQLite client.
+        if (!sql || bytes < 1 || bytes > Q_SQL_LIMIT) { ok = false; break; }
+        int i = 0;
+        while (i < bytes && sql[i]) ++i;
+        ok = i == bytes && read(user, sqlite3_column_int64(s, 0), sql, (size_t)bytes);
+    }
+    ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+    return finish(db, ok);
+}
+
+bool q_load_history(const char *workspace, const char *provider, const char *path,
+                    q_text_reader read, void *user)
+{
+    return load_text(workspace, provider, path, true, read, user);
+}
+
+bool q_load_scratchpad(const char *workspace, const char *provider, const char *path,
+                       q_text_reader read, void *user)
+{
+    return load_text(workspace, provider, path, false, read, user);
+}
+
+bool q_save_scratchpad(const char *workspace, const char *provider, const char *path,
+                       const char *sql)
+{
+    if (!valid_path(path) || !valid_sql(sql)) return false;
+    sqlite3 *db = open_workspace(workspace);
+    if (!db) return false;
+    sqlite3_stmt *s = NULL;
+    const char *query = *sql ?
+        "INSERT INTO scratchpads(provider,path,sql) VALUES(?1,?2,?3)"
+        " ON CONFLICT(provider,path) DO UPDATE SET sql=excluded.sql" :
+        "DELETE FROM scratchpads WHERE provider=?1 AND path=?2";
+    bool ok = target(db, &s, query, provider, path) &&
+              (!*sql || sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK) &&
+              sqlite3_step(s) == SQLITE_DONE;
+    ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+    return finish(db, ok);
+}
+
+static bool touch(sqlite3 *db, const char *provider, const char *path, int64_t id, const char *sql)
+{
+    sqlite3_stmt *s = NULL;
+    bool ok = target(db, &s,
+        "UPDATE history SET last_used=unixepoch() WHERE provider=?1 AND path=?2 AND id=?3 AND sql=?4",
+        provider, path) && sqlite3_bind_int64(s, 3, id) == SQLITE_OK &&
+        sqlite3_bind_text(s, 4, sql, -1, SQLITE_STATIC) == SQLITE_OK &&
+        sqlite3_step(s) == SQLITE_DONE && sqlite3_changes(db) == 1;
+    ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+    return ok;
+}
+
+bool q_touch_run(const char *workspace, const char *provider, const char *path,
+                 int64_t id, const char *sql)
+{
+    if (!valid_path(path) || !valid_sql(sql) || !id) return false;
+    sqlite3 *db = open_workspace(workspace);
+    if (!db) return false;
+    int enabled;
+    bool ok = history_setting(db, &enabled) && (!enabled || touch(db, provider, path, id, sql));
+    return finish(db, ok);
+}
+
+bool q_record_run(const char *workspace, const char *provider, const char *path,
+                  const char *sql, int64_t *id)
+{
+    *id = 0;
+    if (!valid_path(path) || !valid_sql(sql) || !*sql) return false;
+    sqlite3 *db = open_workspace(workspace);
+    if (!db) return false;
+    int enabled;
+    if (!history_setting(db, &enabled)) return finish(db, false);
+    if (!enabled) return finish(db, true);
+
+    // Check the durable head while holding the write transaction. Another
+    // session may have updated history since the list was displayed.
+    sqlite3_stmt *s = NULL;
+    int64_t row = 0;
+    bool ok = target(db, &s,
+        "SELECT id FROM history WHERE id=(SELECT id FROM history WHERE provider=?1 AND path=?2"
+        " ORDER BY id DESC LIMIT 1) AND sql=?3", provider, path) &&
+        sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK;
+    if (ok) {
+        int rc = sqlite3_step(s);
+        if (rc == SQLITE_ROW) row = sqlite3_column_int64(s, 0);
+        else ok = rc == SQLITE_DONE;
+    }
+    ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+    if (ok && row) ok = touch(db, provider, path, row, sql);
+    else if (ok) {
+        ok = target(db, &s, "INSERT INTO history(provider,path,sql) VALUES(?1,?2,?3)",
+                    provider, path) &&
+             sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK &&
+             sqlite3_step(s) == SQLITE_DONE;
+        ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+        if (ok) row = sqlite3_last_insert_rowid(db);
+    }
+    if (!finish(db, ok)) return false;
+    *id = row;
     return true;
 }

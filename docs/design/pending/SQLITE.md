@@ -50,6 +50,11 @@ then traces recovery after a writer dies.
 | S.4.2a.8 | ADDED 2026-12-31. Placement and sizing regression fixtures lack current file and corner policy dependencies. Refresh their test doubles and run both suites. | done | #1103 |
 | S.4.2a.9 | ADDED 2026-12-31. A hardware run left the parent open after a delay. Check the five-second retry window against the 30-second fixture pause and document both outcomes. | done | #1103 |
 | S.4.3 | ADDED 2026-12-31. Store Quarry settings, scratchpads, history and recent files in the user's workspace database. | in progress | #1101 |
+| S.4.3.1 | Preserve the ten recent database paths per provider in a separate workspace with a short lease. | done | #1101 |
+| S.4.3.2 | Upgrade existing workspaces transactionally and store workspace settings and key scratchpads by provider and path. | done | — |
+| S.4.3.3 | Record executed SQL and reload recent history for the active database. Keep SQL usable if the workspace is unavailable. | done | — |
+| S.4.3.4 | Check migration, isolation, locking and rollback on the host. Verify persistence and switching in QEMU and update the manual. | done | — |
+| S.4.3.5 | Verify the workspace upgrade and history on hardware. | pending | — |
 | S.4.4 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | pending | — |
 | S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |
 | S.4.6 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
@@ -59,6 +64,21 @@ then traces recovery after a writer dies.
 | S.4.8.2 | ADDED 2026-12-31. The gate in #1102 covers one parent. Test that sibling windows and background commands cannot bypass a pending decision on shared state. Recheck the target before applying the reply. | pending | — |
 | S.4.8.3 | ADDED 2026-12-31. Review of #1102 found that pinning the parent after open can cover its prompt. Follow parent pin changes and test pinning and unpinning with the box open. | pending | — |
 | S.4.9 | ADDED 2026-12-31. Desktop testing found no dedicated message box icons in Roam Classic or Yonder XP. Add warning (!), question (?), error (X) and information (i) to both sets. Try the selected set, then the default set, then the built-in drawings. Verify partial sets and missing artwork. | pending | — |
+
+## S.4.3 workspace checks
+
+`tools/test_quarry_host.sh` exercises the upgrade from the recent list,
+rollback on a schema collision, unsupported versions, contention, provider
+and path separation, scratchpad replacement and clearing, and history
+storage and recall. The scratchpad API is covered here. Editor recovery
+and command-line script precedence belong to S.4.4.
+
+The compatibility guest started with an S.4.1 workspace and two database
+paths. Quarry preserved the menu, recorded separate queries, recalled SQL
+after restart and kept queries against the workspace itself out of stored
+history. After disabling recording, another run appeared in memory and
+disappeared on reconnect. Host SQLite read both original queries from the
+stopped guest's workspace and reported `ok` for `PRAGMA integrity_check`.
 
 ## S.3 desktop client
 
