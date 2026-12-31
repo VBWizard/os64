@@ -55,6 +55,7 @@ then traces recovery after a writer dies.
 | S.4.3.3 | Record executed SQL and reload recent history for the active database. Keep SQL usable if the workspace is unavailable. | done | #1104 |
 | S.4.3.4 | Check migration, isolation, locking and rollback on the host. Verify persistence and switching in QEMU and update the manual. | done | #1104 |
 | S.4.3.5 | Verify the workspace upgrade and history on hardware. | pending | #1104 |
+| S.4.3.6 | ADDED 2026-12-31. The file picker failed with mismatched client and library headers. Check the compiled UI layouts and exercise the corrected pair in QEMU. | done | #1104 |
 | S.4.4 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | pending | — |
 | S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |
 | S.4.6 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
@@ -79,6 +80,15 @@ after restart and kept queries against the workspace itself out of stored
 history. After disabling recording, another run appeared in memory and
 disappeared on reconnect. Host SQLite read both original queries from the
 stopped guest's workspace and reported `ok` for `PRAGMA integrity_check`.
+
+Before packaging Quarry with a separately built libos64, compile the
+client against that library's headers. Run
+`tools/check_quarry_ui_layout.sh userland/bin/quarry userland/bin/libos64.so`
+with the two unstripped inputs. This GDB check compares field offsets
+and sizes for shared UI types. A different text field size shifted the
+picker's window handle, result and path by 224 bytes in a mixed build.
+Test **Open DB** by selecting a database through the picker as well as
+by reopening a recent entry. These take different paths.
 
 ## S.3 desktop client
 
