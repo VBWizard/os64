@@ -55,6 +55,7 @@ then traces recovery after a writer dies.
 | S.4.6 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
 | S.4.7 | Follow interface and document font sizes, support editor clipboard commands and start Open DB with a removable database filter. | pending | — |
 | S.4.8 | ADDED 2026-12-31. Separate modal document and transaction decisions, exercise the desktop workflow and update the manual. | pending | — |
+| S.4.9 | ADDED 2026-12-31. Desktop testing found no dedicated message box icons in Roam Classic or Yonder XP. Add warning (!), question (?), error (X) and information (i) to both sets. Try the selected set, then the default set, then the built-in drawings. Verify partial sets and missing artwork. | pending | — |
 
 ## S.3 desktop client
 
