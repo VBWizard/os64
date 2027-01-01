@@ -500,10 +500,10 @@ static void paint_cases(void)
                     " ff0000ff ff0000ff ffff0000 ffff0000 ff0000ff ff0000ff ffff0000 ffff0000\n");
     // A pixel whose middle is the centre is at the turn's start, whatever
     // the sign of zero its offset works out to: red here, not the blue of
-    // half a turn on.
+    // half a turn on (a stop at half the turn itself would answer either).
     paint_page_case("a conic gradient's centre pixel is at its start",
                     "<!doctype html><style>body { margin: 0 } div { width: 1px; height: 1px;"
-                    " background: conic-gradient(#ff0000 0 50%, #0000ff 50%) }</style><div></div>",
+                    " background: conic-gradient(#ff0000 0 25%, #0000ff 25%) }</style><div></div>",
                     200, (os64_gui_rect_t){0, 0, 200, 100}, true,
                     "fill 0 0 200 100 #fefefe\n"
                     "pixels 0 0 1 1 ffff0000\n");

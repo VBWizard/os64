@@ -579,7 +579,7 @@ mutants = [
      '    cu->reads_up = garb_decl_has_var(d);', '    cu->reads_up = false;', UPDATES),
     ('recompute-a-restyled-element-under-a-moved-map-stops', CASCADE,
      '    bool moved = customs_moved(c, &old, s) || (owed && !holds_moved(c, s));',
-     '    bool moved = customs_moved(c, &old, s);', UPDATES),
+     '    bool moved = customs_moved(c, &old, s) || (owed && false);', UPDATES),
     ('recompute-an-origin-names-nothing', CASCADE,
      '            moved_name(c, n->own[k].name, n->own[k].len);\n            moved = true;',
      '            moved = true;', UPDATES),
