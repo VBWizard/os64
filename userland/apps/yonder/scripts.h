@@ -886,6 +886,13 @@ bool yonder_scripts_running(const yonder_scripts_t *scripts);
 load_script_t yonder_scripts_deferred(const yonder_scripts_t *scripts);
 load_script_t yonder_scripts_async(const yonder_scripts_t *scripts);
 uint32_t yonder_scripts_async_runs(const yonder_scripts_t *scripts);
+// For a record. async_waits: how many of those `load` waits for, and one of
+// them, by its name: the first still out, or the first in hand (`out` says
+// which). async_last: the last that ran, or was failed, before `load` began,
+// and when, on the navigation timing's clock. The names are the host's,
+// NULL for none.
+const char *yonder_scripts_async_waits(const yonder_scripts_t *scripts, uint32_t *count, bool *out);
+const char *yonder_scripts_async_last(const yonder_scripts_t *scripts, uint64_t *at_us);
 // The next deferred script run, or failed, as one task: the load's order
 // says when. False when none is in hand.
 bool yonder_scripts_step_deferred(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
@@ -1433,6 +1440,12 @@ size_t yonder_scripts_adopted(const yonder_scripts_t *scripts, const os64_html_n
 // them, and for no host.
 bool yonder_scripts_sheet_text(const yonder_scripts_t *scripts, const os64_html_node_t *node,
                                os64_dom_adopted_sheet_t *out);
+// Whether a script turned a `style`'s or `link`'s sheet off
+// (os64_dom_sheet_disabled); false for no host.
+bool yonder_scripts_sheet_disabled(const yonder_scripts_t *scripts, const os64_html_node_t *node);
+// The document's version when a link's `disabled` attribute was last taken
+// off (os64_dom_link_enabled); 0 for no host.
+uint64_t yonder_scripts_link_enabled(const yonder_scripts_t *scripts, const os64_html_node_t *link);
 // The page's storage (dom.h § Web storage): every task the host runs ends
 // with os64_dom_storage_settle, which commits what is due; `due` is when
 // the next commit is (UINT64_MAX for none, yonder_now_ms' clock), and

@@ -391,8 +391,9 @@ when the staged rebuild builds its sheet table (`sheets_start` in
 `script_rebuild`, which reads the model's sheets, a `<style>`'s text as
 the CSSOM left it, and the adopted sheets), so it is in the layout of the
 script's change, which compares. A linked sheet's bytes arrive later
-(`sheet_arrived`), and the page on screen is laid out again then
-(`relayout`), a frame by `frame_owes`. The page arrives after its parse is
+(`sheet_arrived`), and the page on screen is laid out again in that pass
+of the loop, once for every sheet the pass brought (`sheets_settle`), a
+frame by `frame_owes`. The page arrives after its parse is
 over (`stream_finish`, then `arrive`, whose `sheets_start` builds the
 table the page arrives with). So the caller tells a linked sheet's
 arrival apart by where its entry came from:

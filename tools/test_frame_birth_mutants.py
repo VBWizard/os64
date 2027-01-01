@@ -70,7 +70,7 @@ mutants = [
      '                *h_word(at) |= H_IFRAME_BORN | (iframe_born_blank(at) ? H_IFRAME_BIRTH : 0);',
      '                *h_word(at) |= iframe_born_blank(at) ? H_IFRAME_BIRTH | H_IFRAME_BORN : 0;', BORN),
     ('turn-settles-the-born-fact', HTML,
-     '    if ((word & H_IFRAME_BORN) && iframe_addresses(iframe))\n        word &= ~H_IFRAME_BORN;\n', '', BORN),
+     '    if ((word & H_IFRAME_BORN) && iframe_addresses(iframe))\n        word &= ~H_IFRAME_BORN;\n', '', DOOR),
     ('mark-after-the-turn-ends-born', HTML_DOM,
      '    if (!(*h_word(e) & H_IFRAME_BIRTH))\n        *h_word(e) &= ~H_IFRAME_BORN;\n', '', BORN),
     ('mark-before-the-turn-leaves-born', HTML_DOM,

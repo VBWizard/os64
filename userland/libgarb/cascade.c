@@ -973,8 +973,21 @@ static const garb_value_t *format_hint(const garb_value_t *v, int32_t n)
     return want_string ? NULL : first;
 }
 
-// One `src` entry in [i, n): url() [format()] — tech() drops it — or
-// local(<family-name>). False for one written wrong, or with tech().
+// A supported technology list contains the variations keyword alone.
+// Conditional queries use identifiers, distinct from legacy format strings.
+static bool font_hint(const garb_value_t *t, bool tech)
+{
+    int32_t i=0,n=t->nchildren;
+    trim(t->children,&i,&n);
+    if (n!=i+1 || t->children[i].kind!=GARB_IDENT)
+        return false;
+    const garb_value_t *v=t->children+i;
+    if (tech) return ieq(v->text,v->len,"variations");
+    return ieq(v->text,v->len,"woff2") || ieq(v->text,v->len,"woff") ||
+           ieq(v->text,v->len,"truetype") || ieq(v->text,v->len,"opentype");
+}
+
+// One source is local(), or url() with optional format() then tech().
 static bool face_src(garb_cascade_t *c, const garb_value_t *v, int32_t i, int32_t n, garb_face_src_t *out)
 {
     trim(v, &i, &n);
@@ -1008,8 +1021,11 @@ static bool face_src(garb_cascade_t *c, const garb_value_t *v, int32_t i, int32_
             continue;
         if (v[i].kind != GARB_FUNCTION)
             return false;
-        if (ieq(v[i].text, v[i].len, "tech"))
-            return false;
+        if (ieq(v[i].text, v[i].len, "tech")) {
+            if (i + 1 != n || c->env.modern_off || !font_hint(&v[i], true))
+                return false;
+            break;
+        }
         if (!ieq(v[i].text, v[i].len, "format") || out->format != NULL)
             return false;
         const garb_value_t *hint = format_hint(v[i].children, v[i].nchildren);
@@ -1134,8 +1150,8 @@ static bool range_part(garb_cascade_t *c, const garb_value_t *v, int32_t a, int3
 // A face's weight: `normal` (400), `bold` (700) or a number from 1 to
 // 1000, a fraction kept (matching does not round); two make a range, in
 // either order (Fonts 4 § 4.5). `auto` selects as `normal` (§ 4.4: it
-// only spares a variable face's axis its clamp, and no axis is read here).
-static bool face_weight(const garb_decl_t *d, float *lo, float *hi)
+// leaves the implied axis free to follow the requested weight).
+static bool face_weight(const garb_decl_t *d, double *lo, double *hi, bool *unclamped)
 {
     double w[2];
     int32_t k = 0;
@@ -1160,8 +1176,10 @@ static bool face_weight(const garb_decl_t *d, float *lo, float *hi)
         return false;
     if (k == 1)
         w[1] = w[0];
-    *lo = (float)(w[0] < w[1] ? w[0] : w[1]);
-    *hi = (float)(w[0] < w[1] ? w[1] : w[0]);
+    *lo = w[0] < w[1] ? w[0] : w[1];
+    *hi = w[0] < w[1] ? w[1] : w[0];
+    *unclamped = d->nvalue==1 && d->value[0].kind==GARB_IDENT &&
+                 ieq(d->value[0].text,d->value[0].len,"auto");
     return true;
 }
 
@@ -1218,7 +1236,7 @@ static bool face_style(const garb_decl_t *d, garb_face_style_t *out)
 // passed over.
 bool garb_face_descriptor(const char *name, size_t len)
 {
-    static const char *const kRead[] = {"font-family", "src", "font-weight", "font-style", "unicode-range"};
+    static const char *const kRead[] = {"font-family", "src", "font-weight", "font-style", "unicode-range", "font-variation-settings"};
     for (size_t k = 0; k < sizeof(kRead) / sizeof(kRead[0]); k++)
         if (ieq(name, len, kRead[k]))
             return true;
@@ -1245,7 +1263,8 @@ static void add_face(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t 
         return;
     }
     uint32_t failed = c->allocs_failed;
-    garb_font_face_t face = {NULL, 0, NULL, 0, 400, 400, GARB_FACE_NORMAL, NULL, 0, sheet};
+    garb_font_face_t face = {.weight_min=400,.weight_max=400,.weight_unclamped=true,
+                             .style=GARB_FACE_NORMAL,.sheet=sheet};
     for (int32_t i = 0; i < n; i++) {
         const garb_decl_t *d = &items[i].decl;
         if (items[i].kind != GARB_ITEM_DECL || !garb_face_descriptor(d->name, d->len))
@@ -1264,7 +1283,26 @@ static void add_face(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t 
             if (got > 0)
                 face.src = src, face.nsrc = got;
         } else if (ieq(d->name, d->len, "font-weight")) {
-            (void)face_weight(d, &face.weight_min, &face.weight_max);
+            (void)face_weight(d, &face.weight_min, &face.weight_max, &face.weight_unclamped);
+        } else if (ieq(d->name, d->len, "font-variation-settings")) {
+            garb_set_t sets[GARB_SETS_MAX];
+            if (garb_read_declaration(owner,d,reading(c),sets)!=1)
+                continue;
+            const garb_val_t *v=&sets[0].value;
+            if (v->kind==GARB_V_WIDE)
+                continue;
+            garb_variation_t *axes=NULL;
+            if (v->nitems) {
+                axes=alloc(c,(size_t)v->nitems*sizeof(*axes));
+                if (!axes) continue;
+                for (int32_t j=0;j<v->nitems;j++) {
+                    const garb_val_t *pair=v->items[j].items;
+                    axes[j]=(garb_variation_t){.value=pair[1].number};
+                    os64_memcpy(axes[j].tag,pair[0].text,4);
+                }
+            }
+            face.variations=axes;
+            face.nvariations=(uint32_t)v->nitems;
         } else if (ieq(d->name, d->len, "font-style")) {
             (void)face_style(d, &face.style);
         } else if (ieq(d->name, d->len, "unicode-range")) {
@@ -1815,8 +1853,11 @@ static int supports_in_parens(garb_reading_t how, garb_parsed_t *owner, SCur *s)
                                     how.quirks ? OS64_HTML_QUIRKS : OS64_HTML_NO_QUIRKS, how.modern_off) != NULL
                    ? S_TRUE : S_FALSE;
     }
-    if (t->kind == GARB_FUNCTION)
-        return S_FALSE;
+    if (t->kind == GARB_FUNCTION) {
+        bool tech=ieq(t->text,t->len,"font-tech");
+        return !how.modern_off && (tech || ieq(t->text,t->len,"font-format")) &&
+               font_hint(t,tech) ? S_TRUE : S_FALSE;
+    }
     if (t->kind != GARB_BLOCK || t->open != '(')
         return S_INVALID;
     SCur inner = {t->children, t->nchildren, 0};

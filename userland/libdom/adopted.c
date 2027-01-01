@@ -94,9 +94,30 @@ static DValue *constructed_of(JSContext *ctx, JSValueConst value)
     return entry;
 }
 
+/* CSSStyleSheetInit's `disabled`, into `*disabled`: false for no argument,
+ * undefined or null, a TypeError for any other value that is not an object
+ * (WebIDL's dictionary conversion). `media` and `baseURL` are not read
+ * (DEBTS.md). 0, or -1 with an exception pending. */
+static int init_disabled(JSContext *ctx, int argc, JSValueConst *argv, bool *disabled)
+{
+    *disabled = false;
+    if (argc < 1 || JS_IsUndefined(argv[0]) || JS_IsNull(argv[0])) return 0;
+    if (!JS_IsObject(argv[0])) {
+        JS_ThrowTypeError(ctx, "CSSStyleSheet's options are not an object");
+        return -1;
+    }
+    JSValue value = JS_GetPropertyStr(ctx, argv[0], "disabled");
+    if (JS_IsException(value)) return -1;
+    int set = JS_ToBool(ctx, value);
+    JS_FreeValue(ctx, value);
+    *disabled = set > 0;
+    return set < 0 ? -1 : 0;
+}
+
 JSValue d_sheet_constructor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
 {
-    (void)argc; (void)argv;
+    bool disabled;
+    if (init_disabled(ctx, argc, argv, &disabled) < 0) return JS_EXCEPTION;
     os64_dom_t *dom = d_binding(ctx);
     if (dom == NULL) return JS_EXCEPTION;
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
@@ -126,6 +147,10 @@ JSValue d_sheet_constructor(JSContext *ctx, JSValueConst new_target, int argc, J
     entry->dom = dom;
     more->constructed = text;
     JS_SetOpaque(object, entry);
+    if (d_sheet_set_disabled(ctx, entry, disabled) < 0) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
     return object;
 }
 
@@ -453,7 +478,7 @@ size_t os64_dom_adopted(const os64_dom_t *dom, const os64_html_node_t *root, os6
     for (size_t i = 0; i < list->n && i < cap; i++) {
         const struct DSheetText *text = d_more_peek(list->sheets[i])->constructed;
         out[i] = (os64_dom_adopted_sheet_t){text->key, text->generation, text->text != NULL ? text->text : "",
-                                            text->length};
+                                            text->length, d_sheet_disabled(list->sheets[i])};
         /* A sheet whose rules a script changed is read from its rules, or
          * has no text when they cannot be joined: never replace's. */
         (void)d_sheet_rules_joined(list->sheets[i], &out[i].text, &out[i].length);

@@ -76,6 +76,8 @@ static const FnRow kFnRows[]={
      .went="GET /to from /page",.lands="n"},
     {.name="with its window made as well",.more=FN_N,.act="W('n');E('n').name='q';l.target='n';l.click()",
      .went="GET /to from /page",.lands="n"},
+    {.name="and with its window made after",.more=FN_N,.act="E('n').name='q';W('n');l.target='n';l.click()",
+     .went="GET /to from /page",.lands="n"},
 
     /* A base's target. */
     {.name="the base's, for a link with none",.more=FN_N,.act="document.head.innerHTML='<base target=n>';l.click()",

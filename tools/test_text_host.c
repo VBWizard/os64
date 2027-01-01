@@ -440,7 +440,154 @@ static void glyph_outlines_match_run(const os64_text_run_t *run)
     CHECK(os64_text_glyph_outline(NULL,0,4096,NULL,NULL,&b)==OS64_FONT_BAD_ARGUMENT&&b.empty);
     CHECK(os64_text_glyph_outline(run,0,4096,NULL,NULL,NULL)==OS64_FONT_BAD_ARGUMENT);
 }
+#include "test_text_ligatures.inc"
+#include "test_text_variations.inc"
 #ifdef TEXT_REAL
+#include "font_unwrap.h"
+void *os64_malloc(size_t size) {return malloc(size);}
+void os64_free(void *memory) {free(memory);}
+
+/* Replay the backend's known table-version and axis-count cases on
+ * the decoded switch fixture. The text API must still select the heavier
+ * glyph when optional metrics fall back, and reopen the original after
+ * a rejected base. */
+static void real_switch_recovery(uint8_t *sfnt,size_t n,const os64_font_face_options_t *fo)
+{
+    static const struct {
+        const char *tag;
+        unsigned field, value;
+        os64_font_status_t expected;
+    } cases[]={
+        {"avar",6,1,OS64_FONT_MALFORMED},
+        {"gvar",4,3,OS64_FONT_MALFORMED},
+        {"HVAR",0,2,OS64_FONT_OK},
+        {"MVAR",0,2,OS64_FONT_OK}
+    };
+    CHECK(n>=12);
+    unsigned count=sfnt[4]*256u+sfnt[5];
+    CHECK(count<=(n-12)/16);
+    for(size_t i=0;i<sizeof(cases)/sizeof(*cases);i++) {
+        const uint8_t *entry=sfnt+12;
+        unsigned j=0;
+        while(j<count && memcmp(entry,cases[i].tag,4)) {j++;entry+=16;}
+        CHECK(j<count);
+        size_t at=0,len=0;
+        for(unsigned k=0;k<4;k++) {
+            at=at*256+entry[8+k];
+            len=len*256+entry[12+k];
+        }
+        CHECK(at<=n && len<=n-at && cases[i].field+2<=len);
+        uint8_t *field=sfnt+at+cases[i].field, saved[2];
+        memcpy(saved,field,2);
+        lig_word(field,cases[i].value);
+        os64_text_font_t *base=NULL;
+        os64_font_status_t st=os64_text_font_open_base(c,sfnt,n,fo,&base);
+        memcpy(field,saved,2);
+        CHECK(st==cases[i].expected);
+        if(st!=OS64_FONT_OK) {
+            CHECK(!base);
+            CHECK(!os64_text_font_open_base(c,sfnt,n,fo,&base));
+        }
+        axis_shape(base,"A",7,1);
+        os64_font_setting_t settings[]={{0x4c494654,65536},{0x77676874,900*65536}};
+        os64_text_font_t *heavy=NULL;
+        CHECK(!os64_text_font_open_instance(base,fo,NULL,0,settings,2,&heavy));
+        os64_text_font_release(base);
+        os64_text_run_t *run=shaped(heavy,"A",7);
+        os64_text_font_release(heavy);
+        CHECK(run->view.glyph_count==1 && run->view.glyphs[0].glyph_index==3);
+        glyph_outlines_match_run(run);
+        os64_text_run_release(run);
+    }
+}
+
+static void real_feature_switch(const char *dir)
+{
+    current="two-axis substitution in SFNT, WOFF and WOFF2";
+    const char *files[]={"switch.ttf","switch.woff","switch.woff2"};
+    os64_text_options_t options={.memory={NULL,alloc,release},.backend=os64_freetype_backend_v1()};
+    CHECK(!os64_text_create(&options,&c));
+    os64_font_face_options_t fo={100,OS64_FONT_HINT_NONE};
+    for (unsigned i=0;i<3;i++) {
+        char path[1024];snprintf(path,sizeof(path),"%s/%s",dir,files[i]);
+        FILE *file=fopen(path,"rb");CHECK(file && !fseek(file,0,SEEK_END));
+        long length=ftell(file);CHECK(length>0);rewind(file);
+        uint8_t *bytes=malloc(length);CHECK(bytes && fread(bytes,1,length,file)==(size_t)length);fclose(file);
+        size_t n=length;
+        uint8_t *sfnt=bytes;
+        if (i==1) CHECK(!yonder_font_unwrap_woff(bytes,length,&sfnt,&n));
+        if (i==2) {
+            CHECK(!options.backend->unwrap_woff2(c->engine,bytes,length,&sfnt,&n));
+            real_switch_recovery(sfnt,n,&fo);
+        }
+        os64_text_font_t *base=NULL;
+        CHECK(!os64_text_font_open_base(c,sfnt,n,&fo,&base));
+        if (i==2) text_free(c,sfnt);
+        if (i==1) os64_free(sfnt);
+        free(bytes);
+        axis_shape(base,"A",7,1);
+        const int cases[][3]={{650,32765,1},{649,65536,1},{650,32768,3},{900,65536,3}};
+        for (unsigned j=0;j<4;j++) {
+            os64_font_setting_t settings[]={{0x4c494654,cases[j][1]},{0x77676874,cases[j][0]*65536}};
+            os64_text_font_t *f=NULL;
+            CHECK(!os64_text_font_open_instance(base,&fo,NULL,0,settings,2,&f));
+            axis_shape(f,"A",3,1);
+            os64_text_run_t *r=shaped(f,"A",4);
+            CHECK(r->view.glyph_count==1 && r->view.glyphs[0].glyph_index==(unsigned)cases[j][2]);
+            glyph_outlines_match_run(r);
+            os64_text_run_release(r);os64_text_font_release(f);
+        }
+        os64_text_font_release(base);
+    }
+    CHECK(!os64_text_destroy(c) && !live);
+}
+
+static void real_instances(const char *dir)
+{
+    current="retained variable instances";
+    char path[1024];snprintf(path,sizeof(path),"%s/axes.ttf",dir);
+    FILE *file=fopen(path,"rb");CHECK(file && !fseek(file,0,SEEK_END));
+    long length=ftell(file);CHECK(length>0);rewind(file);
+    uint8_t *bytes=malloc(length);CHECK(bytes && fread(bytes,1,length,file)==(size_t)length);fclose(file);
+    os64_text_options_t options={.memory={NULL,alloc,release},.backend=os64_freetype_backend_v1(),.cache_cap=1};
+    CHECK(!os64_text_create(&options,&c));
+    os64_text_font_t *base=NULL,*heavy=NULL,*small=NULL,*reset=NULL;
+    os64_font_face_options_t fo={100,OS64_FONT_HINT_NORMAL};
+    CHECK(os64_text_font_open(c,bytes,length,&fo,&base)==OS64_FONT_UNSUPPORTED && !base);
+    CHECK(!os64_text_font_open_base(c,bytes,length,&fo,&base));free(bytes);
+    os64_font_setting_t setting={0x77676874,900*65536};
+    os64_text_range_t range={'A','A'};
+    size_t start=allocations;
+    CHECK(!os64_text_font_open_instance(base,&fo,&range,1,&setting,1,&heavy));
+    /* The last allocation copies the resolved axes onto the text handle. */
+    size_t cost=allocations-start, held=live;
+    deny=allocations+cost;
+    CHECK(os64_text_font_open_instance(base,&fo,&range,1,&setting,1,&reset)==OS64_FONT_NO_MEMORY &&
+          !reset && live==held);
+    deny=0;
+    CHECK(base->file==heavy->file && base->identity!=heavy->identity && heavy->range_count==1);
+    setting.value=0;
+    os64_text_run_t *a=layout(c,base,(const uint8_t *)"A",1,0,0);
+    os64_text_run_t *b=layout(c,heavy,(const uint8_t *)"A",1,0,0);
+    CHECK(a->images[0]!=b->images[0] && a->view.advance_x==60*64 && b->view.advance_x==85*64);
+    CHECK(!os64_text_font_open_instance(heavy,&fo,NULL,0,NULL,0,&reset));
+    os64_font_instance_t instance;
+    CHECK(!os64_text_font_instance(reset,&instance) && instance.count==2 &&
+          instance.axes[0].value==400*65536);
+    fo.pixel_height=50;
+    CHECK(!os64_text_font_open_like(heavy,&fo,NULL,0,&small));
+    CHECK(!os64_text_font_instance(small,&instance) && instance.axes[0].value==900*65536);
+    os64_text_font_release(reset);os64_text_font_release(small);
+    os64_text_font_release(heavy);os64_text_font_release(base);
+    CHECK(os64_text_destroy(c)==OS64_FONT_BUSY);
+    CHECK(!os64_text_glyph_instance(b,0,&instance) && instance.axes[0].value==900*65536);
+    CHECK(!os64_text_glyph_instance(a,0,&instance) && instance.axes[0].value==400*65536);
+    CHECK(os64_text_glyph_instance(a,1,&instance)==OS64_FONT_BAD_ARGUMENT && !instance.count);
+    glyph_outlines_match_run(a);glyph_outlines_match_run(b);
+    os64_text_run_release(a);os64_text_run_release(b);
+    CHECK(!os64_text_destroy(c) && !live);
+}
+
 static void real_fonts(const char *dir)
 {
     current="real FreeType integration";
@@ -466,6 +613,34 @@ static void real_fonts(const char *dir)
         CHECK(memcmp(p,q,sizeof(p))==0);
         size_t ink=0;for(size_t j=0;j<128*64;j++)ink+=p[j]!=0;CHECK(ink>0);
         os64_text_run_release(a);os64_text_run_release(b);
+        if (n==0) {
+            // DejaVu Sans, Western default language. HarfBuzz chooses
+            // glyph 5044 for ffi, and the original IDs 73 73 76 without liga.
+            a=shaped(f,"ffi",OS64_TEXT_RLIG);
+            CHECK(a->view.glyph_count==3 && a->view.glyphs[0].glyph_index==73 &&
+                  a->view.glyphs[1].glyph_index==73 && a->view.glyphs[2].glyph_index==76);
+            os64_text_run_release(a);
+            a=shaped(f,"éffi",OS64_TEXT_LIGA|OS64_TEXT_RLIG);
+            CHECK(a->view.glyph_count==2 && a->view.glyphs[1].glyph_index==5044);
+            CHECK(a->view.glyphs[1].byte_begin==2 && a->view.glyphs[1].byte_end==5);
+            CHECK(a->view.caret_count==3 && a->view.carets[2].byte_offset==5);
+            CHECK(a->images[1]->view.width && a->images[1]->view.height);
+            glyph_outlines_match_run(a);
+            os64_text_font_t *other=NULL;
+            os64_font_face_options_t small={16,OS64_FONT_HINT_NORMAL};
+            CHECK(!os64_text_font_open_like(f,&small,NULL,0,&other));
+            struct text_ligatures *plan=f->file->plans[2];
+            b=shaped(other,"ffi",OS64_TEXT_LIGA|OS64_TEXT_RLIG);
+            CHECK(plan && other->file->plans[2]==plan && b->view.glyph_count==1);
+            CHECK(b->images[0]!=a->images[1] && b->view.glyphs[0].glyph_index==5044);
+            os64_text_font_release(other);
+            os64_font_face_info_t actual;
+            CHECK(!os64_text_glyph_font_info(b,0,&actual) && !strcmp(actual.family,"DejaVu Sans"));
+            CHECK(os64_text_glyph_font_info(b,1,&actual)==OS64_FONT_BAD_ARGUMENT && !actual.family[0]);
+            CHECK(os64_text_glyph_font_info(b,0,NULL)==OS64_FONT_BAD_ARGUMENT);
+            glyph_outlines_match_run(b);
+            os64_text_run_release(a);os64_text_run_release(b);
+        }
         a=layout(c,f,(uint8_t *)"AV",2,0,0);
         CHECK(a->view.caret_count==3 && a->view.carets[1].x==a->view.glyphs[1].x);
         printf("real %s: AV advance %d/64, V origin %d/64, ink pixels %zu\n",names[n],a->view.advance_x,a->view.glyphs[1].x,ink);
@@ -614,7 +789,12 @@ static void outline_compatibility(void)
     CHECK(os64_text_run_outline(run,1,NULL,NULL,&bounds)==OS64_FONT_LIMIT&&bounds.empty);
     glyph_outlines_match_run(run);
     os64_text_run_release(run);os64_text_font_release(font);
-    font=open_font(c,'P');run=layout(c,font,(const uint8_t *)"A",1,0,0);
+    os64_font_face_options_t fo={16,OS64_FONT_HINT_NORMAL};
+    os64_font_setting_t setting={0x77676874,400*65536};
+    os64_text_font_t *instance=NULL;
+    CHECK(!os64_text_font_open_base(c,(const uint8_t *)"P",1,&fo,&font));
+    CHECK(os64_text_font_open_instance(font,&fo,NULL,0,&setting,1,&instance)==OS64_FONT_UNSUPPORTED && !instance);
+    run=layout(c,font,(const uint8_t *)"A",1,0,0);
     CHECK(os64_text_run_outline(run,4096,NULL,NULL,&bounds)==OS64_FONT_UNSUPPORTED&&bounds.empty);
     CHECK(os64_text_glyph_outline(run,0,4096,NULL,NULL,&bounds)==OS64_FONT_UNSUPPORTED&&bounds.empty);
     os64_text_run_release(run);os64_text_font_release(font);
@@ -625,9 +805,9 @@ int main(int argc,char **argv)
 {
     (void)argc;(void)argv;
     c=create(0,0);frozen_vectors();CHECK(os64_text_destroy(c)==OS64_FONT_OK);CHECK(live==0);
-    lifetimes();shared_runs();warm_run_allocations();failures();backend_limits();geometry();unicode_profile();bitmap();ranges();outline_compatibility();
+    ligature_cases();axis_cases();axis_limits();lifetimes();shared_runs();warm_run_allocations();failures();backend_limits();geometry();unicode_profile();bitmap();ranges();outline_compatibility();
 #ifdef TEXT_REAL
-    CHECK(argc==2);real_fonts(argv[1]);
+    CHECK(argc==2);real_instances(argv[1]);real_feature_switch(argv[1]);real_fonts(argv[1]);
 #endif
     printf("PASS: %zu checks, F2 vectors, ownership, failure, drawing, profile and ranges\n",checks);return 0;
 }

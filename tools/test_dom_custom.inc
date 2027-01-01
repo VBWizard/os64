@@ -113,7 +113,7 @@ static double custom_mutation_us(DomFixture *f)
  * reach are wrapped, the exotic paths no wrapper can reach are the ones
  * named here and no others, a wrapper keeps its original's name, length and
  * property attributes, a member's reactions run as it returns, and one
- * that throws still lets go of its element queue. A member libdom gains
+ * that throws runs its own, throws its error and lets go of its element queue. A member libdom gains
  * that the table names is wrapped with no change here. */
 static void custom_reactions_cases(void)
 {
@@ -178,7 +178,15 @@ static void custom_reactions_cases(void)
         "box.appendChild(r);assert(L.join()==='conn','appendChild connects before it returns: '+L);"
         "L=[];r.classList.add('on');assert(L.join()==='class=on','classList: '+L);"
         "L=[];r.style.color='red';assert(L.length===1&&/^style=/.test(L[0]),'a CSS property setter: '+L);"
+        /* cssFloat is one of CSSStyleDeclaration's own setters, wrapped with
+         * them as a class: no row of the table names it there. */
+        "L=[];r.style.cssFloat='left';assert(L.length===1&&/^style=/.test(L[0]),'its prototype\\'s setter: '+L);"
         "L=[];box.removeChild(r);assert(L.join()==='disc','removeChild: '+L);"
+        /* append takes the element out of the box before it finds that a
+         * document is no child: the reaction runs, and then the error is
+         * the caller's. */
+        "box.appendChild(r);L=[];var e='';try{document.body.append(r,document)}catch(x){e=x.name}"
+        "assert(L.join()==='disc'&&e==='HierarchyRequestError','a member that throws runs its reactions: '+L+' '+e);"
         "L=[];box.innerHTML='<x-r id=parsed></x-r>';"
         "assert(document.getElementById('parsed') instanceof R&&L.join()==='conn','innerHTML upgrades: '+L);"
         "try{box.removeChild(document.createElement('p'))}catch(e){}"

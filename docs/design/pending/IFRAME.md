@@ -296,7 +296,7 @@ root's. The visit is `PageWalk`: the roots in their roles (on screen,
 `stream_finish`'s local during its DOMContentLoaded, waiting for its
 sheets, arriving), each depth first by the links, with no allocation and
 no stack. `page_of_host`, `scripts_for`, `scripts_doc`,
-`page_of_serial` (sheets), `page_of_identity` (pictures and fonts) and
+`sheet_of_work` (sheets), `page_of_identity` (pictures and fonts) and
 the preload lookup walk it, and so do the timer and storage scans
 (`pictures_schedule`, `storage_turn`, `storage_clear`); `page_of_doc`
 compares the roots and reads a frame's document's slot (F.9.5.1, As
@@ -647,9 +647,9 @@ settings, and an opaque origin's sibling admitted), and
 objects) read in Chrome 159 and in yonder under QEMU.
 
 **As built, F.9.1 (#855): a frame fetches and holds its own sheets and
-pictures.** A frame's Page gathers what its own document names, under its
-own serial and identity, so every arrival finds the frame
-(`page_of_serial`, `page_of_identity`) and marks it (`frame_owed`), never
+pictures.** A frame's Page gathers what its own document names, in its own
+table and under its own identity, so every arrival finds the frame
+(`sheet_of_work`, `page_of_identity`) and marks it (`frame_owed`), never
 the page on screen (`yonder.c` § A frame's subresources). While its
 document is parsed, the sheets the parse has revealed are sent for as the
 stream's are (`os64_page_sheets_in`, the `style` still arriving skipped);
@@ -980,8 +980,9 @@ back reaches a table only while its frame's table has that serial
 (`webfont_frame_reaped`): a job of a document a commit replaced, or of a
 frame gone, touches nothing. A frame's face arriving, failing or held
 marks the frame for a layout (`webfonts_move`, `frame_owes`), not the
-root's settle; its failures stay in its table, with no badge and no line
-on the root's record (DEBTS.md, a frame's web fonts on no record). After
+root's settle. The root's frame font snapshot reports a failed source's
+state. The snapshot omits error messages and leaves the badge unchanged
+(DEBTS.md, frame font failures). After
 each layout of a frame, its table is fed and, for a layout refused, its
 held files failed (`frame_lay_out`), as the root's layout does for
 `s_web`; the layout consumes what the frame owed BEFORE the feed, so a
@@ -994,8 +995,10 @@ A page's frames together keep at most `WEBFONT_FILES_MAX` files and
 `WEBFONT_HELD_MAX` held bytes, beside the page on screen's own (the
 root's `frame_font_files` and `frame_font_held`; a source past the files
 is refused with one line on the root's record, `frames_diag`), and the
-bytes of their tables and sets are counted in `frame_font_bytes`, bounded
-by nothing until F.8 (DEBTS.md). The counts move with the frames when a
+bytes of their tables, character sets and owned font keys (including the
+copied ranges) are counted in `frame_font_bytes`. A refusal moved to the
+retry list keeps its charge. Aggregate admission is tracked under F.8 in
+DEBTS.md. The counts move with the frames when a
 page arrives (`page_children_move`), and an arriving page's frames fetch
 their faces from their first layout. A face the page and a frame both
 name is fetched and held by each (ruled: no adoption across tables;
@@ -1015,7 +1018,7 @@ and the frame naming the parent's family in neither; a frame's lookup
 short of memory said on no record; a frame laid out between two of its
 root's layouts leaving the root's graft, digest, met set and revision and
 counting no root character; the workers stopping; a failure in the
-frame's table and on no record of the page's; a file held for room, its
+frame's table reported without its URL; a file held for room, its
 refused layout failing it and the next layout opening it and the layout
 after drawing in it; a size refused for room drawn in the face by the
 layout after; a blob: face and a blob: picture a frame's script inserts

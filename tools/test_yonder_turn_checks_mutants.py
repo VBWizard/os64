@@ -83,13 +83,13 @@ for name, rel, old, new in mutants:
         print(f'TIMEOUT {name} (not counted)', flush=True)
         broken += 1
     elif 'error:' in excerpt and 'FAIL' not in excerpt and code != 0:
-        print(f'BUILD {name} (neither)', flush=True)
+        print(f'{name}: did not build', flush=True)
         broken += 1
     elif code != 0:
-        print(f'CAUGHT {name}', flush=True)
+        print(f'{name}: caught', flush=True)
         caught += 1
     else:
-        print(f'MISSED {name}', flush=True)
+        print(f'{name}: MISSED', flush=True)
         missed += 1
 print(f'turn checks mutants: {caught} caught, {missed} missed, {broken} neither, of {len(mutants)}; logs {args.logs}')
 sys.exit(0 if missed == 0 and broken == 0 else 1)

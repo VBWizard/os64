@@ -102,16 +102,18 @@ static void members_style_cases(void)
         "r.style.color='red';assert(L.length===1&&/^style=/.test(L[0]),'a name\\'s set runs its reactions: '+L);"
         "L=[];r.style['background-color']='blue';assert(L.length===1,'dashed too: '+L);r.remove();",
         "members: a name's set runs the element's reactions");
-    /* Every name drawn keeps a value and every name undrawn keeps none, so
-     * no name is in both tables; the drawn ones are every agent's. */
+    /* Every name drawn keeps a value and every name undrawn keeps none,
+     * its own or another name's, so no name is in both tables; the drawn
+     * ones are every agent's. */
     static const char kBoth[] =
-        "function kept(){var s=document.createElement('div').style,out={kept:[],not:[]};"
+        "function kept(){var s=document.createElement('div').style,out={kept:[],not:[],wrote:[]};"
         "for(var n of Object.getOwnPropertyNames(s)){if(/^[0-9]+$/.test(n))continue;s.cssText='';s[n]='inherit';"
-        "(s[n]==='inherit'?out.kept:out.not).push(n);}return out;}";
+        "if(s[n]==='inherit')out.kept.push(n);else{out.not.push(n);if(s.cssText!=='')out.wrote.push(n);}}return out;}";
     char source[4096];
     snprintf(source, sizeof(source), MEMBERS_ASSERT "%s"
         "var r=kept();globalThis.membersChrome=r;"
-        "assert(r.not.length>300&&r.not.indexOf('accentColor')>=0&&r.not.indexOf('color')<0,'chrome: '+r.not.length);",
+        "assert(r.not.length>300&&r.not.indexOf('accentColor')>=0&&r.not.indexOf('color')<0,'chrome: '+r.not.length);"
+        "assert(r.wrote.length===0,'an undrawn name writes under no other name: '+r.wrote.slice(0,5).join());",
         kBoth);
     dom_script(&f, source, "members: the in-both test under Chrome's agent");
     chrome_agent = NULL;
@@ -380,10 +382,16 @@ static void members_undrawn_table_cases(void)
         check(strstr(kUndrawn[i], "transition") == NULL || strstr(kUndrawn[i], "view-transition") != NULL,
               "members: no transition name is undrawn");
     }
-    check(count == 384, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided, less the "
+    check(count == 379, "members: the undrawn table holds what MEMBERS_STYLE.tsv decided, less the "
                         "names libgarb has learned since");
     check(unsorted == 0, "members: the undrawn table is in strcmp's order, each name once");
     check(known == 0, "members: libgarb knows no undrawn name");
+    static const char *const font_controls[] = {
+        "font-variant-caps", "font-variant-ligatures", "font-feature-settings", "-webkit-font-feature-settings",
+        "font-variation-settings"};
+    for (size_t i = 0; i < sizeof(font_controls) / sizeof(font_controls[0]); i++)
+        check(garb_prop_known(font_controls[i], strlen(font_controls[i]), false),
+              "members: the font controls removed from the undrawn table reach libgarb");
     static const char *const kGroupD[] = {
         "grid-column-gap", "grid-row-gap", "-webkit-column-gap", "-webkit-opacity", "-webkit-margin-start",
         "-webkit-border-after-color", "-webkit-logical-width", "-webkit-max-logical-height",
@@ -413,6 +421,16 @@ static void members_alias_cases(void)
         "assert(s[t[0]]===t[2]&&s[t[1]]===t[2],t[0]+' reads back: '+s[t[0]]);"
         "assert(CSS.supports(t[1],t[2]),t[1]+' is supported');});",
         "members: group D's aliases and flow-relative names");
+    dom_script(&f, MEMBERS_ASSERT "var s=document.createElement('p').style;"
+        "assert('fontVariationSettings' in s,'axis property');"
+        "s.fontVariationSettings=\"'wght' 100, 'wdth' 200, 'wght' 300, 'FILL' 1, 'wdth' 400\";"
+        "assert(s.fontVariationSettings==='\"wght\" 100, \"wdth\" 200, \"wght\" 300, \"FILL\" 1, \"wdth\" 400',s.fontVariationSettings);"
+        "var a=Array(32).fill('\"FILL\" 1').join(',');"
+        "assert(CSS.supports('font-variation-settings',a)&&!CSS.supports('font-variation-settings',a+',\"FILL\" 2'),'list cap');"
+        "s.font='16px serif';assert(s.fontVariationSettings==='normal',s.fontVariationSettings);"
+        "assert(CSS.supports('font-tech(variations)')&&CSS.supports('font-format(woff2)')&&"
+        "!CSS.supports('font-format(\"woff2\")')&&!CSS.supports('font-format(woff2-variations)'),'hints');",
+        "members: specified axis order and font shorthand reset");
     fixture_free(&f);
 }
 

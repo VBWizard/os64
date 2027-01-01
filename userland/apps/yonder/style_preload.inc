@@ -250,12 +250,15 @@ static void preloads_start(Page *p)
         if (entry->id == 0) {
             entry->settled = true;
             preload_refused(p, "style preload: request could not be submitted");
+            sheet_failed_note(p, resolved, "no memory to ask for it, or no worker");
+            entry->failure_said = true;
         }
     }
     preloads_tell(p);
 }
 
 static void sheet_owe(Page *p, Sheet *sh, bool failed);
+static void sheet_failed_said(Page *p, const Sheet *sh, const char *url, const char *why);
 
 static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
 {
@@ -265,14 +268,13 @@ static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
     const yonder_sheet_t *response = entry->response;
     style_job_request(p, &sh->request,
                       response != NULL && !entry->body_dropped ? response->url : entry->url, job);
-    job->page = p->serial;
-    job->index = sh->at;
     job->input_present = !entry->body_dropped;
     if (response != NULL && job->input_present) {
         job->input_fetched = response->fetched;
         job->input_usable = response->usable;
         job->input_len = response->kept_len;
         os64_strcopy(job->input_label, sizeof(job->input_label), response->label);
+        os64_strcopy(job->input_why, sizeof(job->input_why), response->why);
         job->input = os64_malloc(job->input_len != 0 ? job->input_len : 1);
         if (job->input == NULL) { yonder_sheet_release(job, NULL); goto refused; }
         os64_memcpy(job->input, response->kept, job->input_len);
@@ -284,6 +286,7 @@ static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
 refused:
     sh->waiting = false;
     if (sh->holds) p->sheets_waiting--;
+    sheet_failed_said(p, sh, entry->url, "no memory to read it, or no worker");
     sheet_owe(p, sh, true);
 }
 
@@ -347,6 +350,18 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     entry->id = 0;
     entry->settled = true;
     entry->fetched = got != NULL && got->fetched;
+    // A failure is said here as its element is told `error`. One whose
+    // element was changed or removed since is told nothing, and the failure
+    // is the sheet's that uses it, if one does (sheet_failed_said), as it is
+    // for one that came and is no CSS, which is told `load`. A refused file
+    // has its own line.
+    if (!entry->fetched) {
+        entry->failure_said = way_file_refused(&job->hooks.metadata.origin, job->url);
+        if (!entry->failure_said && preload_event_valid(entry)) {
+            sheet_failed_note(p, job->url, got != NULL ? got->why : "no memory to fetch it");
+            entry->failure_said = true;
+        }
+    }
     if (got != NULL) {
         entry->response = os64_malloc(sizeof(*entry->response));
         if (entry->response != NULL) {

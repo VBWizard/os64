@@ -5,6 +5,9 @@ current R3 header and new validation are recorded in [F1-B1-REPORT.md](F1-B1-REP
 Its guest screenshots/logs precede that correction.
 The subsequent full implementation review and fresh guest evidence are in
 [F1-IMPLEMENTATION-REVIEW.md](F1-IMPLEMENTATION-REVIEW.md).
+Where this report says the TrueType bytecode interpreter is off, the build
+never matched it: `userland/libfreetype/UPSTREAM_REVIEW.md` § Which hinter
+runs.
 
 ```text
 F1 status: backend complete; contract reconciled against R1, not frozen

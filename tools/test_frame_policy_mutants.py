@@ -179,7 +179,7 @@ mutants = [
     ('file-asks-the-parent-only', '        for (size_t i = 0; i < n; i++)\n            if (way_file_refused', '        for (size_t i = 0; i < n && i < 1; i++)\n            if (way_file_refused'),
     ('file-asks-the-top-only', '            if (way_file_refused(&ancestors[i], url))', '            if (way_file_refused(&ancestors[n - 1], url))'),
     ('http-not-fetched','return os64_streq(scheme, "http") || os64_streq(scheme, "https");', 'return os64_streq(scheme, "https");'),
-    ('every-scheme-fetched', '    if (web_scheme(scheme))\n        return WAY_FRAME_ALLOWED;\n    return WAY_FRAME_UNSUPPORTED;', '    return WAY_FRAME_ALLOWED;'),
+    ('every-scheme-fetched', '    if (web_scheme(scheme))\n        return WAY_FRAME_ALLOWED;\n    return WAY_FRAME_UNSUPPORTED;', '    (void)web_scheme(scheme);\n    return WAY_FRAME_ALLOWED;'),
     ('no-scheme-fetched', '    if (!os64_url_scheme_of(url, scheme, sizeof(scheme)))\n        return WAY_FRAME_UNSUPPORTED;', '    if (!os64_url_scheme_of(url, scheme, sizeof(scheme)))\n        return WAY_FRAME_ALLOWED;'),
     # The names.
     ('a-name-repeats', '    case WAY_FRAME_XFO_CONFLICT:    return "x-frame-options-conflict";', '    case WAY_FRAME_XFO_CONFLICT:    return "x-frame-options-deny";'),

@@ -570,13 +570,14 @@ static int32_t fp_count(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t c, 
     return n;
 }
 
-/* The inside of field `fw`'s widget, its border left out: where its text
- * and its placeholder are drawn. */
-static int32_t fp_ink(const FormWidget *fw, uint32_t c)
+/* The pixels within `tol` of `c` inside field `fw`'s widget, its border
+ * left out: where its text and its placeholder are drawn. */
+static int32_t fp_ink_in(const FormWidget *fw, uint32_t c, int tol)
 {
     os64_gui_rect_t r = fw->w->bounds;
-    return fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, c, 16);
+    return fp_count(r.x + 4, r.y + 4, r.w - 8, r.h - 8, c, tol);
 }
+static int32_t fp_ink(const FormWidget *fw, uint32_t c) { return fp_ink_in(fw, c, 16); }
 
 /* 9. The placeholder (FORMS_PAINT.md § 5, P2): an empty field draws its
  * `placeholder` in the user agent's grey, or in its ::placeholder's colour;
@@ -781,6 +782,19 @@ static void fp_placeholder_blend(bool modern)
                (unsigned)alpha, (unsigned)over_field, (int)en_right, (int)en_wrong, (unsigned)over_disabled,
                (int)dis_right, (int)dis_wrong, (int)ro_right, (int)ro_wrong);
     check(fp_ink(pw, FP_RED) > 10, fp_name(name, sizeof(name), "an empty password field draws its placeholder"));
+    /* A field that paints its own box takes the colour handed to its widget,
+     * not the painter's ink: the element's own, at its alpha, over the
+     * background the widget fills, a disabled one's the theme's. */
+    os64_ui_textfield_bare(&g.ui, &en->u.field, false, 0, 0, 0, 0);
+    os64_ui_textfield_bare(&g.ui, &dis->u.field, false, 0, 0, 0, 0);
+    fp_paint();
+    uint32_t own = g.ui.theme.field_bg & 0xffffffu, own_disabled = g.ui.theme.disabled_bg & 0xffffffu;
+    en_right = fp_ink_in(en, fp_over(FP_RED, alpha, own), 1);
+    dis_right = fp_ink_in(dis, fp_over(FP_RED, alpha, own_disabled), 1);
+    check(en_right > 10 && fp_ink_in(en, own, 0) > 1000,
+          fp_name(name, sizeof(name), "a field painting its own box lays its placeholder over its own background"));
+    check(own != own_disabled && dis_right > 10 && fp_ink_in(dis, own_disabled, 0) > 1000,
+          fp_name(name, sizeof(name), "and a disabled one over the theme's disabled background"));
     os64_gui_rect_t pr = pw->w->bounds;
     fp_click(pr.x + pr.w - 20, pr.y + pr.h / 2);
     fp_key('k', 0x25);

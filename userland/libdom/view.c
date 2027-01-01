@@ -177,13 +177,30 @@ static d_owner_t view_scroll_to(os64_dom_t *dom, JSContext *ctx, double x, doubl
     return owner;
 }
 
+// The view for a script that asks where the page is scrolled to: the layout
+// the host has put off is made first (scroll_current) and charged to the
+// script. False with the exception pending: the layout ended its budget.
+static bool view_scrolled(os64_dom_t *dom, JSContext *ctx, os64_dom_view_t *out)
+{
+    if (dom->view.scroll_current != NULL && d_provider_enter(dom)) {
+        os64_dom_geometry_stats_t cost = {0};
+        dom->view.scroll_current(dom->view.opaque, &cost);
+        d_provider_leave(dom);
+        charge(dom, cost.layouts, cost.elapsed_us);
+        if (cost.layouts != 0 && !budget_after(dom, ctx, cost.layouts)) return false;
+    }
+    *out = d_view_now(dom);
+    return true;
+}
+
 // scroll()/scrollTo() and scrollBy(), with two numbers or one dictionary
 // (CSSOM View § The Window's scroll methods). One argument that is not a
 // dictionary is a TypeError, as WebIDL's overloads make it. A smooth
 // scroll is made at once. `row` is the member's inert answer.
 static JSValue scroll_method(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, bool by, unsigned row)
 {
-    os64_dom_view_t now = d_view_now(dom);
+    os64_dom_view_t now;
+    if (!view_scrolled(dom, ctx, &now)) return JS_EXCEPTION;
     double x = by ? 0 : now.scroll_x, y = by ? 0 : now.scroll_y;
     if (argc >= 2) {
         if (finite_number(ctx, argv[0], &x) < 0 || finite_number(ctx, argv[1], &y) < 0)
@@ -734,7 +751,8 @@ static JSValue transition_value(os64_dom_t *dom, JSContext *ctx, const char *con
  * a layer at a time (`background-position: 0% 0%, 50% 100%`); grid lines
  * `auto` when every one is; corners never when one is an ellipse (its two
  * radii take a slashed form, so four equal `10px 5px` corners are not the
- * shorthand `10px 5px`); otherwise one value when every longhand agrees
+ * shorthand `10px 5px`); `font-variant` omits initial parts and writes
+ * ligatures before caps; otherwise one value when every longhand agrees
  * (`overflow: visible`, `margin: 0px`); a box's sides or corners in the
  * one-to-four value form; a pair's two values in its order
  * (`overflow: hidden auto`, `gap: 8px 16px`); `transition` an item at a
@@ -760,6 +778,19 @@ static JSValue short_value(os64_dom_t *dom, JSContext *ctx, const DComputed *c, 
         text[i] = snapshot_value(dom, s->props[i], &length[i]);
         same = same && same_text(text[i], length[i], text[0], length[0]);
         spaced = spaced || os64_memchr(text[i], ' ', length[i]) != NULL;
+    }
+    if (s->n == 2 && s->props[0] == GARB_FONT_VARIANT_CAPS && s->props[1] == GARB_FONT_VARIANT_LIGATURES) {
+        // Both normal and none must stand alone. With noninitial caps,
+        // none has no shorthand spelling that preserves both longhands.
+        if (!length[0] || !length[1]) return JS_NewString(ctx, "");
+        if (same_text(text[0], length[0], "normal", 6)) return JS_NewStringLen(ctx, text[1], length[1]);
+        if (same_text(text[1], length[1], "normal", 6)) return JS_NewStringLen(ctx, text[0], length[0]);
+        if (same_text(text[1], length[1], "none", 4)) return JS_NewString(ctx, "");
+        // The canonical order is the reverse of libgarb's expansion.
+        const char *caps = text[0];
+        size_t caps_len = length[0];
+        text[0] = text[1]; length[0] = length[1];
+        text[1] = caps; length[1] = caps_len;
     }
     if (short_is_position(s)) return position_value(dom, ctx, text, length);
     if (short_is_transition(s)) return transition_value(dom, ctx, text, length);
@@ -1275,7 +1306,8 @@ static JSValue element_scroll_member(JSContext *ctx, JSValueConst self, int argc
         if (!has_y) y = NAN;
         door = element_scroll_to(dom, ctx, element, owner, x, y, by);
     } else {
-        os64_dom_view_t now = d_view_now(dom);
+        os64_dom_view_t now;
+        if (!view_scrolled(dom, ctx, &now)) return JS_EXCEPTION;
         x = !has_x ? now.scroll_x : by ? x + now.scroll_x : x;
         y = !has_y ? now.scroll_y : by ? y + now.scroll_y : y;
         door = element_scroll_to(dom, ctx, element, owner, x, y, false);
@@ -1642,7 +1674,12 @@ static JSValue view_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, kViewInert[magic]);
         return JS_NewInt32(ctx, magic <= V_SCREEN_LEFT ? x : y);
     }
-    os64_dom_view_t v = d_view_now(dom);
+    os64_dom_view_t v;
+    if (magic <= V_PAGE_Y_OFFSET) {
+        if (!view_scrolled(dom, ctx, &v)) return JS_EXCEPTION;
+    } else {
+        v = d_view_now(dom);
+    }
     if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return d_owner_refusal(ctx, owner, kViewInert[magic]);
     switch (magic) {
     case V_SCROLL_X: case V_PAGE_X_OFFSET: return JS_NewFloat64(ctx, v.scroll_x);

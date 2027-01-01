@@ -28,10 +28,8 @@
 #undef FT_CONFIG_OPTION_ENVIRONMENT_PROPERTIES
 
 /* NO FILE I/O, EVER. A face is bytes the caller owns and keeps alive; the
- * engine never opens anything. This is the switch that makes that structural
- * rather than a promise — `FT_New_Face` and the stream machinery are not
- * compiled at all, so an accidental call is a compile error, and the
- * dependency inventory can carry no `fopen`. */
+ * engine reads memory streams. Disable pathname-based streams and
+ * `FT_New_Face` so the dependency inventory can carry no `fopen`. */
 #define FT_CONFIG_OPTION_DISABLE_STREAM_SUPPORT
 
 /* Upstream's inline assembly is AT&T syntax; os64 compiles `-masm=intel`
@@ -39,9 +37,9 @@
  * so the portable C paths are the only ones that build here. */
 #define FT_CONFIG_OPTION_NO_ASSEMBLER
 
-/* No compression wrappers. A compressed font container would drag in an
- * inflate implementation and a second parser between the file and the
- * outline; os64 installs plain `.ttf`/`.otf` files. */
+/* Face opens consume plain SFNT. port/woff2.c enables the reader in a
+ * separate translation unit for the worker's explicit unwrap operation. */
+#undef FT_CONFIG_OPTION_USE_BROTLI
 #undef FT_CONFIG_OPTION_USE_LZW
 #undef FT_CONFIG_OPTION_USE_ZLIB
 
@@ -92,36 +90,43 @@
  * not a smaller library. It is worth having anyway: a synthesized Unicode
  * charmap is the difference between serving such a face and refusing it. */
 
-/* Font variations (`fvar`/`gvar`/`HVAR`/`avar`) are out of scope: a variable
- * font's instance is part of a face's IDENTITY, so supporting it means
- * variation coordinates in the configuration syntax, in the backend contract
- * and in every cache key.
- *
- * AND TURNING IT OFF IS NOT THE SAME AS REFUSING SUCH A FONT. Without this
- * option FreeType does not set FT_FACE_FLAG_MULTIPLE_MASTERS either, so a
- * variable font would open quietly at its default instance and answer to a
- * cache key that does not describe it. port/backend.c refuses one by probing
- * for the `fvar` and `CFF2` tables itself — which is why that probe is not
- * the redundant belt-and-braces it looks like. */
-#undef TT_CONFIG_OPTION_GX_VAR_SUPPORT
+/* The opt-in instance operation sets design coordinates before sizing.
+ * The ordinary v1 opener refuses fvar before the driver sees it. */
+#define TT_CONFIG_OPTION_GX_VAR_SUPPORT
 
-/* THE TRUETYPE BYTECODE INTERPRETER IS OFF, so the autofitter hints TRUETYPE
- * faces. It is a stack virtual machine that runs instructions out of the font
- * file — the largest single piece of parser surface in the library, and the
- * one upstream fixes most often — and a face's own hinting intent at small
- * sizes is what the autofitter gives up in exchange.
+/* THE TRUETYPE BYTECODE INTERPRETER IS ON, with its version-40 subpixel
+ * rules: upstream's defaults, left as they are. A TrueType face that carries
+ * instructions is hinted by running them; one that carries none (no font
+ * program, and a control value program of seven bytes or fewer) is hinted by
+ * the autofitter. `FT_Load_Glyph` in base/ftobjs.c makes that choice.
  *
- * THIS SWITCH DOES NOT REACH OPENTYPE/CFF. The CFF driver advertises
+ * It is a stack virtual machine that runs instructions out of the font file,
+ * the largest single piece of parser surface in the library and the one
+ * upstream fixes most often. So its fixes after the pinned release are
+ * backported (UPSTREAM_REVIEW.md lists them), and
+ * `TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES` bounds what one program may run.
+ *
+ * AN `#undef` OF THE OPTION HERE DOES NOT TURN IT OFF. Upstream's header,
+ * included above, has by then derived `TT_USE_BYTECODE_INTERPRETER` and
+ * `TT_SUPPORT_SUBPIXEL_HINTING_MINIMAL` from the options, and those are the
+ * names the driver and the glyph loader test. Undefining the option alone
+ * leaves the interpreter running and removes only what tests the option
+ * itself: in ttgxvar.c, a variable font's `cvar` deltas for the control
+ * values the interpreter reads. Off means all four names undefined. The
+ * check below stops the build when the pairs disagree.
+ *
+ * OPENTYPE/CFF IS A SEPARATE MATTER. The CFF driver advertises
  * `FT_MODULE_DRIVER_HAS_HINTER` unconditionally and defaults to the Adobe
  * hinting engine in psaux/pshinter, so a `.otf` is natively hinted whichever
- * way this is set; `FT_Load_Glyph` reaches for the autofitter only when a
- * driver has no hinter of its own. The configuration therefore runs TWO
- * hinters, split by format — as it would with the interpreter on, so
- * consistency is not what turning it off buys. Parser surface is.
+ * way the interpreter is set.
  *
  * UPSTREAM_REVIEW.md carries the argument and what would reverse it. */
-#undef TT_CONFIG_OPTION_BYTECODE_INTERPRETER
-#undef TT_CONFIG_OPTION_SUBPIXEL_HINTING
+#if defined( TT_CONFIG_OPTION_BYTECODE_INTERPRETER ) != \
+      defined( TT_USE_BYTECODE_INTERPRETER )           || \
+    defined( TT_CONFIG_OPTION_SUBPIXEL_HINTING ) !=     \
+      defined( TT_SUPPORT_SUBPIXEL_HINTING_MINIMAL )
+#error "the TrueType interpreter's option and the name derived from it disagree"
+#endif
 
 /* Pair kerning from `GPOS` as well as the legacy `kern` table. This is
  * PAIRS ONLY and upstream says so: it is not shaping, and it does not make

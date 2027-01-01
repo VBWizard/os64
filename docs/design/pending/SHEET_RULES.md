@@ -50,7 +50,8 @@ Not built; each gets a DEBTS row with the slice that leaves it:
   `margin: 0` not `0px`; shorthands are not collapsed. This is libdom's
   standing rule for an inline style (DEBTS "An inline style keeps its text
   as written"), and a rule's declarations follow it.
-- `addRule`, `removeRule`, the `disabled` setter, `sheet.media`.
+- `addRule`, `removeRule`, `sheet.media`. (The `disabled` setter came
+  after the three slices: § 8.)
 - A rule kind the cascade does not read (`@container`, `@page`,
   `@namespace`, `@property`) is not in the list and `insertRule` refuses it
   with SyntaxError, as it refuses an at-rule no browser knows. The list
@@ -192,8 +193,10 @@ handed out says `parentStyleSheet` null) and return it to Unread.
 | `deleteRule(i)` | IndexSizeError past the end. The record leaves the list: its `sheet` is NULL, its text stays, its wrapper owns it from then. Generation + 1, Changed, touch |
 | `rule.style` written | the rule's text is made again from its selector and the new declarations. Generation + 1, Changed, touch. A rule taken out is edited the same way and changes no sheet |
 | `rule.selectorText = s` | `s` parsed as a selector list; bad: nothing happens; good: as above |
-| the element's children or text change; its `media`, `title` or `type` is set; it is moved, removed or adopted | the element's sheet object is Detached (`ownerNode` null, records kept) and the element has no sheet object until one is asked for, which is then a new Unread one over the element's text. This replaces "made once and kept on the node's record" in `sheets.c` |
-| a `link`'s `href` or `rel` changes | nothing: a link's sheet object is Detached only when the link leaves its tree (DEBTS.md). A linked sheet's `cssRules`, `insertRule` and `deleteRule` throw SecurityError, as a cross-origin sheet's do: libdom has none of its text |
+| a `style`'s children or text change or its `type` is set; a `link`'s `disabled` is put on, its `href` or `type` takes another value, or an attribute leaves it naming no sheet; either is moved, removed or adopted | the element's sheet object is Detached (`ownerNode` null, records kept) and the element has no sheet object until one is asked for, which is then a new Unread one over the element's text. This replaces "made once and kept on the node's record" in `sheets.c` |
+| a `style`'s or `link`'s `media` or `title` is set; a `link`'s `href` or `type` is written with the value it has | nothing: the sheet object, its rules and its disabled flag stay. HTML makes a sheet's media and title references to the attributes, and Chrome 159 keeps the sheet; Firefox 161 makes a new one, for a `link` too |
+| a `link`'s sheet's rules are asked for | `cssRules`, `insertRule` and `deleteRule` throw SecurityError, as a cross-origin sheet's do: libdom has none of its text |
+| `disabled` written, on any sheet | the flag (§ 8) |
 | the realm dies | the records go with the binding's values |
 
 A sheet object is made in the binding and realm of the node's record, as
@@ -237,12 +240,13 @@ host next styles: a page that inserts a thousand rules in one task costs a
 thousand small parses, one join and one sheet parse.
 
 The document's listener is registered at a binding's first sheet object,
-so a page that never reads `sheet` pays nothing for any of this: a
+so a page that never reads `sheet` pays nothing for a sheet's life: a
 `style`'s text change costs what a `div`'s does. Once registered, a record
 costs one load unless it names an element whose sheet object the binding
 holds, and a removal walks the removed nodes and each held sheet's
-element's ancestors (`rules.c`, `sheet_watch`). The listener allocates
-nothing and calls nothing in the engine.
+element's ancestors (`rules.c`, `sheet_watch`). `sheet_watch` allocates
+nothing and calls nothing in the engine. (What a link enabled again costs
+is § 8.4's.)
 
 ## 6. The host (slice SR.3)
 
@@ -295,8 +299,9 @@ sheet table (`yonder.c`) follows the door's three answers:
   (DEBTS.md).
 - **`sheets_stale`** asks whether any `style` entry no longer says what the
   element's sheet says, by the pair or, for an entry read from its text,
-  by the children. `arrive_now` restages when it is true, and so does a
-  frame's first gathering. Its text half fixes a bug older than SR.3: a
+  by the children, and whether any link was asked for again (§ 8.4).
+  `arrive_now` restages when it is true, and so does a frame's first
+  gathering. Its text half fixes a bug older than SR.3: a
   `style`'s text set by a parser-inserted script after the stream had
   taken the element was never read, since the stream's table moved to the
   arriving page and nothing asked again.
@@ -327,3 +332,101 @@ of the lifecycle table, run with frames off and on
 SR.2 without SR.3 lets a script change a rule the page does not follow, so
 the two reach Chris together. Each is one PR, Codex reviews each, and each
 runs its own mutants once its review is clean.
+
+## 8. A sheet turned off: `disabled`
+
+Accepted 2026-12-29, from 185 cases answered by Chrome 159 and Firefox 161
+(26 of them differently) and by yonder before it. Where the two part, HTML's
+answer is taken for every agent string.
+
+### 8.1 The three `disabled`s
+
+| Member | What it is |
+|---|---|
+| `sheet.disabled` (StyleSheet.prototype) | the sheet's own flag, read and written; any value becomes a boolean |
+| `style.disabled` (HTML's and SVG's) | the flag of the style's sheet. With no sheet it reads false and a set is not kept. The `disabled` ATTRIBUTE on a `style` means nothing |
+| `link.disabled` | the ATTRIBUTE, which decides whether the link has a sheet at all; the flag of the sheet it has is apart from it, so `link.sheet.disabled = true` leaves it false |
+
+`new CSSStyleSheet({disabled})` sets the flag of a constructed sheet.
+
+### 8.2 Where the flag lives, and its life
+
+One bool on libdom's record of the sheet (`struct DSheetRules`), for an
+element's sheet and a constructed one alike. There is no second copy: the
+elements' members and the host read that one.
+
+| Event | The flag | The host is told by |
+|---|---|---|
+| a sheet object is made | false, or the constructor's option | nothing |
+| set to the value it has | as it was | nothing: no version moves |
+| set to the other value | set | the touch a rule change makes (§ 5.4); the rules' generation stays |
+| rules inserted, deleted or edited; `replace`, `replaceSync` | kept | as for any rule change |
+| the element's sheet object is Detached (§ 5.3) | the old object keeps it; the next is false | the change that Detached it |
+| set on a Detached sheet | set | nothing |
+
+Reading `style.disabled`, or clearing it on a style no script has read the
+sheet of, makes no sheet object. Setting it makes one, since the flag needs
+a home; the binding holds the object for as long as it is the element's, so a flag set and every
+script reference let go holds across a collection.
+
+### 8.3 The page
+
+`page_lay_out_over` (yonder.c) leaves a sheet that is off out of the
+cascade's input, for the sheets the model lists and for each tree's
+adoptions, asking libdom at each layout (`os64_dom_sheet_disabled`, and
+`disabled` in `os64_dom_adopted`'s rows). What follows from that place:
+
+- A sheet's `@import`s go with it, since they are the parent's to bring in.
+- The skip is per adoption: two constructed sheets with one text share a
+  table entry and a parse, and not the flag.
+- The table entry, its parse and its imports stay, so a sheet turned on
+  fetches and parses nothing, and one turned off before its import landed
+  has the import when it comes on.
+- A geometry or computed-style read inside the script goes through the same
+  function over the measuring table, and no table made over again can lose
+  a flag it does not hold.
+
+The cost: a page that never reads a sheet object pays one load of the node
+a sheet at each layout. A flag that moves changes the cascade's input, so
+it costs what a sheet added or removed costs: a fresh cascade and a whole
+layout (DEBTS.md, "Every change to a sheet's rules").
+
+The page's record says how many its last layout left out: `sheets: 46, 45
+ready, 1 off`, and nothing of it when none is. One that is off is still
+ready, so the one not ready there is another.
+
+### 8.4 A link disabled and enabled
+
+HTML fetches a link's sheet again when its `disabled` attribute goes, and
+fires `load` or `error` again; until it lands the link's sheet styles
+nothing (Firefox applies the old one at once). Across two tasks the page's
+rebuild between them drops the entry. In ONE task the link looks at the end
+as it did at the start, so libdom keeps, for each link whose `disabled` was
+taken off, the document's version when it last was
+(`os64_dom_link_enabled`; `d_link_changed`, one test in the document's
+listener for a page that never does it, and a row of 16 bytes for each link
+it is done to, kept while the document's scripts live). A table entry knows
+the version it was made at (`Sheet.asked_at`), and one older than its
+link's enabling is neither reused nor told for: the link is asked for as a
+new one is. The answer is a version and is never used up, so a measurement
+in between and the shown page's rebuild read the same one.
+
+Who asks again:
+
+| The page | At |
+|---|---|
+| on screen | its rebuild after the task: the new table does not take the old entry |
+| streaming | the stream's next look for sheets, after each script: the entry is let go in place, with its imports (`sheets_let_go_asked_again`), and the link sent for as one just found, so the next parser script and the first paint wait for it |
+| parsed, about to be shown (a toggle at `DOMContentLoaded`) | `arrive`, the same way, before it counts what the first paint waits for |
+| waiting for its other sheets | `arrive_now`, whose `sheets_stale` restages it; the first paint does not wait again |
+| a frame, toggled while it was parsed | its first gathering, by `sheets_stale` |
+
+A change-log reader was tried first and refused: one open from a page's
+first linked sheet makes the parser log every node it adds.
+
+### 8.5 Cases
+
+libdom's are in `tools/test_dom_sheet_rules.inc` (`--sheet-rules`), yonder's
+in `tools/test_yonder_sheet_disabled.inc` (run alone with
+`YONDER_SHEET_RULES_ONLY=1`), and `tools/pages/sheet-disabled.html` is the
+page to press.

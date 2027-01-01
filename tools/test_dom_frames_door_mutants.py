@@ -571,8 +571,9 @@ mutants = [
      '    if (f != NULL && (f->element == NULL || os64_html_node_document(f->element) != document))\n',
      '    if (false)\n'),
     ('kept-high-entropy-throws', CHROME,
-     '    if (!d_delivery_active(owner)) {\n',
-     '    if (false) {\n'),
+     '        JS_FreeValue(ctx, resolving[1]);\n        return promise;\n    }\n    JSValue data[2] =',
+     '        JS_FreeValue(ctx, resolving[1]);\n        JS_FreeValue(ctx, promise);\n'
+     '        return JS_ThrowTypeError(ctx, "departed");\n    }\n    JSValue data[2] ='),
     ('kept-body-refusal-receiver', FETCH,
      '    if (b->has && b->used) return d_promise_settled(ctx, ',
      '    if (b->has && b->used) return d_promise_settled(d_object_realm(ctx, self), '),
@@ -612,19 +613,21 @@ mutants = [
      '        JSContext *queue = d_receiver_realm(dom, ctx);\n',
      '        JSContext *queue = ctx;\n'),
     ('retire-descendant-as-navigation', CONTEXTS,
-     '        context_retire(at->active, removed);\n', '        context_retire(at->active, false);\n',
+     '        context_retire(at->active, removed);\n', '        context_retire(at->active, removed && false);\n',
      IDENTITY),
     ('retire-drain-leaves-jobs', CORE,
-     '        (void)os64_js_realm_close_jobs(dom->realm, OS64_JS_ABI_ID, &closed);\n', '',
+     '        (void)os64_js_realm_close_jobs(dom->realm, OS64_JS_ABI_ID, &closed);\n', '        (void)closed;\n',
      IDENTITY),
     ('retire-origin-asks-a-live-binding', CORE,
      '        if (binding->realm == realm && binding->binding_origin && !d_closed(binding)) return binding;\n',
      '        if (binding->realm == realm && binding->binding_origin && d_delivery_active(binding)) return binding;\n',
      IDENTITY),
     # A retired caller's access by origin alone (core.c member_access): a
-    # retired sandboxed caller compared by its opaque origin, a retired
-    # caller given a cross-origin window's exempt members as a live one is,
-    # and a caller whose page has gone refused.
+    # retired sandboxed caller compared by its opaque origin, and a retired
+    # caller given a cross-origin window's exempt members as a live one is.
+    # Its test of a closed caller has no mutant: a cluster's bindings close
+    # together, and a member of a closed one is refused before it
+    # (context_refusal).
     ('retire-access-skips-origin', CORE,
      '        (!cross_origin && !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
      '        (!cross_origin && d_delivery_active(source) &&\n'
@@ -634,10 +637,6 @@ mutants = [
      '        (!cross_origin && !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
      '        ((!cross_origin || !d_delivery_active(source)) &&\n'
      '         !way_origin_same(source->binding_origin, target->binding_origin))) {\n',
-     IDENTITY),
-    ('retire-access-gone-page-reads', CORE,
-     '    if ((!retained_relevant && d_closed(target)) || d_closed(source) || !source->binding_origin ||\n',
-     '    if ((!retained_relevant && d_closed(target)) || !source || !source->binding_origin ||\n',
      IDENTITY),
     # The acts of a retired caller (window.c location_member, message.c,
     # window_open.inc): its navigations taken and dropped after the
@@ -669,7 +668,7 @@ mutants = [
     # call with no script's settings behind it (its Streams' tee) clones.
     ('retire-clone-answers-page', CLONE,
      '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;\n',
-     '', IDENTITY),
+     '    (void)caller;\n', IDENTITY),
     ('retire-clone-refuses-engine-reactions', CLONE,
      '    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;',
      '    if (!d_activity_eligible(dom) && caller != dom->own_context) return JS_UNDEFINED;', RETIREMENT),
@@ -715,8 +714,8 @@ mutants = [
     # Where a window ends: a removed frame's subtree, a discarded
     # descendant, a context's own change, and which changes end it.
     ('remove-subtree-keeps-blobs', CONTEXTS,
-     '        at->frame_removed = true;\n        os64_dom_blob_revoke_own(at->active);\n',
-     '        at->frame_removed = true;\n'),
+     '        os64_dom_blob_revoke_own(at->active);\n        context_end_windows(at);\n',
+     '        context_end_windows(at);\n'),
     ('discard-descendants-keep-blobs', CONTEXTS,
      '        if (ends) os64_dom_blob_revoke_own(at->active);\n        context_retire(at->active, removed);',
      '        (void)ends;\n        context_retire(at->active, removed);'),

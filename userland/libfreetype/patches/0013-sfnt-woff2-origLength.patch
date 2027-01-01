@@ -1,0 +1,49 @@
+From dd5a2c3f20cbef64106561d1c4a83da67bb92efb Mon Sep 17 00:00:00 2001
+From: Werner Lemberg <wl@gnu.org>
+Date: Mon, 28 Dec 2026 07:04:27 +0100
+Subject: [PATCH] [sfnt] Adjust `origLength` correctly in WOFF2 fonts.
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+FreeType refuses a WOFF2 font with `Invalid_Table` ("Table was partially
+written") when the `origLength` of its transformed 'glyf' table is longer
+than the rebuilt 'glyf' and 'loca' together.  The standard, however requests
+(in section 5.1):
+
+> User Agents MUST NOT reject correctly decoded font file if the size of the
+> reconstructed 'glyf' table doesn't match the origLength value […]
+
+* src/sfnt/sfwoff2.c (reconstruct_font, reconstruct_glyf): Fix calculation
+  of 'dst_length'.
+
+Found by Claude AI, which also suggested a patch in the issue description.
+
+Fixes issue #1509.
+---
+ src/sfnt/sfwoff2.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/sfnt/sfwoff2.c b/src/sfnt/sfwoff2.c
+index 013e30fc5..0762bf23f 100644
+--- a/src/sfnt/sfwoff2.c
++++ b/src/sfnt/sfwoff2.c
+@@ -1222,7 +1222,7 @@
+       info->x_mins[i] = (FT_Short)x_min;
+     }
+ 
+-    info->glyf_table->dst_length = dest_offset - info->glyf_table->dst_offset;
++    info->glyf_table->dst_length = dest_offset - glyf_start;
+     info->loca_table->dst_offset = dest_offset;
+ 
+     /* `loca[n]' will be equal to the length of the `glyf' table. */
+@@ -1656,6 +1656,9 @@
+                                  memory ) )
+             goto Fail;
+ 
++          /* Adjust to the value as set by `reconstruct_glyf`. */
++          table.dst_length = info->glyf_table->dst_length;
++
+           FT_TRACE4(( "Checksum = %09lx.\n", checksum ));
+         }
+ 

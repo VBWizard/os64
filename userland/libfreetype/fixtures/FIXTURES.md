@@ -8,8 +8,32 @@ They are here rather than taken from the development host on purpose: a test
 whose inputs are "whatever fonts this machine happens to have installed" has
 no pinned expected values and cannot be reproduced anywhere else.
 
-Nothing was subset, re-encoded or otherwise modified. Each file is the exact
-byte sequence its release archive contains.
+The original TTF and OTF files retain the exact bytes from their release
+archives. The WOFF2 derivatives below use the same licences.
+
+## Generated inputs
+
+`python3 tools/fonts/make_instances.py` regenerates the original four-glyph
+test faces with fontTools 4.69.1 and Brotli 1.2.1. Their outlines are
+triangles drawn by the generator. They contain no third-party font data.
+
+- `axes.ttf` and `axes.woff2` expose `wght` then `LIFT`. The nonlinear
+  map takes 650 to 775, three quarters of the way from 400 to 900.
+  The weight controls outline width and advance. LIFT changes glyph
+  height and ascender. Independently pinning with fontTools gives
+  advances 600, 788, 850 and 450 and triangle widths 200, 388, 450
+  and 50 at weights 400, 650, 900 and 100. The ascender is 800 at
+  LIFT 0 and 900 at LIFT 1.
+- `switch.ttf`, `switch.woff` and `switch.woff2` add an `rclt` single
+  substitution. At a normalized weight of at least 0.75 and LIFT of at
+  least 0.5, A changes from glyph 1 to glyph 3. Weight 650 reaches
+  that boundary through the nonlinear map. The 624-byte guest
+  fixture `switch.woff2` has SHA-256
+  `61ff74b53bfe593b274f8c9351ecfeee471d167328ed0532e5312b4d1c6e1234`.
+- `metrics-*.woff2` use two full horizontal metrics and two trailing
+  bearings. Cases 1, 2 and 3 omit the first, second or both bearing arrays.
+  The plain case combines flag 3 with untransformed glyphs. The remaining
+  variants change flags or the inner array length before compression.
 
 ## The files
 
@@ -32,6 +56,20 @@ byte sequence its release archive contains.
 | `LICENSE-DejaVu.txt` | `7a083b136e64d064794c3419751e5c7dd10d2f64c108fe5ba161eae5e5958a93` | 8,816 |
 | `LICENSE-SourceCodePro.txt` | `7c940e28a5388e9bba866cf0e408edda45fe0899ba98665b8f6ab31dc5e4b8ff` | 4,566 |
 | `LICENSE-SourceSans3.txt` | `89ad2c4f66dd29127527493e729c31e731f111cf10faf5774c3db9275ed0c22c` | 4,579 |
+
+## WOFF2 derivatives
+
+Run `python3 tools/fonts/make_woff2.py` with FontTools 4.69.1 and Brotli
+1.2.1. The inputs are the four same-stem files above, without subsetting.
+FontTools compresses the CFF tables and transforms the TrueType outlines
+and locations. The host tests use these checked-in results offline.
+
+| File | SHA-256 | Bytes |
+|---|---|---|
+| `DejaVuSans.woff2` | `7c01007ae98f979700ece335071046091c467fdbacd884786232056839538881` | 257,596 |
+| `DejaVuSansMono.woff2` | `abaac016b3a92fb5b066187673312b6a308a550c26d83ed9767d4941e24a897e` | 145,328 |
+| `SourceCodePro-Regular.woff2` | `e38527bac49c44202150a9194f70414561a6f756f2d6e166b255f89db38e60f7` | 76,040 |
+| `SourceSans3-Regular.woff2` | `45603961832a94a4b423aaba6560fb1e9680758a7f7354c542fa7510f11f001a` | 154,388 |
 
 ## Where they came from
 

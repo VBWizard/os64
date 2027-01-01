@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A module asks where a file is</title>
+<style>
+body{margin:0;background:#e9eef0;color:#24303a;font:17px sans-serif}
+main{max-width:980px;margin:24px auto;padding:0 24px}
+h1{font-size:32px;margin:6px 0 10px}h2{font-size:21px;margin:26px 0 6px}
+.eyebrow{color:#587080;font-size:13px;letter-spacing:3px}
+#said{padding:10px 14px;background:#fff;font-weight:bold}
+table{border-collapse:collapse;margin:14px 0;font-size:15px}
+td,th{border:1px solid #a9b9c2;padding:6px 9px;text-align:left;overflow-wrap:anywhere}
+#said.good,td.good{background:#cfe8cf}#said.bad,td.bad{background:#f0c8c4}
+#house{width:300px;padding:26px;background:#f0c8c4;border:2px solid #587080;text-align:center}
+</style>
+<script type="importmap">
+{"imports": {
+  "https://sheets.invalid/house.css": "./import-meta-resolve.css",
+  "tools/": "./shed/",
+  "closed": null
+}}
+</script>
+<main>
+<p class="eyebrow">YONDER / MODULES / WHERE IS THIS FILE?</p>
+<h1>Can a module ask where a file really is?</h1>
+<p>This page has a list that says: when you want
+<code>https://sheets.invalid/house.css</code>, take the file beside this page
+instead. A module may ask that list, with <code>import.meta.resolve</code>,
+and then fetch the right file. There is no such place as
+<code>sheets.invalid</code>, so a browser that does not ask gets nothing.</p>
+
+<h2>What to do</h2>
+<ol>
+<li>Nothing to press. In a second or two the box below should be green and say
+<em>PASS</em>:<p id="said">The module has not run. (It needs <code>scripts = on</code>
+and <code>modern = on</code>.)</p></li>
+<li>The house should be on a green lawn. Its colour comes from the style sheet
+the module went to find:<p id="house">the house</p></li>
+</ol>
+<table id="table"><tr><th>What the module did<th>What it should get<th>What it got</tr></table>
+<p>It works the same opened from this machine's own disk and from a server.</p>
+</main>
+<script type="module">
+let failed = 0;
+const table = document.getElementById('table'), said = document.getElementById('said');
+function row(did, want, got) {
+  const tr = table.insertRow(), good = want === got;
+  if (!good) failed++;
+  [did, want, got].forEach((text, i) => {
+    const td = tr.insertCell();
+    td.textContent = text;
+    if (i === 2) td.className = good ? 'good' : 'bad';
+  });
+}
+function attempt(ask) {
+  try { return String(ask()); } catch (e) { return e.name; }
+}
+const beside = name => new URL(name, import.meta.url).href;
+const HOUSE = 'https://sheets.invalid/house.css';
+
+// As a page's own loader does it: ask when there is something to ask, else
+// work the address out from the module's own.
+const found = attempt(() => import.meta.resolve ? import.meta.resolve(HOUSE) : new URL(HOUSE, import.meta.url));
+row('Asked where ' + HOUSE + ' is', beside('import-meta-resolve.css'), found);
+const came = await new Promise(done => {
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.onload = () => done('it came');
+  link.onerror = () => done('it did not come');
+  link.href = found;
+  document.head.append(link);
+});
+row('Fetched the style sheet from there', 'it came', came);
+row('Looked at the house', 'rgb(168, 216, 168)', getComputedStyle(document.getElementById('house')).backgroundColor);
+row('Asked for tools/hammer.js', beside('shed/hammer.js'), attempt(() => import.meta.resolve('tools/hammer.js')));
+row('Asked for ./near.js, which the list does not have', beside('near.js'), attempt(() => import.meta.resolve('./near.js')));
+row('Asked for a name nobody knows', 'TypeError', attempt(() => import.meta.resolve('nobody')));
+row('Asked for a name the list closes', 'TypeError', attempt(() => import.meta.resolve('closed')));
+said.className = failed ? 'bad' : 'good';
+said.textContent = failed ? 'FAIL: ' + failed + ' of 7 went wrong, in red below' : 'PASS: all 7 went as they should';
+</script>

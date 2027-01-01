@@ -489,14 +489,19 @@ typedef struct {
     size_t joined;
 } WebFontAsked;
 
-// One face of a file as a layout draws it: at a size and a hinting, with
-// the ranges of the rule that names it (hashed: the rule's own list is the
-// cascade's, and a new cascade is a new list of the same ranges).
+// A lookup borrows the cascade's ranges. A cached handle or refusal
+// owns a copy following the key, so it survives a cascade replacement.
 typedef struct {
     int32_t file;
     uint32_t px;
     os64_font_hint_t hint;
-    uint64_t ranges;
+    uint32_t naxes, nranges;
+    os64_font_setting_t axes[OS64_FONT_AXES_MAX];
+    const garb_unicode_range_t *ranges;
+} WebFontKey;
+
+typedef struct {
+    WebFontKey *key;
     os64_text_font_t *font;
     uint64_t used;
 } WebFontHandle;
@@ -538,12 +543,15 @@ typedef struct WebFonts {
     bool moved;
     // The bytes of the HELD files, held to WEBFONT_HELD_MAX.
     size_t held_bytes;
-    // The sizes of open files refused for room in the last layout
-    // (webfonts_size_key), and the sizes already given their one more
+    // Instances refused for room in the last layout (webfonts_size_key),
+    // and the instances already given their one more
     // layout, forgotten once a layout refuses none or the page is laid
     // out at another zoom or width, the zoom and width they were for.
-    uint64_t refused[WEBFONT_REFUSED_MAX], retried[WEBFONT_REFUSED_MAX];
+    WebFontKey *refused[WEBFONT_REFUSED_MAX], *retried[WEBFONT_REFUSED_MAX];
     int32_t nrefused, nretried;
+    // When even the key is unaffordable, share one retry for that
+    // allocation across the layout. Keep the per-instance ledger intact.
+    bool key_refused, key_retried;
     uint32_t retried_zoom;
     int32_t retried_width;
     // The table's character sets (WebFontSets), NULL in a frame's table
@@ -588,7 +596,8 @@ typedef struct WebFonts {
 } WebFonts;
 
 // The shown root's web fonts, and its character sets; the record's parts
-// above are this table's alone (a frame's fonts on a record are F.11's).
+// above belong to this table. Frame snapshots read the frame's cascade,
+// files and retained placements directly (diag_frame_fonts).
 static WebFontSets s_web_sets;
 static WebFonts s_web = {.sets = &s_web_sets};
 // The answer page_fonts lends until its next call, whichever table made it.
@@ -639,7 +648,7 @@ _Static_assert((int)FLOW_GENERIC_SERIF == (int)OS64_FONT_FAMILY_SERIF &&
 
 // The resolver (the page's web fonts, below): a style's family list,
 // answered with the page's faces of it that are open, then the system's.
-static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *families, bool bold,
+static os64_font_status_t page_fonts_request(void *ctx, const flow_family_list_t *families, flow_font_request_t request,
                                      bool italic, uint32_t px, os64_text_font_t *const **list,
                                      size_t *count, os64_font_face_info_t *primary);
 
@@ -649,7 +658,7 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
 static int32_t page_script_effects(void *ctx, const os64_html_node_t *node, const garb_effect_t *const **out);
 
 static flow_env_t s_env = {
-    .fonts = page_fonts,
+    .fonts = page_fonts_request,
     .script_effects = page_script_effects,
     .viewport_font_px = 16,
     .default_generic = FLOW_GENERIC_SERIF,
@@ -1083,6 +1092,7 @@ typedef struct {
     uint64_t version, consumer_version;
     os64_work_id_t id;
     bool active, consumer_active, settled, told, consumed, body_dropped, fetched;
+    bool failure_said;              // its failure is on the record: the sheet that uses it adds none
     yonder_sheet_t *response;
 } StylePreload;
 struct Preloads {
@@ -1116,6 +1126,13 @@ typedef struct Sheet {
     // readiness then is no sheet arriving.
     bool parser, kept_ready;
     os64_work_id_t id;
+    // A table made to replace another asks nothing for a sheet still out in
+    // that one (sheet_claim). `takes`: the older table's entry whose job
+    // this one gets when it replaces it (sheets_take_over), plus one, 0 for
+    // none; until then it waits with no `id`. `claimed_by`: the serial of
+    // the last table an entry of which claimed this one's job.
+    int32_t takes;
+    uint64_t claimed_by;
     const os64_html_node_t *node;   // a sheet the page names: its element, held; NULL otherwise
     const char *media;              // a sheet the page names: its element's; NULL otherwise
     int32_t importer, import_index; // -1 for a sheet the page names; else its @import
@@ -1127,9 +1144,11 @@ typedef struct Sheet {
     // that replaces another copies `told` by element, request policy and
     // address (`asked`, before redirects; NULL for a `style`, which is
     // known by its sheet instead: sheet_add), so a reparse or a refetch
-    // tells the element nothing twice (LOAD_EVENTS.md § 3.3).
+    // tells the element nothing twice (LOAD_EVENTS.md § 3.3), but for a
+    // link asked for again since (link_asked_again), whose new sheet tells.
     bool settled, failed, told;
     char *asked;
+    uint64_t asked_at;              // the document's version when the entry was made (link_asked_again)
     StyleRequest request;
     int32_t preload;               // document entry plus one, zero for an ordinary request
     garb_import_t *imports;         // once ready: its @imports, and each one's entry or -1
@@ -1807,7 +1826,7 @@ typedef struct Page {
     LayoutSettings laid_settings;
     // The page's sheets, and their cascade at the size the tree was laid
     // out at; it is judged again when the size or the sheets change. The
-    // tree points into both. `serial` names the page to a sheet's job.
+    // tree points into both. `serial` names the table.
     // `sheets_waiting` counts the sheets out that the first paint waits for
     // (Sheet.holds), not every sheet out.
     Preloads *preloads;             // document-owned; staged tables borrow it
@@ -1829,6 +1848,7 @@ typedef struct Page {
     uint64_t image_answers;
     Sheet **sheets;
     int32_t nsheets, sheets_waiting, sheets_ready;
+    int32_t sheets_off;             // how many its last layout left out as disabled, for the record
     bool sheets_changed;
     // Whether its document's parse has ended and the sheets gathered then
     // are in the table (Sheet.parser), and how many of the parser's sheets
@@ -1872,9 +1892,9 @@ typedef struct Page {
     int32_t unasked, unasked_cap;
     uint64_t *unasked_seen;
     // The pictures and fonts settled while one had moved the page or
-    // another was still out, or a font failed: the record is written once
-    // the page is laid out again with nothing out (diag_pictures_in,
-    // pictures_settle).
+    // another was still out, or a font or a sheet failed: the record is
+    // written once the page is laid out again with nothing out
+    // (diag_pictures_in, pictures_settle).
     bool record_owed;
     // The departure's look at the elements is taken in page_clear, while
     // the page's frames still are, so the departure write (diag_observe)
@@ -1917,8 +1937,8 @@ typedef struct Page {
     // it found no memory, so the document draws in the system's faces and
     // its layouts do not ask again. At a root, what its frames' tables hold
     // together: their files and HELD bytes, which the tree's ceiling bounds
-    // (WEBFONT_FILES_MAX, WEBFONT_HELD_MAX), and the bytes of the tables and
-    // their character sets, the number F.8's admission takes.
+    // (WEBFONT_FILES_MAX, WEBFONT_HELD_MAX), and the bytes of the tables,
+    // character sets and owned keys (including ranges) tracked for F.8.
     struct WebFonts *web;
     bool web_refused;
     int32_t frame_font_files;
@@ -2268,6 +2288,9 @@ static uint64_t font_faces_digest(const garb_font_face_t *faces, int32_t n)
         const garb_font_face_t *f = &faces[i];
         MIX_TEXT(f->family, f->family_len);
         MIX(&f->nsrc, sizeof(f->nsrc));
+        MIX(&f->weight_unclamped, sizeof(f->weight_unclamped));
+        MIX(&f->nvariations, sizeof(f->nvariations));
+        MIX(f->variations, f->nvariations * sizeof(*f->variations));
         MIX(&f->weight_min, sizeof(f->weight_min));
         MIX(&f->weight_max, sizeof(f->weight_max));
         MIX(&f->style, sizeof(f->style));
@@ -2495,6 +2518,13 @@ static void page_clear(Page *p)
                       (unsigned long)os64_heap_verify());
         os64_debug_log(line);
     }
+}
+
+// Whether an entry was let go in place (sheets_let_go_asked_again): it is no
+// element's sheet, no importer's and no adopted one, and stays unready.
+static bool sheet_gone(const Sheet *sh)
+{
+    return sh->node == NULL && sh->importer < 0 && !sh->constructed;
 }
 
 // The table's entry for the sheet `node` names, -1 when it has none.
@@ -3793,8 +3823,18 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     PageScopes ps = {0};
     bool paired = true;
     const os64_page_t *model = page_model(p);
+    const yonder_scripts_t *scripts = page_host(p);
+    // A sheet whose disabled flag is set gives the cascade nothing, nor do
+    // the sheets it imports, and its entry stays with its parse for the day
+    // it is cleared. The flag is libdom's alone and is read at each layout,
+    // so no table made over again can lose it.
+    p->sheets_off = 0;
     for (int32_t i = 0; model != NULL && i < os64_page_nsheets(model); i++) {
         const os64_page_sheet_t *one = os64_page_sheet(model, i);
+        if (yonder_scripts_sheet_disabled(scripts, one->node)) {
+            p->sheets_off++;
+            continue;
+        }
         int32_t e = sheet_of(p, one->node);
         int32_t emitted = e >= 0 ? sheet_emit(p, e, in, entry, &n) : -1;
         if (emitted >= 0)
@@ -3802,11 +3842,12 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
     }
     // Each tree's adopted sheets after every sheet the model lists, each
     // input once however many trees adopt it (CSSOM's final style sheets:
-    // a tree's own, then its adopted ones).
+    // a tree's own, then its adopted ones). The flag is each adoption's
+    // sheet's: two sheets with one text share an entry and not the flag.
     const os64_html_document_t *doc = page_doc(p);
-    const yonder_scripts_t *scripts = page_host(p);
+    enum { INPUT_NONE = -1, INPUT_OFF = -2 };
     for (int32_t e = 0; e < p->nsheets; e++)
-        input_of[e] = -1;
+        input_of[e] = INPUT_NONE;
     os64_dom_adopted_sheet_t *adopted = NULL;
     size_t adopted_cap = 0;
     for (const os64_html_node_t *root = doc != NULL && doc->document != NULL && scripts != NULL
@@ -3820,12 +3861,19 @@ static bool page_lay_out_over(Page *p, int32_t width, int32_t height, uint32_t z
             int32_t e = sheet_constructed(p, adopted[i].text, adopted[i].length);
             if (e < 0)
                 continue;
+            if (adopted[i].disabled) {
+                if (input_of[e] < 0)
+                    input_of[e] = INPUT_OFF;
+                continue;
+            }
             if (input_of[e] < 0)
                 input_of[e] = sheet_emit(p, e, in, entry, &n);
             if (input_of[e] >= 0)
                 paired = paired && page_scopes_add(&ps, input_of[e], root);
         }
     }
+    for (int32_t e = 0; e < p->nsheets; e++)
+        p->sheets_off += input_of[e] == INPUT_OFF;
     os64_free(adopted);
     // With no memory for the scopes there is no cascade, as with no memory
     // for the cascade itself: given none, it would style the document with
@@ -4763,6 +4811,12 @@ static struct {
     // one that moves nothing is otherwise never judged, since only a layout
     // runs that walk. pictures_settle runs it once for all of them since.
     bool pictures_judge_owed;
+    // A sheet came to the page on screen and its layout has not been tried
+    // since (sheets_settle). The debt itself is the page's (sheets_changed),
+    // which any layout that takes the sheet in clears; this is spent by the
+    // settle's one try, so a layout there is no memory for is not tried
+    // again at every pass.
+    bool sheets_owed;
     // The window's clock, for moving pictures and a slow page's owed
     // layout; NULL, and nothing moves and a layout waits for an event.
     yonder_ticker_t *ticker;
@@ -4904,14 +4958,18 @@ static Page *page_walk_first(PageWalk *w)
     return page_walk_next(w);
 }
 
-// The Page whose sheet table `serial` names (Page.serial; the stream's own
-// while its page arrives), NULL for none: a sheet's job's owner.
-static Page *page_of_serial(uint64_t serial)
+// The entry waiting for the sheet job `id`, and in `owner` the Page whose
+// table holds it; NULL for a job nothing waits for any more. A sheet is
+// looked for in every table there is, once for each that arrives.
+static Sheet *sheet_of_work(os64_work_id_t id, Page **owner)
 {
     PageWalk w;
-    for (Page *p = page_walk_first(&w); p != NULL; p = page_walk_next(&w))
-        if ((p == &g.stream.page ? g.stream.serial : p->serial) == serial)
-            return p;
+    for (Page *p = id != 0 ? page_walk_first(&w) : NULL; p != NULL; p = page_walk_next(&w))
+        for (int32_t e = 0; e < p->nsheets; e++)
+            if (p->sheets[e]->waiting && p->sheets[e]->id == id) {
+                *owner = p;
+                return p->sheets[e];
+            }
     return NULL;
 }
 
@@ -5048,6 +5106,7 @@ static void preloads_start(Page *p);
 static bool sheet_add(void *page, const os64_page_sheet_t *one);
 static void sheets_start(Page *p);
 static bool sheets_stale(const Page *p);
+static void sheets_settle(void);
 static void image_page(os64_html_parser_t *parser, const char *url);
 static void frame_document_leave(Page *c);
 static void frame_document_drop(Page *c);
@@ -8819,8 +8878,8 @@ static int64_t frame_reopen_prepare(void *opaque)
 // and the frame's facts are those of a document that has loaded nothing
 // yet, of the origin it had. What the frame gathered and laid out
 // of the old document goes (frame_document_drop: its sheets and pictures
-// still out are cancelled, and a new serial keeps one that arrives anyway
-// out of the next document's); so do its owed events, its hashchanges
+// still out are cancelled, and one that arrives anyway is kept out of the
+// next document's); so do its owed events, its hashchanges
 // among them, while its session entries stay, as the window's; its model
 // is made again (frame_model); a javascript: address asked of the old
 // document is forgotten unless its code is what runs now
@@ -9260,19 +9319,19 @@ static bool frames_load_bell(bool stepped)
 // ── A frame's subresources (IFRAME.md § The Page tree, F.9.1) ───────────
 //
 // A frame's Page fetches and holds its own document's sheets and pictures
-// as the page on screen holds its own, under its own serial and identity,
-// so what arrives finds the frame (page_of_serial, page_of_identity) and
-// marks it (frame_owes), never its root. While the document is parsed, the
-// sheets the parse has revealed are sent for, as the stream's are
-// (stream_sheets); once it is parsed, its model is built (frame_model) and
-// its pictures gathered (pictures_start); a later change to the document
-// rebuilds the model and restages the sheet table from it (sheets_restage):
-// at once for a frame with no cascade, as for a page not yet laid out;
-// otherwise at its next layout, since its cascade names the old table's
-// sheets until a new one is built. A frame with no box, or an empty one,
-// gathers it all the same: a script may read it, and the box may grow. A
-// commit and a departure let it all go (frame_document_leave). Each
-// frame's pictures are kept under the one page's ceiling
+// as the page on screen holds its own, in its own table and under its own
+// identity, so what arrives finds the frame (sheet_of_work,
+// page_of_identity) and marks it (frame_owes), never its root. While the
+// document is parsed, the sheets the parse has revealed are sent for, as
+// the stream's are (stream_sheets); once it is parsed, its model is built
+// (frame_model) and its pictures gathered (pictures_start); a later change
+// to the document rebuilds the model and restages the sheet table from it
+// (sheets_restage): at once for a frame with no cascade, as for a page not
+// yet laid out; otherwise at its next layout, since its cascade names the
+// old table's sheets until a new one is built. A frame with no box, or an
+// empty one, gathers it all the same: a script may read it, and the box
+// may grow. A commit and a departure let it all go (frame_document_leave).
+// Each frame's pictures are kept under the one page's ceiling
 // (PICTURES_KEPT_MAX); what a whole tree of frames keeps is booked (DEBTS
 // § Frames).
 //
@@ -9718,9 +9777,8 @@ static void frame_forms_count(Page *c)
 // cascade, tree and timeline hold nodes of it): what is out is cancelled,
 // its web fonts' table freed (webfonts_table_free), the tree, then the
 // cascade it borrows from, the timeline the tree points into, then the
-// tables whose sheets the cascade names, freed, and a new serial keeps a
-// finished sheet job of the old table out of the next (sheets_restage's
-// reason). The next document is gathered and laid out from nothing, at its
+// tables whose sheets the cascade names, freed, and a new serial names the
+// next. The next document is gathered and laid out from nothing, at its
 // top, with no fragment until its commit keeps one (frame_open), no target
 // element until its fragment names one (Page.targeted), and no animation
 // frame's cost (Motion), layout's time (Page.laid_ticks, least_ticks) or
@@ -13653,8 +13711,10 @@ static void diag_frame_pictures(Page *p)
     }
 }
 
+static void diag_frame_fonts(Page *root);
+
 // The record's FRAMES LINE (F.7.8), as the page's frames stand when it is
-// written, nested ones included, and their pictures' lines after it
+// written, nested ones included, and picture and font details after it
 // (diag_frame_pictures): how many are loaded, how many ended in a
 // refusal or a failure, how many are still loading, how many keep the
 // document they showed after a navigation that made none, with no load in
@@ -13702,6 +13762,7 @@ static void diag_frames(Page *p)
                       (unsigned)s_frames_abort_inside);
     yonder_diag_fact(p->diag, "frames", v);
     diag_frame_pictures(p);
+    diag_frame_fonts(p);
 }
 
 static void diag_windows(Page *p);
@@ -13774,10 +13835,12 @@ static void diag_referrer_policy(Page *p)
     yonder_diag_fact(p->diag, "referrer policy", v);
 }
 
+static void diag_navigation(Page *p);
 static void diag_observe(Page *p, const char *when)
 {
     yonder_diag_t *d = p->diag;
     reading_key_fact(p);
+    diag_navigation(p);
     diag_referrer_policy(p);
     diag_frames(p);
     diag_quiet_acts(p);
@@ -13843,7 +13906,12 @@ static void diag_observe(Page *p, const char *when)
         yonder_diag_fact(d, "picture sizes", v);
         p->sizes_said = true;
     }
-    os64_snprintf(v, sizeof(v), "%d, %d ready", (int)p->nsheets, (int)p->sheets_ready);
+    int32_t nsheets = p->nsheets;
+    for (int32_t e = 0; e < p->nsheets; e++)
+        nsheets -= sheet_gone(p->sheets[e]);
+    int said = os64_snprintf(v, sizeof(v), "%d, %d ready", (int)nsheets, (int)p->sheets_ready);
+    if (p->sheets_off > 0)
+        os64_snprintf(v + said, sizeof(v) - (size_t)said, ", %d off", (int)p->sheets_off);
     yonder_diag_fact(d, "sheets", v);
     // Bytes held outside the script heap (XHR_BYTES.md), the responses' and
     // the page's Blobs' under one bound: a line once there are some, or the
@@ -13866,7 +13934,14 @@ static void diag_observe(Page *p, const char *when)
 // Where an arrival's time went, from performance.timing's milestones,
 // each after the navigation began: the document's first byte and its last,
 // its parse done, DOMContentLoaded (after the deferred scripts and the
-// module graphs have run), and load's end. "-" for one not reached.
+// module graphs have run), and load's end. "-" for one not reached. Then, of
+// the load: the last `async` script done before it, and how long after
+// DOMContentLoaded that was; or, not fired yet, what holds it
+// (load_held_text). It is made at each look at the page and as its load
+// ends, and once more as the page departs, whose scripts, tasks and frames
+// a look after that would not find.
+static size_t load_held_text(Page *p, char *v, size_t cap);
+static size_t script_address_text(const char *name, char *v, size_t cap);
 static void diag_navigation(Page *p)
 {
     static const struct {
@@ -13877,9 +13952,9 @@ static void diag_navigation(Page *p)
                   {OS64_DOM_TIMING_DOM_CONTENT_LOADED_START, "DOMContentLoaded"},
                   {OS64_DOM_TIMING_LOAD_END, "load"}};
     const os64_dom_timing_t *t = yonder_scripts_timing(p->scripts);
-    if (t == NULL)
+    if (t == NULL || p->diag == NULL || p->frames_departed)
         return;
-    char v[256];
+    char v[768];
     size_t at = 0;
     for (size_t i = 0; i < sizeof(kMarks) / sizeof(kMarks[0]) && at < sizeof(v); i++) {
         uint64_t us = t->at[kMarks[i].which];
@@ -13890,6 +13965,16 @@ static void diag_navigation(Page *p)
         if (n < 0)
             return;
         at += (size_t)n;
+    }
+    uint64_t loaded = t->at[OS64_DOM_TIMING_LOAD_END], listened = t->at[OS64_DOM_TIMING_DOM_CONTENT_LOADED_START], done;
+    const char *last = yonder_scripts_async_last(p->scripts, &done);
+    if (loaded == OS64_DOM_TIMING_NOT_YET) {
+        at += (size_t)os64_snprintf(v + at, sizeof(v) - at, ", held by ");
+        (void)load_held_text(p, v + at, sizeof(v) - at);
+    } else if (last != NULL && listened != OS64_DOM_TIMING_NOT_YET && done >= listened) {
+        at += (size_t)os64_snprintf(v + at, sizeof(v) - at, ", its last async script %lu ms after DOMContentLoaded: ",
+                                    (unsigned long)((done - listened) / 1000));
+        (void)script_address_text(last, v + at, sizeof(v) - at);
     }
     yonder_diag_fact(p->diag, "navigation", v);
 }
@@ -13911,7 +13996,6 @@ static void diag_arrived(Page *p, uint64_t laid_ms)
     yonder_diag_fact(p->diag, "arrived after", v);
     lt_mark(p->diag, YONDER_LT_MARK_ARRIVED);
     diag_wire(p->diag);
-    diag_navigation(p);
     os64_snprintf(v, sizeof(v), "%dx%d px in %lu ms", (int)p->laid_width, (int)p->laid_height,
                   (unsigned long)laid_ms);
     yonder_diag_head_fact(p->diag, "laid out at", v);
@@ -13933,8 +14017,11 @@ static void diag_pictures_in(Page *p)
     // a picture or font still out (a face's next source, wanted by that
     // layout) comes in first: the record is owed until then
     // (pictures_settle), so it says what they came to. Every way the
-    // pictures and fonts settle comes through here.
-    if (p->waiting > 0 || (p == &g.page && (g.pictures_moved || s_web.moved || s_web.waiting > 0))) {
+    // pictures and fonts settle comes through here. Sheets that came and
+    // are not laid in yet hold it the same way: that layout is what finds
+    // the pictures and faces they ask for.
+    if (p->waiting > 0 ||
+        (p == &g.page && (g.pictures_moved || g.sheets_owed || s_web.moved || s_web.waiting > 0))) {
         p->record_owed = true;
         return;
     }
@@ -14350,6 +14437,8 @@ static bool page_reveal(Page *p, const os64_html_node_t *node, int32_t view_w, f
 
 static void scroll_to_node(const os64_html_node_t *node)
 {
+    // Where the target is once every sheet that has come is laid in.
+    sheets_settle();
     flow_point_t to;
     if (!page_reveal(&g.page, node, g.view.bounds.w, &to)) {
         status_rest("that target has no box on this page");
@@ -14428,8 +14517,8 @@ static void say_laid_out(uint64_t ms)
 }
 
 // The agent yonder starts with: yonder.conf's saved default, a preset's
-// string from an earlier yonder read as that preset's current one
-// (yonder_agent_current), else yonder's own.
+// name or its string from an earlier yonder read as that preset's current
+// one (yonder_agent_current), else yonder's own.
 static const char *starting_agent(void)
 {
     char saved[YONDER_AGENT_MAX];
@@ -14863,6 +14952,7 @@ static void page_departs(void)
     // Consume that physical tail even after the old document is gone.
     if (s_pointer_known && s_pointer_buttons) s_pointer_draining = true;
     page_told_left(&g.page, false, leaving_deadline());
+    diag_navigation(&g.page);
     census_depart(&g.page);
     // Its frames' hosts first: the root's retire ends them (scripts.c,
     // children_end).
@@ -14938,6 +15028,7 @@ static void page_load_fire(Page *p, bool shown)
         yonder_scripts_mark(host, OS64_DOM_TIMING_LOAD_START, loaded.at_us);
         yonder_scripts_dispatch(host, NULL, &loaded, NULL, &out);
         page_mark(host, OS64_DOM_TIMING_LOAD_END);
+        diag_navigation(p);
         task_said(host, true, "load", &out, began);
         // The document is shown to its scripts: `pageshow`, after the load's
         // tasks and microtasks, never from a cache of left pages, since
@@ -14959,6 +15050,7 @@ static void page_load_fire(Page *p, bool shown)
 }
 
 static void frames_wait_begin(Page *p, uint64_t due);
+static void sheets_let_go_asked_again(Page *p);
 
 static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
                        const char *fragment)
@@ -15165,10 +15257,10 @@ static void arrive_now(Page *fresh, NavKind kind, const way_position_t *crumb,
 }
 
 // A page arrived. Its linked sheets are sent for first — those the stream
-// did not send for already — and the page on
-// screen stays while they come — for up to SHEETS_WAIT_MS — so the new one
-// is not drawn once bare and then again dressed; a sheet still coming after
-// that is laid in when it arrives (GARB.md, G4).
+// did not send for already, or whose link was asked for again since — and
+// the page on screen stays while they come — for up to SHEETS_WAIT_MS — so
+// the new one is not drawn once bare and then again dressed; a sheet still
+// coming after that is laid in when it arrives (GARB.md, G4).
 static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const char *fragment)
 {
     coming_drop();
@@ -15186,6 +15278,7 @@ static void arrive(Page *fresh, NavKind kind, const way_position_t *crumb, const
         status_rest("Out of memory reading that page; this is still the page you were on.");
         return;
     }
+    sheets_let_go_asked_again(fresh);
     sheets_start(fresh);
     fresh->parse_over = true;
     if (fresh->sheets_waiting == 0) {
@@ -16248,8 +16341,8 @@ static bool data_address(const char *text, size_t n)
            (text[2] | 0x20) == 't' && (text[3] | 0x20) == 'a' && text[4] == ':';
 }
 
-// How a line of the page's record about a picture of `p`'s ends: nothing
-// for the page's own, or which frame's it is, by its number
+// A frame label for picture and font diagnostics. The suffix is empty
+// for the root, otherwise it identifies the frame by number
 // (Page.frame_number) and its document's origin ("null" for an opaque one).
 static const char *picture_frame(Page *p, char *buf, size_t cap)
 {
@@ -16757,6 +16850,34 @@ static void pictures_outlive(Page *p, uint64_t before)
 
 // ── The page's sheets ───────────────────────────────────────────────────
 
+// A linked, preloaded or imported sheet that will not style the page, on
+// its page's record as FAILED sheet: the address as far as its query, which
+// may hold what is nobody else's to read, and why. A failed sheet is asked
+// for again at each rebuild (LOAD_EVENTS.md § 3.3), so a line's count is the
+// times it failed. A measurement's table asks for nothing, so its sheets
+// failed nothing.
+static void sheet_failed_note(Page *p, const char *url, const char *why)
+{
+    yonder_diag_t *diag = frames_diag(p);
+    if (diag == NULL || p->measuring)
+        return;
+    char name[128], line[OS64_FETCH_URL_MAX + SHEET_WHY_MAX + 8];
+    const char *shown = picture_name(url, PICTURE_NAME_ROOM, name, sizeof(name));
+    size_t n = 0;
+    while (shown[n] != '\0' && (shown == name || (shown[n] != '?' && shown[n] != '#')))
+        n++;
+    os64_snprintf(line, sizeof(line), "%.*s: %s", (int)n, shown, why != NULL && why[0] != '\0' ? why : "no answer came");
+    uint32_t lines = yonder_diag_failed_lines(diag);
+    yonder_diag_failed(diag, "sheet", line);
+    // The shown page's record is written again, and its badge follows, for
+    // a line it did not have (diag_pictures_in), and not for each rebuild's
+    // fetch that failed as the last one did. A rebuild makes its table on a
+    // copy of the page it is for, so the shown page is told as itself; one
+    // not shown yet has its record written as it arrives.
+    if (diag == g.page.diag && yonder_diag_failed_lines(diag) != lines)
+        g.page.record_owed = true;
+}
+
 #include "style_preload.inc"
 
 // Whether the first paint waits for a sheet: its media holds on this glass
@@ -16821,6 +16942,7 @@ static Sheet *sheet_new(Page *p, const os64_html_node_t *node, const char *media
     sh->media = media;
     sh->importer = importer;
     sh->import_index = import_index;
+    sh->asked_at = os64_html_version(page_doc(p));
     sh->holds = sheet_holds(p, sh);
     return sh;
 }
@@ -16857,16 +16979,47 @@ static void coming_rejudge(void)
 
 static void sheet_ready(Page *p, int32_t e);
 
+// Whether `sh`'s link has had its `disabled` taken off since the entry was
+// made: HTML then fetches its sheet anew and fires its `load` again, so the
+// link is asked for as a new one is, by a table that replaces this one or in
+// this one (sheets_let_go_asked_again). The answer is a version and is never
+// used up, so a table made for a measurement and the shown page's next one
+// both read it.
+static bool link_asked_again(const Page *p, const Sheet *sh)
+{
+    return sh->node != NULL && !sh->inline_style &&
+           yonder_scripts_link_enabled(page_host(p), sh->node) > sh->asked_at;
+}
+
+// The line for an entry whose request ended with no CSS (sheet_failed_note),
+// unless there is no failure to tell of: the page changed or removed the
+// link its preload was for, or asked for the link, or the link that imports
+// it, again since, and what became of the older request is nothing to it; or
+// the preload has said it.
+static void sheet_failed_said(Page *p, const Sheet *sh, const char *url, const char *why)
+{
+    StylePreload *preload = sh->preload > 0 && p->preloads != NULL ? &p->preloads->entries[sh->preload - 1] : NULL;
+    if (preload != NULL && (preload->failure_said || !preload_consumer_valid(preload)))
+        return;
+    const Sheet *link = sh;
+    while (link->importer >= 0)
+        link = p->sheets[link->importer];
+    if (!link_asked_again(p, link))
+        sheet_failed_note(p, url, why);
+}
+
 // A sheet's verdict owed to its element as `load`, or `error` when it will
 // not be in the cascade, once, by the scripts serving its page
 // (LOAD_EVENTS.md § 3.2). An `@import`'s or a constructed sheet names no
 // element. A page laid out for a measurement, inside a running script,
 // owes nothing: its own page reads the same sheet and owes it then, never
 // inside the script that inserted it. A page whose scripts are not made yet
-// (a stream before its first script) keeps the verdict for sheets_tell.
+// (a stream before its first script) keeps the verdict for sheets_tell. One
+// that comes for a link asked for again since is the older request's, and
+// the newer one's will be told.
 static void sheet_owe(Page *p, Sheet *sh, bool failed)
 {
-    if (sh->node == NULL || sh->told || p->measuring)
+    if (sh->node == NULL || sh->told || p->measuring || link_asked_again(p, sh))
         return;
     sh->settled = true;
     sh->failed = failed;
@@ -16892,14 +17045,108 @@ static void sheets_tell(Page *p)
             sheet_owe(p, p->sheets[e], p->sheets[e]->failed);
 }
 
-// A linked sheet's address sent to a worker, or its parse taken from the
-// table this one replaces. One yonder will not fetch (a scheme it does not
-// fetch sheets from, no memory, a pool that will not take it) stays out of
-// the cascade, the page is drawn without it, and its element is told
-// `error`, since no verdict would ever come for it.
+// The entries of links asked for again since (link_asked_again) let go in
+// place, with their imports, for a table that keeps its entries while its
+// page is on its way here: each link is then asked for as one just found,
+// its request holds the stopped script and the first paint as any does, and
+// until it lands its sheet styles nothing. The entry stays, naming nothing
+// (sheet_gone), since the others name each other by number (an import and
+// its importer).
+static void sheets_let_go_asked_again(Page *p)
+{
+    bool any = false;
+    for (int32_t e = 0; e < p->nsheets; e++) {
+        Sheet *sh = p->sheets[e];
+        if (!(sh->importer >= 0 ? sheet_gone(p->sheets[sh->importer]) : link_asked_again(p, sh)))
+            continue;
+        if (sh->waiting && sh->id != 0 && g.pool != NULL)
+            os64_work_cancel(g.pool, sh->id);
+        if (sh->waiting && sh->holds)
+            p->sheets_waiting--;
+        if (sh->ready)
+            p->sheets_ready--;
+        if (sh->node != NULL)
+            os64_html_release(page_doc(p), sh->node);
+        sh->ready = sh->waiting = sh->settled = false;
+        sh->id = 0;
+        sh->node = NULL;
+        sh->media = NULL;
+        sh->importer = -1;
+        sh->preload = 0;
+        any = true;
+    }
+    if (!any)
+        return;
+    p->sheets_changed = true;
+    // The kept measurement knows its sheets by how many are ready, and the
+    // same number comes back when the link's lands.
+    measured_forget(page_doc(p));
+}
+
+// `sh`'s sheet, wanted at `url`, claimed from the table this one replaces
+// when it is still on its way there: the same link's, or for an @import
+// (no element names it) any import's, by the same address and request
+// policy, the link not asked for again since. One job is claimed once, so
+// each of two links to one address keeps its own answer. A claim changes
+// nothing in the older table, which goes on if this one is thrown away
+// (sheets_take_over). A preload's bytes being read are read again, which
+// asks the network for nothing (preload_parse).
+static bool sheet_claim(Page *p, Sheet *sh, const char *url)
+{
+    Page *old = p->reuse_sheets;
+    if (old == NULL || p->measuring || g.pool == NULL)
+        return false;
+    for (int32_t e = 0; e < old->nsheets; e++) {
+        Sheet *was = old->sheets[e];
+        const char *asked = was->asked != NULL ? was->asked : was->url;
+        if (!was->waiting || was->id == 0 || was->preload > 0 || was->claimed_by == p->serial ||
+            was->node != sh->node || asked == NULL || !os64_streq(asked, url) ||
+            !style_request_same(&was->request, &sh->request) || link_asked_again(p, was))
+            continue;
+        was->claimed_by = p->serial;
+        sh->takes = e + 1;
+        sh->waiting = true;
+        // A script that has waited its time for this request waits no more.
+        sh->lapsed = was->lapsed;
+        if (sh->lapsed)
+            sh->holds = false;
+        if (sh->holds)
+            p->sheets_waiting++;
+        return true;
+    }
+    return false;
+}
+
+// `next`'s table is to replace `p`'s: the jobs its entries claimed are
+// theirs from here. What is left out in `p`'s is wanted by nobody
+// (sheets_leave).
+static void sheets_take_over(Page *p, Page *next)
+{
+    for (int32_t e = 0; e < next->nsheets; e++) {
+        Sheet *sh = next->sheets[e];
+        if (sh->takes == 0)
+            continue;
+        Sheet *was = p->sheets[sh->takes - 1];
+        sh->id = was->id;
+        sh->takes = 0;
+        was->id = 0;
+        was->waiting = false;
+    }
+}
+
+// A linked sheet's address sent to a worker, or its request or its parse
+// taken from the table this one replaces, but not from an entry of its own
+// link that was asked for again since. A link's own request comes before
+// another link's parse of the same address; an @import, which has nothing
+// of its own to be told by, takes a parse first. One yonder will not fetch
+// (a scheme it does not fetch sheets from, no memory, a pool that will not
+// take it) stays out of the cascade, the page is drawn without it, and its
+// element is told `error`, since no verdict would ever come for it.
 static void sheet_fetch(Page *p, Sheet *sh, const char *url)
 {
     sh->url = copy_text(url);
+    if (sh->url != NULL && sh->node != NULL && sheet_claim(p, sh, url))
+        return;
     if (sh->url != NULL && p->reuse_sheets != NULL) {
         Page *old = p->reuse_sheets;
         for (int32_t i = 0; i < old->nsheets; i++) {
@@ -16907,6 +17154,8 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
             const char *asked = source->asked != NULL ? source->asked : source->url;
             if (!source->ready || asked == NULL || !os64_streq(asked, url) ||
                 !style_request_same(&source->request, &sh->request))
+                continue;
+            if (source->node == sh->node && link_asked_again(p, source))
                 continue;
             if (source->source->refs == UINT32_MAX) continue;
             char *final = source->url != NULL ? copy_text(source->url) : NULL;
@@ -16923,6 +17172,8 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
             return;
         }
     }
+    if (sh->url != NULL && sh->node == NULL && sheet_claim(p, sh, url))
+        return;
     if (!p->measuring && sh->url != NULL && preload_join(p, sh, url))
         return;
     // A blob: address's entry is taken as its sheet is sent for: later than
@@ -16936,17 +17187,20 @@ static void sheet_fetch(Page *p, Sheet *sh, const char *url)
     yonder_sheet_job_t *job = fetchable && g.pool != NULL ? os64_calloc(1, sizeof(*job)) : NULL;
     if (job == NULL) {
         os64_dom_blob_release(blob);
+        sheet_failed_note(p, url, sh->url != NULL && !fetchable
+                                      ? (os64_strlen(url) > 5 && os64_memcmp(url, "blob:", 5) == 0
+                                             ? "no such blob" : "not an address yonder fetches a sheet from")
+                                  : fetchable && g.pool == NULL ? "no worker to fetch it" : "no memory to ask for it");
         sheet_owe(p, sh, true);
         return;
     }
     style_job_request(p, &sh->request, url, job);
-    job->page = p->serial;
-    job->index = sh->at;
     job->blob = blob;
     os64_work_t work = {yonder_sheet_run, yonder_sheet_release, job, SHEET_RESERVE};
     sh->id = pool_give(&work, frames_diag(p));
     if (sh->id == 0) {
         yonder_sheet_release(job, NULL);    // the pool will not take it: the page goes without it
+        sheet_failed_note(p, url, "the workers would not take it");
         sheet_owe(p, sh, true);
         return;
     }
@@ -17101,8 +17355,9 @@ static void sheet_inline(Page *p, Sheet *sh, const os64_dom_adopted_sheet_t *rul
 // children is the same sheet while their text is the text it was read
 // from, as before any script changed a rule, which also carries a sheet
 // from its children to its rules. A text put back as it was is the same
-// sheet here, which other browsers fire again for (DEBTS.md). False with
-// no memory for its entry, which ends the walk that offered it.
+// sheet here, which other browsers fire again for (DEBTS.md). A link asked
+// for again (link_asked_again) carries nothing: its entry is a new link's. False
+// with no memory for its entry, which ends the walk that offered it.
 static bool sheet_add(void *page, const os64_page_sheet_t *one)
 {
     Page *p = page;
@@ -17120,6 +17375,8 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
         sh->rules_generation = rules.generation;
     }
     int32_t was = p->reuse_sheets != NULL ? sheet_of(p->reuse_sheets, one->node) : -1;
+    if (was >= 0 && link_asked_again(p, p->reuse_sheets->sheets[was]))
+        was = -1;
     sh->parser = !p->parse_over;
     if (was >= 0) {
         const Sheet *old = p->reuse_sheets->sheets[was];
@@ -17158,14 +17415,18 @@ static bool sheet_add(void *page, const os64_page_sheet_t *one)
 // parser began, keeps its entries when its page is gathered (sheet_add
 // takes an element once), so what a script changed in between is found
 // here. A `style` left out with no memory for its children's text holds
-// none to judge them by, and is not judged.
+// none to judge them by, and is not judged. An entry for a link is stale
+// once the link was asked for again.
 static bool sheets_stale(const Page *p)
 {
     const yonder_scripts_t *host = page_host(p);
     for (int32_t e = 0; e < p->nsheets; e++) {
         const Sheet *sh = p->sheets[e];
-        if (!sh->inline_style)
+        if (!sh->inline_style) {
+            if (link_asked_again(p, sh))
+                return true;
             continue;
+        }
         os64_dom_adopted_sheet_t rules;
         if (yonder_scripts_sheet_text(host, sh->node, &rules)
                 ? sh->rules_key != rules.key || sh->rules_generation != rules.generation
@@ -17301,11 +17562,11 @@ static void coming_drop(void)
 }
 
 // A sheet's job finished. It belongs to the page waiting for its sheets —
-// which is shown once the last is in — to the page on screen, which is
-// laid out again with it, to the stream's page, whose stopped script the
-// next turn looks at again, or to a frame of one of them, whose sheet is
-// kept; a page that is gone has it let go.
-static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
+// which is shown once the last is in — to the page on screen, which the
+// pass lays out again with it (sheets_settle), to the stream's page, whose
+// stopped script the next turn looks at again, or to a frame of one of
+// them, whose sheet is kept; a page that is gone has it let go.
+static void sheet_arrived(os64_work_id_t id, const yonder_sheet_job_t *job, yonder_sheet_t *got)
 {
     // A preload's job is placed by its preloads table, not a sheet table:
     // preload_arrived finds its page, keeps it and retains its response.
@@ -17313,13 +17574,11 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
         preload_arrived(job, got);
         return;
     }
-    Page *p = page_of_serial(job->page);
-    if (p == NULL || job->index < 0 || job->index >= p->nsheets)
+    Page *p = NULL;
+    Sheet *sh = sheet_of_work(id, &p);
+    if (sh == NULL)
         return;
     diag_cookies_short(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks.cookies_short);
-    Sheet *sh = p->sheets[job->index];
-    if (!sh->waiting)
-        return;
     if (sh->preload > 0 && p->preloads != NULL &&
         !preload_consumer_valid(&p->preloads->entries[sh->preload - 1])) got = NULL;
     preload_consumed(p, sh);
@@ -17332,7 +17591,7 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     if (!job->input_present) {
         local_refused_note(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks, job->url, "a style sheet");
         diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET,
-                  yonder_diag_sheet_identity(job->index, false), job->url, came ? got->url : job->url,
+                  yonder_diag_sheet_identity(sh->at, false), job->url, came ? got->url : job->url,
                   came ? got->label : "",
                   came ? (got->kept != NULL ? (const void *)got->kept : "") : NULL, came ? got->kept_len : 0);
     }
@@ -17341,10 +17600,15 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     if (sh->holds)
         p->sheets_waiting--;
     if (got == NULL || !got->ok) {
+        // A file this page may not read has its own line.
+        if (!way_file_refused(&job->hooks.metadata.origin, job->url))
+            sheet_failed_said(p, sh, sh->asked != NULL ? sh->asked : job->url,
+                              got != NULL ? got->why : "no memory to fetch it");
         sheet_owe(p, sh, true);
     } else {
         sh->source = sheet_parse_new();
         if (!sh->source) {
+            sheet_failed_said(p, sh, sh->asked != NULL ? sh->asked : job->url, "no memory to read it");
             sheet_owe(p, sh, true);
             return;
         }
@@ -17355,15 +17619,17 @@ static void sheet_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
             os64_free(sh->url);
             sh->url = url;
         }
-        sheet_ready(p, job->index);
+        sheet_ready(p, sh->at);
     }
     if (p == &g.coming.page) {
         if (p->sheets_waiting == 0)
             coming_show();
     } else if (p == &g.page && p->sheets_changed) {
-        yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);
-        relayout(true);
-        lt_why_end(why_was);
+        // Laid out once for every sheet the pass brings (sheets_settle): a
+        // layout made here would give the workers the time to finish
+        // another sheet, and the batch that delivers them would not end
+        // until the last had come.
+        g.sheets_owed = true;
     } else if (p == &g.page && p->sheets_waiting == 0) {
         // The last sheet waited for came to nothing, so no layout follows:
         // the pictures held for its word are asked for now (PictureWalk).
@@ -18439,7 +18705,8 @@ static bool webfonts_newly_met(WebFonts *t, Page *p, const garb_font_face_t *fac
 // with no hint is fetched and known by its signature (webfont.c).
 static bool webfonts_readable(const garb_face_src_t *s)
 {
-    static const char *const kRead[] = {"truetype", "opentype", "woff", NULL};
+    static const char *const kRead[] = {"truetype", "opentype", "woff", "woff2",
+        "truetype-variations", "opentype-variations", "woff-variations", "woff2-variations", NULL};
     if (s->format == NULL)
         return true;
     for (int k = 0; kRead[k] != NULL; k++)
@@ -18572,40 +18839,123 @@ static int32_t webfonts_file(WebFonts *t, Page *p, bool laying, const garb_font_
     return -1;
 }
 
-static uint64_t webfonts_ranges_key(const garb_font_face_t *f)
+static double webfonts_override(uint32_t tag, double value, const garb_variation_t *settings, uint32_t n)
 {
-    uint64_t h = 1469598103934665603ull ^ (uint64_t)f->nranges;
-    for (int32_t i = 0; i < f->nranges; i++) {
-        h = (h ^ f->ranges[i].first) * 1099511628211ull;
-        h = (h ^ f->ranges[i].last) * 1099511628211ull;
+    while (n) {
+        const garb_variation_t *v = &settings[--n];
+        const uint8_t *t = (const uint8_t *)v->tag;
+        if (tag == ((uint32_t)t[0] << 24 | (uint32_t)t[1] << 16 | (uint32_t)t[2] << 8 | t[3]))
+            return v->value;
     }
-    return h;
+    return value;
 }
 
-// One size of one file with one rule's ranges, as a refusal records it.
-static uint64_t webfonts_size_key(int32_t file, uint32_t px, uint64_t ranges)
+// Canonicalize in file order. Clamp before conversion, then round the
+// signed coordinate to nearest, with a tie going to the higher value.
+static bool webfonts_size_key(WebFontKey *key, const os64_text_font_t *base,
+                              const garb_font_face_t *f, flow_font_request_t request)
 {
-    return (ranges ^ ((uint64_t)(uint32_t)file << 32 | px)) * 1099511628211ull;
+    os64_font_instance_t axes;
+    if (os64_text_font_instance(base, &axes) != OS64_FONT_OK)
+        return false;
+    key->naxes = axes.count;
+    for (uint32_t i = 0; i < axes.count; i++) {
+        const os64_font_axis_t *a = &axes.axes[i];
+        double value = a->def / 65536.0;
+        if (a->tag == 0x77676874u) { // wght
+            value = request.web_weight / 65536.0;
+            if (!f->weight_unclamped)
+                value = value < f->weight_min ? f->weight_min : value > f->weight_max ? f->weight_max : value;
+        }
+        value = webfonts_override(a->tag, value, f->variations, f->nvariations);
+        value = webfonts_override(a->tag, value, request.variations, request.nvariations);
+        double fixed = value * 65536.0;
+        int32_t v;
+        if (fixed <= a->minimum)
+            v = a->minimum;
+        else if (fixed >= a->maximum)
+            v = a->maximum;
+        else {
+            v = (int32_t)fixed;
+            if (fixed - v >= 0.5) v++;
+            else if (fixed - v < -0.5) v--;
+        }
+        key->axes[i] = (os64_font_setting_t){a->tag, v};
+    }
+    return true;
 }
 
-// A face of a READY file at `px` and `hint` with the rule's ranges, kept
-// for the layouts after this one; the least lately used goes, before the open,
-// when the table is full (a run that holds it keeps it). NULL when it
-// will not open — and
-// one refused for room (`*room`) is recorded, to ask for a layout after
-// this one (webfonts_feed).
-static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_font_face_t *f, uint32_t px,
-                                         os64_font_hint_t hint, bool *room)
+static bool webfonts_same_key(const WebFontKey *a, const WebFontKey *b)
+{
+    return a->file == b->file && a->px == b->px && a->hint == b->hint &&
+           a->naxes == b->naxes && a->nranges == b->nranges &&
+           !os64_memcmp(a->axes, b->axes, a->naxes * sizeof(*a->axes)) &&
+           (!a->nranges || !os64_memcmp(a->ranges, b->ranges, a->nranges * sizeof(*a->ranges)));
+}
+
+// Charge one allocation from creation through eviction or release. Moving
+// a refusal to the retry list transfers ownership without changing the sum.
+// Resolve the current root at each operation: a frame can move with its
+// page from the stream to the window. NULL excludes the window's own keys.
+static size_t webfonts_key_bytes(const WebFontKey *key)
+{
+    return sizeof(*key) + key->nranges * sizeof(*key->ranges);
+}
+
+static WebFontKey *webfonts_keep_key(Page *root, const WebFontKey *key)
+{
+    size_t bytes = webfonts_key_bytes(key);
+    WebFontKey *copy = os64_malloc(bytes);
+    if (copy) {
+        *copy = *key;
+        copy->ranges = (const garb_unicode_range_t *)(copy + 1);
+        if (key->nranges) os64_memcpy(copy + 1, key->ranges, bytes - sizeof(*copy));
+        if (root) root->frame_font_bytes += bytes;
+    }
+    return copy;
+}
+
+static void webfonts_free_key(Page *root, WebFontKey *key)
+{
+    if (!key) return;
+    if (root) root->frame_font_bytes -= webfonts_key_bytes(key);
+    os64_free(key);
+}
+
+static void webfonts_clear_keys(Page *root, WebFontKey **keys, int32_t *count)
+{
+    while (*count) webfonts_free_key(root, keys[--*count]);
+}
+
+static void webfonts_drop_handles(Page *root, WebFonts *t)
+{
+    while (t->nhandles) {
+        WebFontHandle *h = &t->handles[--t->nhandles];
+        os64_text_font_release(h->font);
+        webfonts_free_key(root, h->key);
+    }
+    webfonts_clear_keys(root, t->refused, &t->nrefused);
+    webfonts_clear_keys(root, t->retried, &t->nretried);
+}
+
+// A run retains its face across eviction. A refused instance can ask
+// for another layout under the bounded retry policy in webfonts_feed.
+static os64_text_font_t *webfonts_handle(Page *p, WebFonts *t, int32_t file, const garb_font_face_t *f, uint32_t px,
+                                         os64_font_hint_t hint, flow_font_request_t request, bool *room)
 {
     *room = false;
-    uint64_t key = webfonts_ranges_key(f);
+    WebFontKey key = {.file=file, .px=px, .hint=hint, .nranges=f->nranges, .ranges=f->ranges};
+    os64_text_font_t *base = t->files[file].base;
+    if (key.nranges > OS64_TEXT_RANGES_MAX || !webfonts_size_key(&key, base, f, request))
+        return NULL;
     for (int32_t i = 0; i < t->nhandles; i++) {
         WebFontHandle *h = &t->handles[i];
-        if (h->file == file && h->px == px && h->hint == hint && h->ranges == key) {
+        if (webfonts_same_key(h->key, &key)) {
             h->used = ++t->clock;
             return h->font;
         }
     }
+    Page *root = t != &s_web ? page_root(p) : NULL;
     // The table full, the least lately used goes first, so its room is
     // there for the open: a run that draws in it holds it.
     if (t->nhandles == WEBFONT_HANDLES_MAX) {
@@ -18614,24 +18964,33 @@ static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_f
             if (t->handles[i].used < t->handles[lru].used)
                 lru = i;
         os64_text_font_release(t->handles[lru].font);
+        webfonts_free_key(root, t->handles[lru].key);
         t->handles[lru] = t->handles[--t->nhandles];
     }
     os64_font_face_options_t o = {px, hint};
     os64_text_font_t *font = NULL;
-    os64_font_status_t st = os64_text_font_open_like(t->files[file].base, &o, (const os64_text_range_t *)f->ranges,
-                                                      (size_t)f->nranges, &font);
-    if (st != OS64_FONT_OK) {
-        // Room the trees may hold: tried again after this layout.
-        uint64_t size = webfonts_size_key(file, px, key);
-        bool known = false;
-        for (int32_t i = 0; i < t->nrefused; i++)
-            known |= t->refused[i] == size;
-        *room = st == OS64_FONT_LIMIT || st == OS64_FONT_NO_MEMORY;
-        if (*room && !known && t->nrefused < WEBFONT_REFUSED_MAX)
-            t->refused[t->nrefused++] = size;
+    WebFontKey *saved = webfonts_keep_key(root, &key);
+    if (!saved) {
+        t->key_refused = true;
+        *room = true;
         return NULL;
     }
-    t->handles[t->nhandles++] = (WebFontHandle){file, px, hint, key, font, ++t->clock};
+    const os64_text_range_t *ranges = (const os64_text_range_t *)f->ranges;
+    os64_font_status_t st = key.naxes ?
+        os64_text_font_open_instance(base, &o, ranges, key.nranges, key.axes, key.naxes, &font) :
+        os64_text_font_open_like(base, &o, ranges, key.nranges, &font);
+    if (st != OS64_FONT_OK) {
+        bool known = false;
+        for (int32_t i = 0; i < t->nrefused; i++)
+            known |= webfonts_same_key(t->refused[i], saved);
+        *room = st == OS64_FONT_LIMIT || st == OS64_FONT_NO_MEMORY;
+        if (*room && !known && t->nrefused < WEBFONT_REFUSED_MAX)
+            t->refused[t->nrefused++] = saved;
+        else
+            webfonts_free_key(root, saved);
+        return NULL;
+    }
+    t->handles[t->nhandles++] = (WebFontHandle){saved, font, ++t->clock};
     return font;
 }
 
@@ -18639,7 +18998,7 @@ static os64_text_font_t *webfonts_handle(WebFonts *t, int32_t file, const garb_f
 // tier, then a distance in it. From 400 to 500 the weights up to 500 come
 // first, then those below, then those above 500; under 400, those below
 // first, then above; over 500, those above first, then below.
-static void webfonts_weight_rank(float w, float want, int *tier, float *dist)
+static void webfonts_weight_rank(double w, double want, int *tier, double *dist)
 {
     if (w == want) {
         *tier = 0, *dist = 0;
@@ -18662,7 +19021,7 @@ static void webfonts_weight_rank(float w, float want, int *tier, float *dist)
     }
 }
 
-static float webfonts_nearest(const garb_font_face_t *f, float want)
+static double webfonts_nearest(const garb_font_face_t *f, double want)
 {
     return want < f->weight_min ? f->weight_min : want > f->weight_max ? f->weight_max : want;
 }
@@ -18671,7 +19030,7 @@ static float webfonts_nearest(const garb_font_face_t *f, float want)
 // (webfonts_match), every face of both being the choice — a composite.
 typedef struct {
     garb_face_style_t style;
-    float weight;
+    double weight;
 } WebFontPick;
 
 // One family's faces chosen as Fonts 4 § 5.2 chooses them: its style,
@@ -18680,7 +19039,7 @@ typedef struct {
 // order. Stretch is not read. Whether the family has a face at all; the
 // choice into `*pick`, its faces told by webfonts_chosen.
 static bool webfonts_match(const garb_font_face_t *faces, int32_t n, const flow_family_name_t *name,
-                           bool italic, bool bold, WebFontPick *pick)
+                           bool italic, double want, WebFontPick *pick)
 {
     const garb_face_style_t kItalic[] = {GARB_FACE_ITALIC, GARB_FACE_OBLIQUE, GARB_FACE_NORMAL};
     const garb_face_style_t kNormal[] = {GARB_FACE_NORMAL, GARB_FACE_OBLIQUE, GARB_FACE_ITALIC};
@@ -18695,16 +19054,16 @@ static bool webfonts_match(const garb_font_face_t *faces, int32_t n, const flow_
     }
     if (style < 0)
         return false;
-    float want = bold ? 700 : 400, best = 0;
+    double best = 0;
     int best_tier = -1;
-    float best_dist = 0;
+    double best_dist = 0;
     for (int32_t i = 0; i < n; i++) {
         if (faces[i].style != order[style] ||
             !fold_eq(faces[i].family, faces[i].family_len, name->name, name->len))
             continue;
-        float w = webfonts_nearest(&faces[i], want);
+        double w = webfonts_nearest(&faces[i], want);
         int tier;
-        float dist;
+        double dist;
         webfonts_weight_rank(w, want, &tier, &dist);
         if (best_tier < 0 || tier < best_tier || (tier == best_tier && dist < best_dist))
             best_tier = tier, best_dist = dist, best = w;
@@ -18714,10 +19073,10 @@ static bool webfonts_match(const garb_font_face_t *faces, int32_t n, const flow_
 }
 
 // Whether `f` is of the family `name` and the choice webfonts_match made.
-static bool webfonts_chosen(const garb_font_face_t *f, const flow_family_name_t *name, bool bold,
+static bool webfonts_chosen(const garb_font_face_t *f, const flow_family_name_t *name, double want,
                             const WebFontPick *pick)
 {
-    return f->style == pick->style && webfonts_nearest(f, bold ? 700 : 400) == pick->weight &&
+    return f->style == pick->style && webfonts_nearest(f, want) == pick->weight &&
            fold_eq(f->family, f->family_len, name->name, name->len);
 }
 
@@ -18844,22 +19203,24 @@ static WebFonts *page_web(const Page *p)
 // (os64_font_family_open), else the generic, which comes last. A face
 // declared by another document of the tree is not in the table, so it
 // serves nothing here. The resolver opens no file: a face is
-// another size of a file the text context already holds, as the system's
-// sizes are the provider's. During layout, what served each name is on
+// an instance of a file the text context already holds. The system
+// provider supplies its own sizes. During layout, what served each name is on
 // the record (webfonts_served), and a name with neither is MISSING there:
-// the shown page's, or a page arriving (s_arriving); a frame's names are
-// on no record (F.11). The metrics are the first font's, as
+// the shown page's, or a page arriving (s_arriving). Frame samples
+// use retained runs without collecting these per-lookup answers. The metrics are the first font's, as
 // an empty run would report them: a line at least as tall as its ascent
 // and descent.
 // page_fonts at a hinting of the caller's choosing: the page's faces and the
 // system's opened at `hint` (SVG text lays out unhinted, svg.h's
 // yonder_svg_text_t says why).
-static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t *families, bool bold,
+static os64_font_status_t page_fonts_resolve(void *ctx, const flow_family_list_t *families, flow_font_request_t request,
                                             bool italic, uint32_t px, os64_font_hint_t hint,
                                             os64_text_font_t *const **list, size_t *count,
                                             os64_font_face_info_t *primary)
 {
     Page *p = ctx;
+    bool bold = request.weight >= 600 * 65536;
+    double want = request.web_weight / 65536.0;
     // Canvas also resolves fonts between layouts. Its owning page keeps
     // the cascade, and its table the sheet mapping, needed for relative
     // font URLs.
@@ -18904,7 +19265,7 @@ static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t 
     uint32_t nrest = 0, nserved = 0;
     for (uint32_t k = 0; k < families->count && nfaces > 0; k++) {
         WebFontPick pick;
-        if (!webfonts_match(faces, nfaces, &families->names[k], italic, bold, &pick))
+        if (!webfonts_match(faces, nfaces, &families->names[k], italic, want, &pick))
             rest[nrest++] = (os64_font_family_name_t){families->names[k].name, families->names[k].len};
         else
             served[nserved++] = (WebFontAsked){families->names[k].name, families->names[k].len, 0};
@@ -18950,18 +19311,18 @@ static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t 
     size_t nmine = 0, npending = 0, places = 0;
     for (uint32_t k = 0; k < families->count && nfaces > 0 && places < keep; k++) {
         WebFontPick pick;
-        if (!webfonts_match(faces, nfaces, &families->names[k], italic, bold, &pick))
+        if (!webfonts_match(faces, nfaces, &families->names[k], italic, want, &pick))
             continue;
         for (int32_t i = nfaces - 1; i >= 0 && places < keep; i--) {
             const garb_font_face_t *f = &faces[i];
-            if (!webfonts_chosen(f, &families->names[k], bold, &pick) || f->nranges > (int32_t)OS64_TEXT_RANGES_MAX ||
+            if (!webfonts_chosen(f, &families->names[k], want, &pick) || f->nranges > (int32_t)OS64_TEXT_RANGES_MAX ||
                 !webfonts_meet(t, f))
                 continue;
             int32_t file = webfonts_file(t, p, laying, f, i, face_use);
             if (file < 0)
                 continue;
             bool ready = t->files[file].state == WF_READY, room = false;
-            os64_text_font_t *font = ready ? webfonts_handle(t, file, f, px, hint, &room) : NULL;
+            os64_text_font_t *font = ready ? webfonts_handle(p, t, file, f, px, hint, request, &room) : NULL;
             if (ready && face_use != NULL)
                 face_use[i] |= font != NULL ? WF_USE_LISTED : room ? WF_USE_ROOM : WF_USE_REFUSED;
             if (ready && font == NULL && !room)
@@ -19020,7 +19381,7 @@ static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t 
         // answer is theirs, none in the list.
         WebFontPick pick;
         bool faced = !shown && own > 0 &&
-                     webfonts_match(faces, own, &(flow_family_name_t){nm->name, (uint32_t)nm->len}, italic, bold, &pick);
+                     webfonts_match(faces, own, &(flow_family_name_t){nm->name, (uint32_t)nm->len}, italic, want, &pick);
         webfonts_served(record, nm->name, nm->len,
                         faced ? WF_SERVED_PAGE_UNLISTED : system ? WF_SERVED_SYSTEM : WF_SERVED_NONE, primary->family);
     }
@@ -19033,6 +19394,22 @@ static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t 
         os64_free(served);
     return OS64_FONT_OK;
 }
+
+static os64_font_status_t page_fonts_hinted(void *ctx, const flow_family_list_t *families, bool bold,
+                                            bool italic, uint32_t px, os64_font_hint_t hint,
+                                            os64_text_font_t *const **list, size_t *count,
+                                            os64_font_face_info_t *primary)
+{
+    return page_fonts_resolve(ctx, families, flow_legacy_request(bold), italic, px, hint, list, count, primary);
+}
+
+static os64_font_status_t page_fonts_request(void *ctx, const flow_family_list_t *families, flow_font_request_t request,
+                                             bool italic, uint32_t px, os64_text_font_t *const **list,
+                                             size_t *count, os64_font_face_info_t *primary)
+{
+    return page_fonts_resolve(ctx, families, request, italic, px, OS64_FONT_HINT_NORMAL, list, count, primary);
+}
+
 static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *families, bool bold,
                                      bool italic, uint32_t px, os64_text_font_t *const **list,
                                      size_t *count, os64_font_face_info_t *primary)
@@ -19048,7 +19425,9 @@ static os64_font_status_t page_fonts(void *ctx, const flow_family_list_t *famili
 typedef struct { const flow_style_t *seen[64]; size_t count; } FontReport;
 static bool font_request_equal(const flow_style_t *a, const flow_style_t *b)
 {
-    if (a->font_size != b->font_size || (a->font_weight >= 600) != (b->font_weight >= 600) ||
+    if (a->font_size != b->font_size || a->font_weight != b->font_weight ||
+        a->web_weight != b->web_weight || a->nvariations != b->nvariations ||
+        (a->nvariations && os64_memcmp(a->variations, b->variations, a->nvariations * sizeof(*a->variations))) ||
         a->font_style != b->font_style || a->family.generic != b->family.generic ||
         a->family.count != b->family.count) return false;
     for (uint32_t i = 0; i < a->family.count; ++i)
@@ -19073,7 +19452,7 @@ static void webfonts_public(Page *p, const flow_box_t *box, FontReport *report)
                 if (px < 1) px = 1;
                 if (px > OS64_FONT_PIXEL_MAX) px = OS64_FONT_PIXEL_MAX;
                 os64_text_font_t *const *list; size_t count; os64_font_face_info_t primary;
-                if (page_fonts(p, &style->family, style->font_weight >= 600,
+                if (page_fonts_request(p, &style->family, flow_font_request(style),
                         style->font_style == FLOW_FONT_ITALIC, (uint32_t)px,
                         &list, &count, &primary) != OS64_FONT_OK) {
                     // The record of the layout it was: the shown page's or
@@ -19116,12 +19495,12 @@ static void webfonts_move(Page *p, WebFonts *t)
 static os64_font_status_t webfonts_open(WebFontFile *w, const uint8_t *sfnt, size_t len)
 {
     os64_font_face_options_t o = {16, OS64_FONT_HINT_NORMAL};
-    return os64_text_font_open(s_faces.text, sfnt, len, &o, &w->base);
+    return os64_text_font_open_base(s_faces.text, sfnt, len, &o, &w->base);
 }
 
 static const char *webfonts_refusal(os64_font_status_t st)
 {
-    return st == OS64_FONT_UNSUPPORTED ? "a font yonder does not draw (a variable font or a collection)"
+    return st == OS64_FONT_UNSUPPORTED ? "unsupported font format or variation profile"
                                        : "would not open";
 }
 
@@ -19231,24 +19610,31 @@ static void webfonts_feed(Page *p, WebFonts *t, bool laid)
     // zoom and width (a height alone changed, a script's rebuild) forgets
     // nothing, though it may have let the room go: BROWSER_DEBTS.md.
     if (laid) {
+        Page *root = t != &s_web ? page_root(p) : NULL;
         if (p->laid_zoom != t->retried_zoom || p->laid_width != t->retried_width) {
-            t->nretried = 0;
+            webfonts_clear_keys(root, t->retried, &t->nretried);
+            t->key_retried = false;
             t->retried_zoom = p->laid_zoom;
             t->retried_width = p->laid_width;
         }
-        bool again = false;
+        bool again = t->key_refused && !t->key_retried;
+        t->key_retried |= t->key_refused;
         for (int32_t i = 0; i < t->nrefused; i++) {
             bool tried = false;
             for (int32_t j = 0; j < t->nretried; j++)
-                tried |= t->retried[j] == t->refused[i];
+                tried |= webfonts_same_key(t->retried[j], t->refused[i]);
             if (!tried && t->nretried < WEBFONT_REFUSED_MAX) {
                 t->retried[t->nretried++] = t->refused[i];
+                t->refused[i] = NULL;
                 again = true;
             }
         }
-        if (t->nrefused == 0)
-            t->nretried = 0;
-        t->nrefused = 0;
+        if (!t->key_refused && t->nrefused == 0) {
+            webfonts_clear_keys(root, t->retried, &t->nretried);
+            t->key_retried = false;
+        }
+        t->key_refused = false;
+        webfonts_clear_keys(root, t->refused, &t->nrefused);
         if (again)
             webfonts_move(p, t);
     }
@@ -19434,8 +19820,7 @@ static void webfonts_leave(void)
         os64_free(s_web.files[i].sfnt);
         os64_free(s_web.files[i].url);
     }
-    for (int32_t i = 0; i < s_web.nhandles; i++)
-        os64_text_font_release(s_web.handles[i].font);
+    webfonts_drop_handles(NULL, &s_web);
     webfonts_families_free(&s_web.families);
     webfonts_families_free(&s_web.laying);
     os64_free(s_web.files);
@@ -19522,8 +19907,7 @@ static void webfonts_table_free(Page *c)
         os64_free(w->sfnt);
         os64_free(w->url);
     }
-    for (int32_t i = 0; i < t->nhandles; i++)
-        os64_text_font_release(t->handles[i].font);
+    webfonts_drop_handles(root, t);
     root->frame_font_files -= t->nfiles;
     root->frame_font_held -= t->held_bytes;
     root->frame_font_bytes -= sizeof(*t) + (t->sets != NULL ? sizeof(*t->sets) : 0);
@@ -19624,16 +20008,9 @@ static void dt_phases(DiagText *t, const char *whose, const forced_phases_t *f)
            (unsigned long)f->copied);
 }
 
-// A weight as the rule wrote it: whole, or to two places.
-static void diag_weight(char *out, size_t cap, float w)
+static void diag_weight(char *out, size_t cap, double w)
 {
-    uint32_t hundredths = (uint32_t)(w * 100.0f + 0.5f);
-    if (hundredths % 100 == 0)
-        os64_snprintf(out, cap, "%u", (unsigned)(hundredths / 100));
-    else if (hundredths % 10 == 0)
-        os64_snprintf(out, cap, "%u.%u", (unsigned)(hundredths / 100), (unsigned)(hundredths % 100 / 10));
-    else
-        os64_snprintf(out, cap, "%u.%02u", (unsigned)(hundredths / 100), (unsigned)(hundredths % 100));
+    garb_css_number(w, out, cap);
 }
 
 // A face's source whose file is open, as the layout of the tree on screen
@@ -19672,7 +20049,7 @@ static void diag_ready(DiagText *t, const char *url, const WebFontFile *w, int32
 static void diag_face(Page *p, int32_t i, const garb_font_face_t *f, bool shown)
 {
     DiagText t = {0};
-    char lo[16], hi[16];
+    char lo[48], hi[48];
     diag_weight(lo, sizeof(lo), f->weight_min);
     diag_weight(hi, sizeof(hi), f->weight_max);
     dt_put(&t, "%.*s %s", (int)f->family_len, f->family, lo);
@@ -20776,6 +21153,188 @@ static void diag_paint_reading(Page *p, uint32_t n)
     os64_free(w.s);
 }
 
+// Frame font diagnostics are a snapshot of the cascade, file table and
+// retained runs. Do not call page_fonts here: resolving a name could queue
+// a file, open a size or evict a handle just to report what was drawn.
+// Bound the work across the frame tree and keep text and URL data out.
+static bool frame_font_source(const Page *p, const garb_font_face_t *face,
+                              const garb_face_src_t *src, char *out, size_t cap)
+{
+    if (src->kind == GARB_FACE_LOCAL) {
+        os64_strcopy(out, cap, "local skipped");
+        return false;
+    }
+    if (!webfonts_readable(src)) {
+        os64_snprintf(out, cap, "format(%.*s) skipped", (int)(src->format_len < 32 ? src->format_len : 32),
+                      src->format);
+        return false;
+    }
+    char url[OS64_FETCH_URL_MAX];
+    if (page_model(p) == NULL || !webfonts_url(p, false, face, src, url, sizeof(url))) {
+        os64_strcopy(out, cap, "unresolved");
+        return false;
+    }
+    int32_t file = p->web ? webfonts_find(p->web, url) : -1;
+    if (file < 0) {
+        os64_strcopy(out, cap, "no file in table");
+        return false;
+    }
+    const WebFontFile *w = &p->web->files[file];
+    const char *status = w->state == WF_READY ? "open" : w->state == WF_HELD ? "held" :
+                         w->state == WF_FAILED ? "failed" : "pending";
+    if (w->got)
+        os64_snprintf(out, cap, "%s %s (%lu bytes)", status, webfonts_container(w->container),
+                      (unsigned long)w->got);
+    else
+        os64_strcopy(out, cap, status);
+    return w->state != WF_FAILED;
+}
+
+// The retained placement knows its face after fallback. Read it without
+// resolving a family again, even if the cache entry has been evicted.
+static void font_sample_details(char *out, size_t cap, const flow_box_t *b)
+{
+    os64_font_instance_t axes;
+    if (os64_text_glyph_instance(b->run, 0, &axes) != OS64_FONT_OK)
+        return;
+    os64_font_status_t reason = os64_text_run_plan_reason(b->run);
+    if (!axes.count && (reason == OS64_FONT_OK || reason == OS64_FONT_MISSING))
+        return;
+    const char *why = reason == OS64_FONT_MISSING ? "absent" :
+                      reason == OS64_FONT_UNSUPPORTED ? "unsupported" :
+                      reason == OS64_FONT_LIMIT ? "limit" :
+                      reason == OS64_FONT_MALFORMED ? "malformed" : "error";
+    char weight[48], web[48];
+    diag_weight(weight, sizeof(weight), b->style->font_weight);
+    diag_weight(web, sizeof(web), flow_font_request(b->style).web_weight / 65536.0);
+    size_t at = os64_strlen(out);
+    os64_snprintf(out + at, cap - at, " weight=%s web=%s%s%s", weight, web,
+                  reason ? " run GSUB=" : "", reason ? why : "");
+    for (uint32_t i = 0; i < axes.count; i++) {
+        const os64_font_axis_t *axis = &axes.axes[i];
+        char tag[5] = {0}, value[48];
+        for (unsigned j = 0; j < 4; j++) {
+            unsigned c = (axis->tag >> (24 - 8 * j)) & 255;
+            tag[j] = c >= 32 && c <= 126 ? (char)c : '?';
+        }
+        garb_css_number(axis->value / 65536.0, value, sizeof(value));
+        at = os64_strlen(out);
+        os64_snprintf(out + at, cap - at, " %s=%s", tag, value);
+    }
+}
+
+// Sample the first placement of each retained text run. Collapse equal
+// samples within a document. A multibyte UTF-8 scalar is not a joined name.
+static void document_font_samples(yonder_diag_t *d, Page *p, unsigned *room, unsigned *boxes,
+                               const garb_font_face_t *faces, int32_t count, bool *preferred)
+{
+    char seen[12][768];
+    unsigned n = 0;
+    const flow_box_t *b = p->tree ? flow_root(p->tree) : NULL;
+    while (b && *boxes && *room && n < 12) {
+        (*boxes)--;
+        os64_text_run_view_t v;
+        if (b->run && b->style && b->style->family.count &&
+            os64_text_run_view(b->run, &v) == OS64_FONT_OK && v.glyph_count) {
+            const flow_family_name_t *asked = b->style->family.names;
+            const os64_text_placement_t *g0 = v.glyphs;
+            bool joined = g0->byte_end - g0->byte_begin > 1;
+            for (size_t j = g0->byte_begin; joined && j < g0->byte_end; j++)
+                joined = v.bytes[j] < 128;
+            os64_font_face_info_t info;
+            const char *drawn = os64_text_glyph_font_info(b->run, 0, &info) == OS64_FONT_OK
+                              ? info.family : "(marker)";
+            os64_snprintf(seen[n], sizeof(seen[n]), "%.*s -> %s%s",
+                          (int)(asked->len < 96 ? asked->len : 96), asked->name, drawn,
+                          joined ? " (joined ASCII)" : "");
+            font_sample_details(seen[n], sizeof(seen[n]), b);
+            unsigned i = 0;
+            while (i < n && os64_strcmp(seen[i], seen[n])) i++;
+            if (i == n) {
+                char key[64];
+                if (preferred)
+                    os64_snprintf(key, sizeof(key), "frame font %u sample %u", (unsigned)p->frame_number, n + 1);
+                else
+                    os64_snprintf(key, sizeof(key), "font sample %u", n + 1);
+                yonder_diag_fact(d, key, seen[n++]);
+                (*room)--;
+
+                // A family may have dozens of script subsets. Give the
+                // rules that could serve this sample first use of the
+                // source budget. These are candidates, not proof of use.
+                WebFontPick pick;
+                double want = flow_font_request(b->style).web_weight / 65536.0;
+                if (preferred && webfonts_match(faces, count, asked, b->style->font_style == FLOW_FONT_ITALIC, want, &pick))
+                    for (int32_t j = 0; j < count; j++)
+                        if (webfonts_chosen(&faces[j], asked, want, &pick) &&
+                            faces[j].nranges <= (int32_t)OS64_TEXT_RANGES_MAX &&
+                            (!p->web || webfonts_meet(p->web, &faces[j])))
+                            preferred[j] = true;
+            }
+        }
+        if (b->first) {
+            b = b->first;
+        } else {
+            while (b && !b->next) b = b->parent;
+            if (b) b = b->next;
+        }
+    }
+}
+
+static void diag_frame_fonts(Page *root)
+{
+    yonder_diag_t *d = root->diag;
+    yonder_diag_forget(d, "frame font ");
+    unsigned frames = 24, sources = 64, samples = 48, boxes = 4096;
+    for (Page *p = root; (p = (Page *)frames_next_in(root, p)) != NULL;) {
+        if (!p->tree && !p->cascade) continue;
+        if (!frames) break;
+        frames--;
+        const garb_font_face_t *faces = NULL;
+        int32_t n = p->cascade ? garb_cascade_font_faces(p->cascade, &faces, NULL) : 0;
+        char key[64], value[PICTURE_FRAME_SAID + 256], frame[PICTURE_FRAME_SAID];
+        os64_snprintf(key, sizeof(key), "frame font %u", (unsigned)p->frame_number);
+        os64_snprintf(value, sizeof(value), "%d faces, %d files%s", (int)n, p->web ? (int)p->web->nfiles : 0,
+                      picture_frame(p, frame, sizeof(frame)));
+        yonder_diag_fact(d, key, value);
+        bool preferred[GARB_FONT_FACES_MAX] = {0};
+        document_font_samples(d, p, &samples, &boxes, faces, n, preferred);
+
+        // A document with many font rules must leave room for a sibling.
+        // Preserve cascade indices in the report even when visiting the
+        // preferred rules first, in the resolver's last-to-first order.
+        int32_t order[GARB_FONT_FACES_MAX], at = 0;
+        for (int32_t i = n - 1; i >= 0; i--)
+            if (preferred[i]) order[at++] = i;
+        for (int32_t i = 0; i < n; i++)
+            if (!preferred[i]) order[at++] = i;
+        unsigned left = 24;
+        for (int32_t j = 0; j < n && sources && left; j++) {
+            int32_t i = order[j];
+            const garb_font_face_t *f = &faces[i];
+            for (int32_t k = 0; k < f->nsrc && sources && left; k++) {
+                char status[96];
+                bool stop = frame_font_source(p, f, &f->src[k], status, sizeof(status));
+                os64_snprintf(key, sizeof(key), "frame font %u face %d source %d",
+                              (unsigned)p->frame_number, (int)i + 1, (int)k + 1);
+                os64_snprintf(value, sizeof(value), "%.*s: %s%s", (int)(f->family_len < 96 ? f->family_len : 96),
+                              f->family, status, f->nranges && p->web && !webfonts_meet(p->web, f)
+                              ? " (range not met)" : "");
+                yonder_diag_fact(d, key, value);
+                sources--;
+                left--;
+                if (stop) break;
+            }
+        }
+        if (!left) {
+            os64_snprintf(key, sizeof(key), "frame font %u limits", (unsigned)p->frame_number);
+            yonder_diag_fact(d, key, "source budget reached");
+        }
+    }
+    if (!frames || !sources || !samples || !boxes)
+        yonder_diag_fact(d, "frame font limits", "frame, source, sample or box budget reached");
+}
+
 // A page's fonts on its record, at each write: how many faces and files
 // and how they stand, each face (diag_face), and each family the tree on
 // screen asked for with what served it (s_web.families). A page let go
@@ -20803,6 +21362,10 @@ static void diag_fonts(Page *p)
     yonder_diag_forget(p->diag, "font ");
     if (n == 0 && lost == 0 && fams->n == 0 && !fams->full && !fams->short_of_memory)
         return;
+    if (shown && n) {
+        unsigned samples = 12, boxes = 4096;
+        document_font_samples(p->diag, p, &samples, &boxes, faces, n, NULL);
+    }
     int32_t open = 0, failed = 0, coming = 0, nfiles = shown ? s_web.nfiles : 0;
     for (int32_t i = 0; i < nfiles; i++) {
         open += s_web.files[i].state == WF_READY;
@@ -20849,6 +21412,27 @@ static void diag_fonts(Page *p)
         yonder_diag_fact(p->diag, key, value);
         os64_free(key);
     }
+}
+
+// The page on screen laid out with the sheets that came to it, once for all
+// of them: the loop asks after the pass's task and its frame callbacks, and
+// before what reads the layout (the animations, the observers, the paint),
+// which is where a browser's rendering update puts it. A pass is the bound,
+// so sheets that trickle in each show as they come. What needs the layout
+// sooner has it sooner: a script's read lays out by itself (script_current,
+// for shown_layout_owed), a script's change is laid out with the sheets in
+// it (script_rebuild), and what acts on the tree asks here first. By then
+// nothing may be owed: the page's own mark says (sheets_changed).
+static void sheets_settle(void)
+{
+    if (!g.sheets_owed)
+        return;
+    g.sheets_owed = false;
+    if (!g.page.sheets_changed)
+        return;
+    yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);
+    relayout(true);
+    lt_why_end(why_was);
 }
 
 // After a drained batch: lay the page out again if pictures or faces moved it —
@@ -27088,17 +27672,17 @@ static SheetTable sheets_swap(Page *p, SheetTable t)
 
 // A Page whose model was just refreshed takes its sheet table from that
 // model, as script_rebuild's staged page does: parses already in are
-// shared, waits on the old table are cancelled, and a new serial keeps an
-// old table's job out of the new one. Sheets the scripts linked are fetched
-// and join when they arrive; the first paint does not wait for them. With
-// no `kept` the old table is freed, which only a Page with no cascade may
-// ask: a cascade names its sheets' objects, and its tree names its inputs
-// by number, which the table turns into entries (Sheet.input_entry): the
-// new table has none of that until a layout is made over it. Given `kept`,
-// the old table is handed
-// back there, still whole, for the caller to free once a new cascade has
-// replaced the one built from it, or that cascade and its tree are freed
-// (frame_lay_out).
+// shared, the sheets still on their way are the new table's to wait for
+// (sheets_take_over), and what it does not name is cancelled. Sheets the
+// scripts linked are fetched and join when they arrive; the first paint
+// does not wait for them. With no `kept` the old table is freed, which only
+// a Page with no cascade may ask: a cascade names its sheets' objects, and
+// its tree names its inputs by number, which the table turns into entries
+// (Sheet.input_entry): the new table has none of that until a layout is
+// made over it. Given `kept`, the old table is handed back there, its
+// parses and entries still whole, for the caller to free once a new cascade
+// has replaced the one built from it, or that cascade and its tree are
+// freed (frame_lay_out).
 static void sheets_restage(Page *p, SheetTable *kept)
 {
     Page next = *p;
@@ -27108,6 +27692,7 @@ static void sheets_restage(Page *p, SheetTable *kept)
     next.sheets_changed = true;
     next.serial = ++g.pages_made;
     sheets_start(&next);
+    sheets_take_over(p, &next);
     sheets_leave(p);
     SheetTable was = sheets_swap(p, (SheetTable){next.sheets, next.nsheets, next.sheets_waiting, next.sheets_ready,
                                                  next.sheets_changed, next.serial});
@@ -27994,6 +28579,7 @@ static bool script_rebuild(void)
         // Read while the shown tree is alive: page_show frees it.
         const char *whole = change_parts(p, &next, zoom_changed);
         bool tree_kept = next.tree == p->tree;
+        sheets_take_over(p, &next);
         sheets_leave(p);
         page_show(p, next.tree);
         g.script_painting = true;
@@ -28010,6 +28596,7 @@ static bool script_rebuild(void)
         p->nsheets = next.nsheets;
         p->sheets_waiting = next.sheets_waiting;
         p->sheets_ready = next.sheets_ready;
+        p->sheets_off = next.sheets_off;
         p->sheets_changed = next.sheets_changed;
         p->serial = next.serial;
         p->rendered_version = version;
@@ -28402,6 +28989,7 @@ static bool view_scroll_element(void *opaque, const os64_html_node_t *element, d
 static bool view_reveal(void *opaque, const os64_html_node_t *element, const os64_dom_reveal_t *how,
                         os64_dom_geometry_stats_t *cost);
 static void view_step_owed(void *opaque);
+static void view_scroll_current(void *opaque, os64_dom_geometry_stats_t *cost);
 static size_t script_hit(void *, double, double, const os64_html_node_t **, size_t, os64_dom_geometry_stats_t *);
 static const os64_html_node_t *element_in(Page *p, const flow_box_t *b, int32_t dx, int32_t dy,
                                           const os64_html_node_t **link, const os64_html_node_t **boxed);
@@ -28474,7 +29062,7 @@ static os64_font_status_t canvas_text_layout(void *opaque,const os64_font_family
     flow_family_list_t names={.names=(const flow_family_name_t *)families->names,
         .count=families->count,.generic=(flow_generic_t)families->generic};
     os64_text_font_t *const *fonts=NULL;size_t count=0;os64_font_face_info_t info;
-    os64_font_status_t status=s_env.fonts(page_of_doc(opaque),&names,bold,italic,px,&fonts,&count,&info);
+    os64_font_status_t status=s_env.fonts(page_of_doc(opaque),&names,flow_legacy_request(bold),italic,px,&fonts,&count,&info);
     if(status!=OS64_FONT_OK)return status;
     os64_text_layout_t options={.fonts=fonts,.font_count=count,.tab_interval=64};
     return os64_text_layout(s_env.text,text,length,&options,out);
@@ -28896,7 +29484,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .kept_module = script_kept_module,
         .activate = script_activate, .write = script_write, .reopen = &kFrameReopen, .now_ms = script_now, .geometry = script_geometry, .svg_hit = script_svg_hit, .svg_measure = script_svg_measure, .hit = script_hit, .text_rects = script_text_rects,
         .intersections = script_intersections, .resizes = script_resizes, .opaque = doc,
-        .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position, view_reveal, view_step_owed}, .computed = script_computed, .text_style = script_text_style,
+        .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position, view_reveal, view_step_owed, view_scroll_current}, .computed = script_computed, .text_style = script_text_style,
         .style_generation = script_style_generation,
         .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
         .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers,canvas_source_sized,canvas_bitmap_refused},
@@ -30581,6 +31169,10 @@ static void focus_to_dom(Page *p, bool take);
 static void asks_perform_with_fallback(yonder_scripts_t *host, const os64_html_document_t *doc,
                                        bool shown, const os64_html_node_t *fallback)
 {
+    // A focus or a report finds its control's widget on the page as it is
+    // laid out with every sheet that has come.
+    if (shown && g.nasks > 0)
+        sheets_settle();
     for (int32_t i = 0; i < g.nasks; i++) {
         // A control's ask, of any document of the page on screen's tree:
         // its widget is that document's control's (form_widget).
@@ -30901,6 +31493,54 @@ static load_act_t page_load_act(const Page *p)
         return LOAD_DOES_LOAD;
     load_facts_t facts = root_load_facts(page_scripts((Page *)p));
     return load_order_peek(&p->load_order, &facts);
+}
+
+// A script's name as this line of a record gives it: its address without
+// the query, and its fragment, which is an inline script's number.
+static size_t script_address_text(const char *name, char *v, size_t cap)
+{
+    size_t stem = 0;
+    while (name[stem] != '\0' && name[stem] != '?' && name[stem] != '#' && stem < 200)
+        stem++;
+    const char *hash = os64_strchr(name, '#');
+    int n = os64_snprintf(v, cap, "%.*s%.40s", (int)stem, name, hash != NULL ? hash : "");
+    return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
+}
+
+// What a root's `load`, not fired yet, waits for, in a record's words: the
+// frames it counts, its `async` scripts, one of them named, and the queued
+// task that comes before it, by its source.
+static size_t load_held_text(Page *p, char *v, size_t cap)
+{
+    yonder_scripts_t *host = page_scripts(p);
+    size_t at = 0;
+    if (p->load_order.stage != LOAD_ORDER_NONE && p->load_order.stage < LOAD_ORDER_LISTENED)
+        return (size_t)os64_snprintf(v, cap, "its DOMContentLoaded");
+    if (p->frames_loading > 0)
+        at = (size_t)os64_snprintf(v, cap, "%d frame%s loading", (int)p->frames_loading,
+                                   p->frames_loading == 1 ? "" : "s");
+    uint32_t scripts;
+    bool out;
+    const char *name = yonder_scripts_async_waits(host, &scripts, &out);
+    if (name != NULL) {
+        const char *also = at != 0 ? "; " : "", *where = out ? "still out" : "in hand";
+        at += (size_t)(scripts == 1
+                           ? os64_snprintf(v + at, cap - at, "%san async script %s: ", also, where)
+                           : os64_snprintf(v + at, cap - at, "%s%u async scripts, one %s: ", also, (unsigned)scripts, where));
+        at += script_address_text(name, v + at, cap - at);
+    }
+    if (p->load_order.stage != LOAD_ORDER_NONE && page_load_act(p) == LOAD_DOES_TASK) {
+        uint64_t own, link = YONDER_NEVER, worker = YONDER_NEVER;
+        os64_dom_task_t next = yonder_scripts_task_due(host, 0, &own);
+        if (host == page_scripts(&g.page))
+            (void)windows_message_at(NULL, &link);
+        (void)workers_at(yonder_scripts_binding(host), &worker);
+        at += (size_t)os64_snprintf(v + at, cap - at, "%sa queued task: a %s", at != 0 ? "; " : "",
+                                    link < own && link < worker ? "window message"
+                                    : worker < own              ? "worker message"
+                                    : next == OS64_DOM_TASK_MESSAGE ? "message" : "timer");
+    }
+    return at != 0 ? at : (size_t)os64_snprintf(v, cap, "nothing, its turn is next");
 }
 
 // Whether the page on screen's `load`, held as it arrived
@@ -32550,6 +33190,8 @@ static bool session_traverse(int32_t delta)
     for (int32_t k = 1; k <= n; k++)
         if (stack[count - k].document != g.page.document)
             return false;
+    // Both entries' places are on the page with every sheet that has come.
+    sheets_settle();
     // The binding hears the entry first, as the one step that can fail:
     // a window that moved without it would show one address while the
     // page's scripts read another.
@@ -32966,6 +33608,19 @@ static void view_read(void *opaque, os64_dom_view_t *out)
         out->scroll_x = p->ask_x;
         out->scroll_y = p->ask_y;
     }
+}
+
+// The scroll position a script asks for, on the page on screen, is the one
+// it has with the sheets that have come laid in: a sheet can make the page
+// shorter, and the pass has put its layout off (sheets_settle), so a link's
+// `load` would read a place the page is no longer at. A script's own change
+// alone is not laid out for this read (DEBTS.md).
+static void view_scroll_current(void *opaque, os64_dom_geometry_stats_t *cost)
+{
+    if (opaque != page_doc(&g.page) || !g.sheets_owed || !g.page.sheets_changed)
+        return;
+    flow_env_t env;
+    (void)layout_current(opaque, &env, &cost->layouts, &cost->elapsed_us);
 }
 
 // The page whose document is `doc` laid out as it stands, for a script:
@@ -35972,7 +36627,7 @@ static void reaped(os64_work_id_t id, void *job, void *product)
         return;
     }
     if (*(const uint32_t *)job == YONDER_JOB_SHEET) {
-        sheet_arrived(job, product);
+        sheet_arrived(id, job, product);
         yonder_sheet_release(job, product);
         return;
     }
@@ -36303,8 +36958,8 @@ static void stream_finish(os64_fetch_status_t fetch, const char *reason)
             yonder_diag_head_fact(fresh.diag, "scripts", "off");
     }
     // The sheets the stream sent for move with it, still out or landed,
-    // and keep their jobs, which name this serial: no sheet is fetched
-    // twice in one page's life (arrive adds the rest).
+    // and keep their jobs: no sheet is fetched twice for it (arrive adds
+    // the rest).
     Page *found = &g.stream.page;
     // Its place in the session moves with it: its document's name, the
     // current entry's state, the entries its scripts made, the events it
@@ -36744,11 +37399,12 @@ static Page *stream_page(void)
 // `link` and `style` element the tree holds that the stream's page has no
 // entry for, by libpage's own rule and order (os64_page_sheets_in, a walk
 // of the tree, which costs a fraction of a model). A `style` element is
-// parsed now; a `link` is fetched under the stream's serial. A walk that
-// had no memory leaves them to the next look. The constructed sheets its
-// scripts have adopted so far are taken too (sheets_adopted). The same
-// looks find the module preloads, once the page has a script host to hold
-// their modules.
+// parsed now; a `link` is fetched, its entry in the stream's table. A walk
+// that had no memory leaves them to the next look. The constructed sheets
+// its scripts have adopted so far are taken too (sheets_adopted). A link a
+// script disabled and enabled is sent for again (sheets_let_go_asked_again).
+// The same looks find the module preloads, once the page has a script host
+// to hold their modules.
 static void stream_sheets(void)
 {
     if (g.stream.parser == NULL || g.stream.head.body != WAY_BODY_HTML)
@@ -36758,6 +37414,7 @@ static void stream_sheets(void)
     preloads_start(p);
     int64_t began = s_script_audit ? os64_micros() : 0;
     int32_t had = p->nsheets;
+    sheets_let_go_asked_again(p);
     int32_t listed = os64_page_sheets_in(page_doc(p), g.stream.head.url, stream_sheet_add, p);
     sheets_adopted(p);
     yonder_scripts_preload(g.stream.scripts);
@@ -40070,6 +40727,8 @@ static void diag_asked(void)
         status_rest("No record for this page: there was no memory to keep one.");
         return;
     }
+    // The reading is of the page with the sheets that have come.
+    sheets_settle();
     diag_observe(&g.page, "when asked");
     diag_paint_reading(&g.page, ++s_cost_readings);
     reading_key_fact(&g.page);
@@ -45716,6 +46375,13 @@ int main(int argc, char **argv)
         bool scripts_ready = script_turn();
         if (transitions_settle_owed(ready))
             transitions_settle();
+        // Before motion_tick: a frame's layout that took a sheet in as well
+        // would be judged as what the animations cost, and stop them.
+        if (g.sheets_owed) {
+            lt_step(YONDER_LT_RELAYOUT);
+            tr_call(YONDER_TR_RELAYOUT);
+            sheets_settle();
+        }
         lt_step(YONDER_LT_MEDIA);
         tr_call(YONDER_TR_BODIES);
         bodies_turn();

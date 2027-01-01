@@ -32,7 +32,12 @@ mutants = [
     ('upper-clamp', 'if (center >= extent) return extent - 1;', 'if (center >= extent) return 0;'),
     ('column', 'texel_index(map->a * ((double)origin_x + x + i + .5)', 'texel_index(map->a * ((double)origin_x + i + .5)'),
     ('row', 'texel_index(map->d * ((double)origin_y + y + .5)', 'texel_index(map->d * (y + .5)'),
-    ('damage', 'if (x + end > touched.x1) touched.x1 = x + end;', 'if (x + end > touched.x1) touched.x1 = x + end - 1;'),
+    # To its loop's closing brace, which tells it from paint_scaled_over's.
+    ('damage',
+     'if (x + end > touched.x1) touched.x1 = x + end;\n            if (y < touched.y0) touched.y0 = y;\n'
+     '            if (y + 1 > touched.y1) touched.y1 = y + 1;\n        }',
+     'if (x + end > touched.x1) touched.x1 = x + end - 1;\n            if (y < touched.y0) touched.y0 = y;\n'
+     '            if (y + 1 > touched.y1) touched.y1 = y + 1;\n        }'),
 ]
 
 parser = argparse.ArgumentParser()

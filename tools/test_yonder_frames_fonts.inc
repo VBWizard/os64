@@ -109,13 +109,20 @@ static bool frames_fonts_cancel_late(os64_work_id_t id) {
         if (font_jobs[i].id==id) { frames_fonts_late_cancels++; return true; }
     return false;
 }
-/* Every table's files counted on the root: what its frames' tables keep. */
+/* Recount what the frames own independently of the charging helpers. */
+static size_t frames_key_bytes(const WebFontKey *key) {
+    return sizeof(*key)+key->nranges*sizeof(garb_unicode_range_t);
+}
 static bool frames_fonts_counts_true(const Page *root) {
     int32_t files=0; size_t held=0, bytes=0;
     for (const Page *p=frames_next_in(root,root);p!=NULL;p=frames_next_in(root,p)) {
         if (p->web==NULL) continue;
         files+=p->web->nfiles; held+=p->web->held_bytes;
-        bytes+=sizeof(*p->web)+(p->web->sets!=NULL ? sizeof(*p->web->sets) : 0);
+        const WebFonts *t=p->web;
+        bytes+=sizeof(*t)+(t->sets!=NULL ? sizeof(*t->sets) : 0);
+        for(int i=0;i<t->nhandles;i++) bytes+=frames_key_bytes(t->handles[i].key);
+        for(int i=0;i<t->nrefused;i++) bytes+=frames_key_bytes(t->refused[i]);
+        for(int i=0;i<t->nretried;i++) bytes+=frames_key_bytes(t->retried[i]);
     }
     return root->frame_font_files==files && root->frame_font_held==held && root->frame_font_bytes==bytes;
 }
@@ -266,6 +273,109 @@ static void frames_fonts_cases(void) {
     }
     frames_budget(false);
 
+    /* The CSS query, source hint and actual draw must agree. A page that
+     * sees a variation query succeed can discard its static fallback. */
+    {
+        const char *css="<style>@font-face{font-family:Plain;src:url(plain.ttf)}"
+            "@font-face{font-family:Axes;src:url(switch.woff2) format('woff2-variations')}"
+            "#probe{font-family:Plain}@supports (font-variation-settings:normal){"
+            "#probe{font:410.5 16px Axes;font-variation-settings:'wght' 720.5,'LIFT' 0.5}}"
+            "</style><p id=probe>A</p><p id=answer>-</p><script>"
+            "document.getElementById('answer').textContent=''+CSS.supports('font-variation-settings','normal')"
+            "+','+CSS.supports('(font-variation-settings:normal)')+','+CSS.supports('font-tech(variations)');"
+            "</script>";
+        char html[1024];
+        snprintf(html,sizeof(html),"%s<iframe id=child src=axes.html " FFONTS_BOX "></iframe>",css);
+        fake_answer(NULL,"https://fixture.test/axes.html",200,html_type,css);
+        frames_load_page(html,"https://fixture.test/page",true);
+        webfonts_feed(&g.page,&s_web,true);
+        frames_scripts_settle();
+        s_frames_owed=true;
+        frames_resources();
+        (void)frames_lay_all();
+        Page *child=frames_of(&g.page,"child");
+        uint64_t root_fallback=frames_text_font(&g.page,"probe"),child_fallback=frames_text_font(child,"probe");
+        check(child && child->web && root_fallback && child_fallback &&
+              os64_streq(frames_text_in(&g.page,"answer"),"true,true,true") &&
+              os64_streq(frames_text_in(child,"answer"),"true,true,true"),
+              "variation queries agree in root and child");
+        check(nfont_jobs==2 && frames_font_land(0,"switch.woff2","V",NULL) &&
+              child && child->web && frames_font_land(child->web->serial,"switch.woff2","V",NULL),
+              "variation override selects the legacy variation source in both documents");
+        pictures_settle();
+        (void)frames_lay_all();
+        child=frames_of(&g.page,"child");
+        uint64_t root_drawn=frames_text_font(&g.page,"probe"),child_drawn=frames_text_font(child,"probe");
+        check(root_drawn && root_drawn!=root_fallback && child_drawn && child_drawn!=child_fallback,
+              "the variable face replaces fallback in both documents");
+        diag_fonts(&g.page);
+        diag_frames(&g.page);
+        check(frames_record_count("Axes -> Test Sans weight=410.5 web=410.5 run GSUB=absent wght=720.5 LIFT=0.5")==2,
+              "root and child report the requested weights and retained file-order axes");
+        if(child && child->web && child->web->nfiles==1 && child->web->files[0].base) {
+            garb_font_face_t face={.weight_unclamped=true};
+            bool room=false;
+            os64_text_font_t *light=webfonts_handle(child,child->web,0,&face,27,OS64_FONT_HINT_NORMAL,
+                                                   flow_legacy_request(false),&room);
+            size_t before=g.page.frame_font_bytes;
+            os64_text_font_t *bold=webfonts_handle(child,child->web,0,&face,27,OS64_FONT_HINT_NORMAL,
+                                                  flow_legacy_request(true),&room);
+            check(light && bold && light!=bold && g.page.frame_font_bytes==before+sizeof(WebFontKey) &&
+                  frames_fonts_counts_true(&g.page),"frames fonts: a distinct weight owns a separate key");
+        } else check(false,"frames fonts: child variable face ready");
+        frames_fonts_drop();
+    }
+
+    // A frame may declare a source the resolver skips. Snapshot the
+    // fallback before arrival, then the actual joined run on the next write.
+    fake_answer(NULL,"https://fixture.test/face.html",200,html_type,
+                "<style>@font-face{font-family:Joined;src:url(hidden.woff2?opaque) format('woff2-unsupported'),url(join.woff2) format('woff2')}"
+                "p{font:16px Joined}</style><p>fi</p>");
+    frames_fonts_page("<iframe id=sample src=face.html " FFONTS_BOX "></iframe>", "https://fixture.test/page");
+    Page *sample=frames_of(&g.page,"sample");
+    int queued=nfont_jobs;
+    diag_frames(&g.page);
+    check(sample && queued==1 && nfont_jobs==queued && frames_record_count("Joined: format(woff2-unsupported) skipped")==1 &&
+          frames_record_count("Joined: pending")==1 && frames_record_count("Joined -> Test Sans\n")==1 &&
+          frames_record_count("hidden.woff2")==0 && frames_record_count("join.woff2")==0,
+          "frame font snapshot: skipped source, pending file and fallback, without fetching or printing URLs");
+    check(font_land_bytes("join.woff2",flow_test_ligatures,sizeof(flow_test_ligatures),NULL),
+          "frame font snapshot: synthetic face arrives");
+    (void)frames_lay_all();
+    diag_frames(&g.page);
+    check(frames_record_count("Joined: pending")==0 && frames_record_count("Joined -> Test Sans\n")==0 &&
+          frames_record_count("Joined: open SFNT (108 bytes)")==1 &&
+          frames_record_count("Joined -> Test Sans (joined ASCII)")==1,
+          "frame font snapshot: new face and joined run replace old answers");
+    frames_fonts_drop();
+
+    // A long list of sources in an earlier frame, and unrelated subsets
+    // on both sides of the requested face, must not hide its format.
+    {
+        char docs[2][12288];
+        for (int frame=0;frame<2;frame++) {
+            char *doc=docs[frame];
+            strcpy(doc,"<style>");
+            for (int i=0;i<(frame ? 86 : 73);i++) {
+                if (frame && i==42)
+                    strcat(doc,"@font-face{font-family:Wanted;src:url(real) format('woff2-unsupported')}");
+                else
+                    strcat(doc,"@font-face{font-family:Wanted;src:url(unused) format('woff2-unsupported');unicode-range:U+400-4ff}");
+            }
+            strcat(doc,"p{font:16px Wanted}</style><p>fi</p>");
+            fake_answer(NULL,frame ? "https://fixture.test/many2.html" : "https://fixture.test/many1.html",
+                        200,html_type,doc);
+        }
+        frames_fonts_page("<iframe src=many1.html " FFONTS_BOX "></iframe>"
+                          "<iframe src=many2.html " FFONTS_BOX "></iframe>", "https://fixture.test/page");
+        diag_frames(&g.page);
+        check(nfont_jobs==0 && frames_record_count("source budget reached")==2 &&
+              frames_record_count("Wanted: format(woff2-unsupported) skipped")==48 &&
+              frames_record_count("face 43 source 1: Wanted: format(woff2-unsupported) skipped\n")==1,
+              "frame font snapshot: each frame gets room for its sampled family and matching range");
+        frames_fonts_drop();
+    }
+
     /* The parent declares Web, a frame declares Mine; another frame names
      * Web and declares nothing. Each document draws in its own faces. */
     fake_answer(NULL,"https://fixture.test/f.html",200,html_type,FFONTS_FRAME_MINE);
@@ -354,10 +464,13 @@ static void frames_fonts_cases(void) {
     (void)frames_lay_all();
     check(a->web->nfiles==2 && frames_font_job(a->web->serial,"c.ttf")!=NULL,
           "frames fonts: its next source is asked for by its next layout");
-    /* A failure: the frame's next source, in the frame's table alone. */
+    /* The frame's raw failure detail stays out of the root's failures. */
     check(frames_font_land(a->web->serial,"c.ttf",NULL,"HTTP 404") && a->web->files[1].state==WF_FAILED &&
           frames_record_count("c.ttf")==0,
-          "frames fonts: the frame's file fails in its table and on no record of the page's");
+          "frames fonts: a frame failure adds no URL to the page record");
+    diag_frames(&g.page);
+    check(frames_record_count("Mine: failed")==2 && frames_record_count("c.ttf")==0,
+          "frame font snapshot: both broken sources reported by state");
     frames_fonts_drop();
 
     /* HELD for room, then opened after its frame's next layout; a refused
@@ -536,6 +649,46 @@ static void frames_fonts_cases(void) {
     check(a!=NULL && a->web!=NULL && a->web->sets!=NULL && frames_fonts_counts_true(&g.page) &&
           g.page.frame_font_bytes==sizeof(*a->web)+sizeof(*a->web->sets),
           "frames fonts: a frame's ranged face makes its sets, counted on the root");
+    if(a && a->web && frames_font_land(a->web->serial,"b.ttf","M",NULL)) {
+        WebFonts *t=a->web;
+        garb_unicode_range_t ranges[]={{65,66},{80,90}};
+        garb_font_face_t f={.ranges=ranges,.nranges=2};
+        flow_font_request_t r=flow_legacy_request(false);
+        bool room=false;
+        size_t base=g.page.frame_font_bytes, charge=sizeof(WebFontKey)+sizeof(ranges);
+        fail_size=charge;
+        os64_text_font_t *font=webfonts_handle(a,t,0,&f,27,OS64_FONT_HINT_NORMAL,r,&room);
+        fail_size=0;
+        check(!font && room && g.page.frame_font_bytes==base,"frames fonts: no charge on key allocation failure");
+        font_like_refusals=2;
+        for(int i=0;i<2;i++)
+            check(!webfonts_handle(a,t,0,&f,27,OS64_FONT_HINT_NORMAL,r,&room) && room &&
+                  t->nrefused==1 && g.page.frame_font_bytes==base+charge && frames_fonts_counts_true(&g.page),
+                  "frames fonts: duplicate refusal keeps one charged key with both ranges");
+        font_like_refusals=0;
+        webfonts_feed(a,t,true);
+        check(t->nretried==1 && !t->nrefused && g.page.frame_font_bytes==base+charge && frames_fonts_counts_true(&g.page),
+              "frames fonts: moving the key to retry preserves its charge");
+        webfonts_feed(a,t,true);
+        check(!t->nretried && g.page.frame_font_bytes==base,"frames fonts: clean layout releases retry storage");
+        for(int i=0;i<=WEBFONT_HANDLES_MAX;i++) {
+            f.nranges=i==WEBFONT_HANDLES_MAX ? 1 : 2;
+            font=webfonts_handle(a,t,0,&f,30+i,OS64_FONT_HINT_NORMAL,r,&room);
+            if(!font) break;
+        }
+        check(font && t->nhandles==WEBFONT_HANDLES_MAX && frames_fonts_counts_true(&g.page) &&
+              g.page.frame_font_bytes==base+WEBFONT_HANDLES_MAX*charge-sizeof(*ranges),
+              "frames fonts: eviction replaces the old charge with the new range count");
+        check(webfonts_handle(a,t,0,&f,30+WEBFONT_HANDLES_MAX,OS64_FONT_HINT_NORMAL,r,&room)==font &&
+              frames_fonts_counts_true(&g.page),"frames fonts: a hit adds no charge");
+        ranges[0].last++;
+        os64_text_font_t *other=webfonts_handle(a,t,0,&f,30+WEBFONT_HANDLES_MAX,OS64_FONT_HINT_NORMAL,r,&room);
+        check(other && other!=font && frames_fonts_counts_true(&g.page),
+              "frames fonts: changing a range with the same count creates a new key");
+        webfonts_table_free(a);
+        check(!g.page.frame_font_bytes && frames_fonts_counts_true(&g.page),
+              "frames fonts: departure gives back table, sets and cached keys");
+    } else check(false,"frames fonts: ranged fixture landed");
     frames_fonts_drop();
 
     /* Two frames naming one file: two tables, two fetches (no adoption),
@@ -574,7 +727,7 @@ static void frames_fonts_cases(void) {
           "frames fonts: a cross-origin frame's font is asked for from the frame, cross-site; the page's same-origin");
     check(frames_font_land(a->web->serial,"a.ttf",NULL,"HTTP 403") && a->web->files[0].state==WF_FAILED &&
           s_web.files[0].state==WF_WAITING && frames_record_count("HTTP 403")==0,
-          "frames fonts: refused, the frame's file fails in its table and leaves no trace in the page's");
+          "frames fonts: refused, the frame's status code stays out of the page's failures");
     (void)frames_lay_all();
     check(frames_font_job(a->web->serial,"c.ttf")!=NULL && s_web.nfiles==1,
           "frames fonts: the frame's next source is asked for in its table");

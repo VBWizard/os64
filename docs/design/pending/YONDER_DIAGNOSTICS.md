@@ -169,8 +169,13 @@ name is a missing datum), and the language's own (an array, a promise).
 An object a page made with `Object.create` over a platform prototype is
 heard as an instance, since the engine sees only its immediate prototype;
 a page's subclass's instance, whose immediate prototype is the page's, is
-not. A framed page's
-`location` is an object that forwards its lookups to the one behind it,
+not. **A module's `import.meta` is heard as `import.meta`**: libjs marks
+each as it makes it (`module_meta`), and libdom knows a marked object it
+has no entry for by its having no prototype (`census_named`), so
+`MISSING member import.meta.env` is a page that read what its module's
+`import.meta` lacks, and an `asked-member` line one that asked; a listing
+of it is `import.meta` in the `listed:` line. A framed
+page's `location` is an object that forwards its lookups to the one behind it,
 where the engine hears nothing for it, so that forward tells the miss
 itself (`location_get`), as a window proxy tells a global's. The line is
 `MISSING member Navigator.connection` for
@@ -462,7 +467,7 @@ gets plain lines for its fonts at every write, after `sheets:`:
 
     fonts: 3 faces (0 past the most a page keeps), 2 files: 1 open, 1 failed, 0 coming
     font face 1: Web 400 normal: https://site/w.woff listed (WOFF, 34120 bytes)
-    font face 2: Body 400 italic U+0-7F: format(woff2) not read: b.woff2; https://site/b.ttf failed; https://site/c.ttf coming
+    font face 2: Body 400 italic U+0-7F: format(woff2-unsupported) not read: b.woff2; https://site/b.ttf failed; https://site/c.ttf coming
     font face 3: Cjk 400 normal U+4E00-9FFF: not needed: its range is not in the page's text
     font family Web: the page's faces
     font family Body: the page's faces, none in the list, which begins with DejaVu Serif
@@ -530,6 +535,57 @@ gets plain lines for its fonts at every write, after `sheets:`:
   come back (no worker, a job the pool would not take, a held file
   refused again) owes the write too. The departure write is made before
   the page's fonts are let go, so it names them too.
+
+#### Retained font samples
+
+On a shown document with face rules, `font sample <j>` reports up to
+12 distinct samples from the first 4,096 boxes. Child documents use
+`frame font <n> sample <j>`. A variable placement can look like this.
+
+    font sample 1: Sample -> Google Symbols 24pt (joined ASCII) weight=400 web=400 FILL=1
+
+The first name is the CSS request. The next is the face that supplied
+the first glyph of this run. `weight` is the computed weight and `web`
+is the web selection weight. During motion the latter follows the
+eased segment endpoint. The tag values are applied design coordinates
+in file order, including defaults. If present, `run GSUB` describes
+the first unavailable substitution plan in the run, including an
+optional feature omitted on retry. `absent` means no applicable plan.
+Other reported reasons include unsupported, malformed and limit.
+A run can draw ordinary glyphs without a plan.
+
+#### Frame fonts
+
+The root's `fonts` section describes its own document. Look for
+`frame font <n>` alongside `frame <n> pictures` to check a child, including
+a nested one. The frame number and origin identify the document. The
+snapshot reads retained layout and existing font tables without resolving
+fonts again. It refreshes when the record observes a page with children,
+including just before departure tears down those children. A root
+without children keeps its last snapshot.
+
+- `face <i> source <k>` shows the CSS family, a skipped format or local
+  source, an unresolved address, absence from the table, or the file
+  state. Sources stop at the first pending, held or open file. A file can
+  serve several rules. Its state says nothing about which glyphs won.
+  A range miss is against the frame's retained character census.
+- `sample <j>` pairs the first named family in the style with the face
+  that supplied a retained run's first glyph. A space can use a fallback
+  even when a neighboring run joins correctly. A marker has no face.
+  `(joined ASCII)` marks one placement covering several ASCII bytes.
+  Runs requesting just a generic family are omitted. Family names are
+  limited to 96 bytes on the CSS side and format hints to 32 bytes.
+  The lines omit actual run text, source URLs and detailed fetch errors.
+  They do not change the badge's missing or failed counts.
+- The snapshot visits up to 24 laid-out or styled frames, 64 sources,
+  4,096 boxes and 48 distinct samples overall. Each frame can use up to
+  12 samples and 24 source lines, so a sheet with many subsets cannot
+  spend the entire source budget. The report flags that per-frame source
+  limit and the overall limits. It visits rules matching sampled families,
+  styles and weights first, in reverse cascade order, checking ranges
+  against the document when a font table exists. Other rules follow in
+  cascade order while room remains. For a menu opened after load, leave
+  the page with the menu still present to capture it.
 
 #### The fonts record's state, and when each part is true
 
@@ -765,7 +821,9 @@ minutes, from the moment its record begins:
   uses, kept while the profile runs), which is also what `layout needed`'s
   `forced by a read` half counts, ledger or no ledger.
 - **The steps are the window loop's own** (`yonder_lt_step_t`): waiting,
-  input, the window's layouts, the stream (a slice of the arriving page's
+  input, the window's layouts (a resize's or a zoom's, and the one that
+  lays in the sheets a pass brought: LOAD_EVENTS.md § 3.2), the stream (a
+  slice of the arriving page's
   parse, or one of its scripts), the page waiting for its sheets, scripts
   (the shown page's tasks), bodies and media, motion, upkeep, observers,
   paint, the turn's close. Each is timed by the clock as the loop enters
@@ -1694,6 +1752,31 @@ each was a page dying on something that browsers have had since the 2000s.
   condition, so it is one `FAILED layout` however often the file is
   written (`yonder_diag_failed_seen`). suckless.org's logo is an SVG; that
   is its "1 of 2".
+
+- **A sheet that failed.** A linked, preloaded or imported sheet that will
+  not style its page is `FAILED sheet: <address>: <why>`, the address
+  without its query or fragment (`sheet_failed_note`), and a line the
+  record did not have writes the record again:
+
+  ```
+  FAILED sheet: https://b.test/a.css: HTTP 404 (1)
+  FAILED sheet: https://b.test/b.css: text/html, not CSS (1)
+  FAILED sheet: http://b.test/c.css: refused: mixed content (1)
+  ```
+
+  The why is what the sheet's job came to (`yonder_sheet_t.why`): the
+  status, the type it came as (`no type` for none), a refusal, or the
+  fetch's own reason when nothing answered. One never handed to a worker
+  says that. A failed sheet is asked for again at each rebuild, so the
+  count is the times it failed. A preload has a line when its element is
+  told `error`; one that came and is no CSS is told `load`, and the line
+  is the sheet's that uses it. What became of a request the page itself
+  gave up is no failure and has no line: its preload or link changed or
+  removed before the answer, or the link disabled and enabled, which asks
+  for it again; nor has one cancelled by a rebuild or a departure, whose
+  answer never comes back. A file the page may not read has its
+  `FAILED file` line alone. A frame's sheet is on its page's record, as
+  its pictures are, without the frame's name.
 
 - **A frame's pictures.** The `pictures:` line counts the page's own. Each
   frame that names a picture, one inside another included, has a line of

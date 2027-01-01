@@ -1280,6 +1280,24 @@ static void sever_case(bool by_cluster)
 
 // ── A CLOSE and a SEVER taken in order ───────────────────────────────────
 
+// A window told to close is not what its name finds, while its link still
+// ends in its slot: an open by that name makes another.
+static void closing_name_case(void)
+{
+    Page p;
+    page_init(&p, "opener");
+    p.t = links_make(&p.env);
+    links_token_t first, second, again;
+    links_open_ask_t ask = ask_for("https://b.test/", "w");
+    check(links_open(p.t, &ask, &first) == LINKS_OPENED && pump(&p, until_state, &first, false), "closing name: open");
+    check(close_now(&p, first) == LINKS_OK && info_of(p.t, first).token == first,
+          "closing name: told to close, its slot still held");
+    check(!links_named(p.t, &ask), "closing name: its name finds nothing");
+    check(links_open(p.t, &ask, &second) == LINKS_OPENED && second != first, "closing name: and opens another window");
+    check(links_open(p.t, &ask, &again) == LINKS_FOUND && again == second, "closing name: which it finds from then");
+    page_end(&p);
+}
+
 // The link's record at the last pass it was still in its slot.
 typedef struct {
     links_token_t token;
@@ -1781,8 +1799,11 @@ static void question_linked_cases(void)
     // A post made while the question is up waits behind the start.
     check(links_post(p.t, token, "https://a.test", "*", pack_of("asked"), 5, NULL, 0) == LINKS_OK,
           "question: a post while asked is queued");
+    // No thread of the link's runs yet, so each ring counted is the page's.
+    unsigned rings = p.rings;
     check(links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_STARTING && !links_asking(p.t, token),
           "question: Yes starts it");
+    check(p.rings == rings + 1, "question: Yes rings the page, whose turn is the start");
     check(links_answer(p.t, token, LINKS_SAY_YES) == LINKS_ANSWER_NONE, "question: answered once");
     check(only_window(&p) == NULL, "question: nothing spawned before the turn");
     links_turn(p.t, page_now(&p));
@@ -3693,8 +3714,9 @@ static size_t put_navigate(uint8_t *out, size_t cap, const char *address)
 static void jar_hold_cases(void)
 {
     static const links_hold_t kWant[] = {LINKS_HOLD_END,        LINKS_HOLD_ENDED,      LINKS_HOLD_LATE,
-                                         LINKS_HOLD_SUPERSEDED, LINKS_HOLD_SUPERSEDED, LINKS_HOLD_SUPERSEDED};
-    for (int how = 0; how < 6; how++) {
+                                         LINKS_HOLD_SUPERSEDED, LINKS_HOLD_SUPERSEDED, LINKS_HOLD_SUPERSEDED,
+                                         LINKS_HOLD_ENDED};
+    for (int how = 0; how < 7; how++) {
         Opened *o = calloc(1, sizeof(*o));
         o->hello_bits = OWL_HELLO_JAR;
         check(opened_make(o, true), "hold: made");
@@ -3724,6 +3746,11 @@ static void jar_hold_cases(void)
             check(opened_until(o, until_hold_ends, &got), "hold: ends");
         } else if (how == 2) {
             got = links_hold(p->t, now + (uint64_t)LINKS_JAR_MS * 1000);
+        } else if (how == 6) {
+            // A severed link delivers nothing more, so the wait is over at
+            // once, while the slot still stands to write its SEVER.
+            check(links_policy_sever(p->t) == 1, "hold: the link severed");
+            got = links_hold(p->t, now);
         } else if (how == 5) {
             // The window begins a navigation of its own, then END arrives.
             links_hold_supersede(p->t);
@@ -3749,8 +3776,8 @@ static void jar_hold_cases(void)
         check(links_hold(p->t, now) == LINKS_HOLD_NONE, "hold: a navigation after the answer supersedes nothing");
         links_counts_t counts;
         links_counts(p->t, &counts);
-        check(counts.hold_end == (how == 0) && counts.hold_ended == (how == 1) && counts.hold_late == (how == 2) &&
-                  counts.hold_superseded == (how >= 3),
+        check(counts.hold_end == (how == 0) && counts.hold_ended == (how == 1 || how == 6) &&
+                  counts.hold_late == (how == 2) && counts.hold_superseded == (how >= 3 && how <= 5),
               "hold: counted by its end");
         if (o->down[1] >= 0) close(o->down[1]);
         int64_t by = now_us() + 5000000;
@@ -3816,8 +3843,10 @@ static void jar_policy_cases(void)
     q.t = links_make(&q.env);
     links_token_t t;
     ask = ask_for("https://b.test/", "");
+    ask.opener_policy = 2;
     check(links_open(q.t, &ask, &t) == LINKS_OPENED && pump(&q, until_state, &t, false), "policy: a window");
     Page *c = only_window(&q)->page;
+    check(c->start.navigate.opener_policy == 2, "policy: a start nothing navigated since carries the policy asked");
     jar_set(c, "up=1");
     check(links_policy_sever(c->t) == 1, "policy: the opened window severs its parent");
     links_mirror_t m;
@@ -4095,6 +4124,7 @@ int main(void)
     loopback_case(), handles_closed("loopback");
     sever_case(false), handles_closed("sever by context");
     sever_case(true), handles_closed("sever by cluster");
+    closing_name_case(), handles_closed("closing name");
     close_order_case(40), handles_closed("close order");
     sever_order_case(40), handles_closed("sever order");
     sever_held_case(), handles_closed("sever held");

@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sheets-together: press the button</title>
+<!--
+  A hundred style sheets asked for at once, and a clock that ticks every
+  tenth of a second while they come. The page's own thread is what ticks
+  it, so the longest gap between two ticks is the longest the page heard
+  nothing: no wheel, no key, no click. The gap is judged in layouts of this
+  very page, one of which is timed first, so a slow machine and a fast one
+  are asked the same question. The sheets are made by the script (blob:
+  addresses), so the page runs from a disk.
+-->
+<style>
+body { font: 16px sans-serif; margin: 16px; max-width: 900px; background: #fff; color: #222; }
+h1 { font-size: 24px; margin: 0 0 8px; }
+p { margin: 0 0 8px; }
+button { font: 18px sans-serif; padding: 6px 16px; }
+#all { font-size: 18px; padding: 8px; border: 2px solid #999; }
+#cells { max-width: 900px; }
+.cell { display: inline-block; width: 40px; height: 22px; line-height: 22px; margin: 2px; text-align: center;
+        font-size: 13px; background: #ddd; }
+.row { margin: 0; font-size: 13px; }
+</style>
+
+<h1>A hundred style sheets at once</h1>
+<p><button id="go">Bring the sheets</button></p>
+<p>Press the button <b>once</b>, then roll the mouse wheel while it works.
+The hundred grey squares go <b>green</b>, all of them, and the box says
+<b>PASS</b>. The page scrolls all the while.</p>
+<p>A FAIL is a square left grey, or a page that stops answering the wheel
+for longer than the box's limit while the squares turn.</p>
+<p>Judge it with <code>keep_pages</code> off in <code>yonder.conf</code>:
+with it on, each sheet is written to the disk as it arrives, and that
+writing alone can make the silence too long.</p>
+<p id="all">press the button</p>
+<div id="cells"></div>
+<div id="rows"></div>
+
+<script>
+function el(id) { return document.getElementById(id); }
+var SHEETS = 100, i, html = '';
+for (i = 0; i < SHEETS; i++) html += '<span class="cell" id="c' + i + '">' + (i + 1) + '</span>';
+el('cells').innerHTML = html;
+for (html = '', i = 1; i <= 400; i++)
+    html += '<p class="row r' + i % 40 + '">Line ' + i + ': some <b>words</b> to lay out, and <i>some more</i> of them.</p>';
+el('rows').innerHTML = html;
+
+function sheet(text, came) {
+    var link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = URL.createObjectURL(new Blob([text], { type: 'text/css' }));
+    link.onload = link.onerror = came;
+    document.head.appendChild(link);
+}
+
+// What one layout of this page costs: every line's size changed and read.
+function one_layout() {
+    var began = performance.now();
+    for (var n = 0; n < 4; n++) {
+        el('rows').style.fontSize = n % 2 ? '13px' : '14px';
+        document.body.offsetHeight;
+    }
+    el('rows').style.fontSize = '';
+    document.body.offsetHeight;
+    return (performance.now() - began) / 5;
+}
+
+el('go').onclick = function () {
+    this.disabled = true;
+    var layout = one_layout(), came = 0, longest = 0;
+    el('all').textContent = 'the sheets are coming';
+    setTimeout(function () {
+        var last = performance.now(), began = last;
+        function heard() {
+            var now = performance.now();
+            longest = Math.max(longest, now - last);
+            last = now;
+        }
+        var clock = setInterval(heard, 100);
+        for (var i = 0; i < SHEETS; i++) {
+            var text = '#c' + i + ' { background: #20a040; color: #fff; }';
+            for (var r = 0; r < 40; r++) text += '.r' + r + ' b.w' + i + ' { color: #' + (100 + r) + '; }';
+            sheet(text, function () { if (++came === SHEETS) setTimeout(judge, 300); });
+        }
+        function judge() {
+            heard();
+            clearInterval(clock);
+            var green = 0;
+            for (var i = 0; i < SHEETS; i++)
+                green += getComputedStyle(el('c' + i)).backgroundColor === 'rgb(32, 160, 64)';
+            // Room for the clock's own tenth of a second, the task that asks for the
+            // sheets, and a few layouts as they come in a few batches.
+            var room = 300 + 20 * layout, pass = green === SHEETS && longest <= room;
+            var said = (pass ? 'PASS' : 'FAIL') + ': the longest silence was ' + Math.round(longest) +
+                ' ms (up to ' + Math.round(room) + ' passes); one layout takes ' + layout.toFixed(1) + ' ms; ' +
+                green + ' of ' + SHEETS + ' squares are green; all in ' + Math.round(last - began) + ' ms';
+            el('all').textContent = said;
+            el('all').style.background = pass ? '#c0f0c0' : '#f8c0c0';
+            document.title = 'sheets-together: ' + (pass ? 'PASS' : 'FAIL');
+        }
+    }, 200);
+};
+</script>

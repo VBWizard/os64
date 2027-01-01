@@ -2,7 +2,7 @@
 // the sanitizers: a file read or fetched, judged by its signature, made a
 // plain SFNT or refused with its reason, and every byte let go. The fetch
 // and the file read are stubbed: the cases say what each one answers.
-// Usage: test_webfont_host FONT.ttf FONT.woff
+// Usage: test_webfont_host FONT.ttf FONT.woff FONT.woff2
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -13,6 +13,13 @@
 #include "local_read.h"
 #include "webfont.h"
 #include "os64/slurp.h"
+
+const os64_font_backend_t *os64_freetype_real_backend_v1(void);
+static const os64_font_backend_t *override;
+const os64_font_backend_t *os64_freetype_backend_v1(void)
+{
+    return override ? override : os64_freetype_real_backend_v1();
+}
 
 static int failures, checks;
 #define CHECK(x, what) do { checks++; if (!(x)) { failures++; fprintf(stderr, "FAIL %s: %s\n", what, #x); } } while (0)
@@ -121,7 +128,7 @@ bool way_fetch_whole(way_hooks_t *hooks, const char *url, os64_fetch_options_t *
 {
     (void)hooks;
     (void)url;
-    (void)opt;
+    CHECK(opt->accept && strstr(opt->accept, "font/woff2"), "WOFF2 advertised");
     memset(out, 0, sizeof(*out));
     if (fetch_fails || served_len > cap) {
         out->fetch = OS64_FETCH_REQUEST_FAILED;
@@ -172,6 +179,8 @@ static void run(const char *what, const char *url, bool ok, const char *why, yon
         if (why != NULL && strcmp(f->why, why) != 0)
             fprintf(stderr, "  %s: why \"%s\"\n", what, f->why);
         CHECK(!ok || f->container == container, what);
+        if (ok && container == YONDER_FONT_WOFF2)
+            CHECK(f->sfnt && f->len > 12 && !memcmp(f->sfnt, "\0\1\0\0", 4), "worker handed off an SFNT");
         if (sfnt != NULL)
             CHECK(f->len == sfnt_len && memcmp(f->sfnt, sfnt, sfnt_len) == 0, what);
         CHECK(ok == (f->sfnt != NULL), what);
@@ -182,11 +191,12 @@ static void run(const char *what, const char *url, bool ok, const char *why, yon
 
 int main(int argc, char **argv)
 {
-    if (argc != 3)
+    if (argc != 4)
         return 2;
-    size_t ttf_len, woff_len;
+    size_t ttf_len, woff_len, w2_len;
     uint8_t *ttf = slurp(argv[1], &ttf_len), *woff = slurp(argv[2], &woff_len);
-    if (ttf == NULL || woff == NULL)
+    uint8_t *w2 = slurp(argv[3], &w2_len);
+    if (ttf == NULL || woff == NULL || w2 == NULL)
         return 2;
     char file[4096];
     snprintf(file, sizeof(file), "file://%s", argv[1]);
@@ -224,9 +234,19 @@ int main(int argc, char **argv)
     broken[14] = 1;                 // reserved, which must be zero
     served = broken, served_len = sizeof(broken);
     run("a broken WOFF", "https://fonts.test/b.woff", false, "a broken WOFF (malformed container)", 0, NULL, 0);
+    served = w2, served_len = w2_len;
+    run("transformed WOFF2", "https://fonts.test/no-extension", true, NULL, YONDER_FONT_WOFF2, NULL, 0);
+    os64_font_backend_t old = *os64_freetype_real_backend_v1();
+    override = &old;
+    old.struct_size = offsetof(os64_font_backend_t, unwrap_woff2);
+    run("short table", "https://fonts.test/a.woff2", false, "unsupported WOFF2", 0, NULL, 0);
+    old.struct_size = sizeof(old);
+    old.unwrap_woff2 = NULL;
+    run("missing operation", "https://fonts.test/a.woff2", false, "unsupported WOFF2", 0, NULL, 0);
+    override = NULL;
     static const uint8_t woff2[] = {'w', 'O', 'F', '2', 0, 1, 0, 0};
     served = woff2, served_len = sizeof(woff2);
-    run("a WOFF2", "https://fonts.test/a.woff2", false, "a WOFF2, not read yet", 0, NULL, 0);
+    run("a WOFF2", "https://fonts.test/a.woff2", false, "a broken WOFF2", 0, NULL, 0);
     static const uint8_t html[] = "<!doctype html><title>404</title>";
     served = html, served_len = sizeof(html) - 1;
     run("not a font", "https://fonts.test/a.ttf", false, "not a font", 0, NULL, 0);
@@ -261,6 +281,7 @@ int main(int argc, char **argv)
     }
     free(ttf);
     free(woff);
+    free(w2);
     printf("webfont: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

@@ -93,13 +93,12 @@ mutants = [
      '            fired |= os64_dom_handler_bit("focusin")',
      '        if (true)\n'
      '            fired |= os64_dom_handler_bit("focusin")', CASES),
-    # EQUIVALENT, expected MISSED: member_end and retire set a binding's dom
-    # to NULL in the same call that marks it dead, so the dom test answers
-    # for a dead one too; the dead test stays so the answer never depends
-    # on that.
+    # A dead binding has no answer, rather than the answer that nothing has
+    # the focus. (Its dom is NULL by then, member_end and retire setting both
+    # at once, so either test alone refuses it and the break lets it by both.)
     ('focused-of-a-dead-binding', SCRIPTS,
      '    *focused = NULL;\n    if (s == NULL || s->dead || s->dom == NULL)\n        return false;',
-     '    *focused = NULL;\n    if (s == NULL || s->dom == NULL)\n        return false;', CASES),
+     '    *focused = NULL;\n    if (s == NULL || (!s->dead && s->dom == NULL))\n        return false;', CASES),
     ('commit-not-offered', SCRIPTS,
      '    options->commit = s->options.commit != NULL ? commit : NULL;',
      '    options->commit = ((void)commit, NULL);', CASES),

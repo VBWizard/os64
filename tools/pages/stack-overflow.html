@@ -5,17 +5,23 @@ body { font-family: sans-serif; margin: 24px; max-width: 800px; color: #222; bac
 .row { margin: 8px 0; padding: 8px 12px; border: 1px solid #bbb; background: #eee }
 .good { background: #d8f0d8 } .bad { background: #f6d0d0 }
 .row small { display: block; color: #444; margin-top: 3px }
+#total small { display: block; font-weight: normal; font-size: 15px; margin-top: 6px }
 #total { font-weight: bold; font-size: 20px; margin: 14px 0; padding: 10px 12px; border: 2px solid #446 }
 </style></head><body>
 <h1>Running out of stack</h1>
 <p>Each line below runs a script that calls itself, or nests its brackets,
 until there is no stack left. The browser has to stop it with an error a page
 can catch, called a <b>RangeError</b>, and carry on.</p>
-<p><b>What to do:</b> wait five seconds. The box below says <b>PASS</b> and
+<p><b>What to do:</b> wait until the box below stops saying Working: a few
+seconds, or up to a few minutes on a slow machine. It says <b>PASS</b> and
 every line is green. Then press Reload: the same again. A red line got another
 kind of error, or none. If the page stops answering or closes, that is a
 failure too. The bar at the bottom of the window names one script that failed
-with this error: that one is on purpose, and nobody catches it.</p>
+with this error: that one is on purpose, and nobody catches it. To see the worker's
+lines too, open this page from a server: run <code>tools/pages_serve.py</code>
+on another machine and go to
+<code>http://that-machine:8731/stack-overflow.html</code>. Opened from this
+machine's disk, the page runs its own lines alone and says so.</p>
 <div id="total">Working...</div>
 <div id="rows"></div>
 <script>
@@ -50,7 +56,24 @@ function ask() {
         return { name: one[0], want: one[2], kind: kind, says: String(says).slice(0, 80) };
     });
 }
-var ROWS = cases().length * 2 + 3, seen = 0, good = 0;
+// The page's own lines are each case's and the two its timer writes; a
+// worker's are each case's and the one it answers afterwards.
+var OWN = cases().length + 2, ROWS = OWN + cases().length + 1, seen = 0, good = 0, alone = 0;
+// The total is given when every line is in, or when a minute has gone by with
+// no new one.
+function finish() {
+    var total = document.getElementById("total"), pass = good === ROWS && seen === ROWS;
+    clearTimeout(late);
+    total.textContent = (pass ? "PASS" : "FAIL") + ": " + good + " of " + ROWS + (alone ? " lines, the page's own" : " lines");
+    total.className = pass ? "good" : "bad";
+    if (!alone) return;
+    var why = document.createElement("small");
+    why.textContent = "The " + alone + " lines of a worker did not run. This page was opened from the disk, and a page " +
+        "from the disk may not start a worker. To see them, run tools/pages_serve.py on another machine and open " +
+        "http://that-machine:8731/stack-overflow.html here.";
+    total.appendChild(why);
+}
+var late = setTimeout(finish, 60000);
 function row(name, right, says) {
     var box = document.createElement("div"), small = document.createElement("small");
     box.className = "row " + (right ? "good" : "bad");
@@ -60,6 +83,9 @@ function row(name, right, says) {
     document.getElementById("rows").appendChild(box);
     seen++;
     if (right) good++;
+    if (seen === ROWS) { finish(); return; }
+    clearTimeout(late);
+    late = setTimeout(finish, 60000);
 }
 function rows(where, answers) {
     answers.forEach(function (one) {
@@ -73,23 +99,34 @@ rows("This page: ", ask());
 
 var text = cases + "\n" + ask + "\npostMessage(ask());\n" +
     "onmessage = function (event) { postMessage('still here: ' + event.data); };";
-var worker = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));
-worker.onmessage = function (event) {
-    if (typeof event.data === "string") {
-        row("The worker answers afterwards", event.data === "still here: hello", event.data);
-        return;
-    }
-    rows("A worker: ", event.data);
-    worker.postMessage("hello");
-};
+// A page opened from the disk may not start a worker: the lines a worker would
+// have written are taken out of the count, and the total says so. A page from
+// a server may, so a refusal there is a red line.
+function refused(error) {
+    if (location.protocol === "file:") {
+        alone = ROWS - OWN;
+        ROWS = OWN;
+    } else
+        row("A worker starts", false, "got " + error.name + ": " + error.message);
+}
+try {
+    var worker = new Worker(URL.createObjectURL(new Blob([text], { type: "text/javascript" })));
+    worker.onmessage = function (event) {
+        if (typeof event.data === "string") {
+            row("The worker answers afterwards", event.data === "still here: hello", event.data);
+            return;
+        }
+        rows("A worker: ", event.data);
+        worker.postMessage("hello");
+    };
+} catch (error) {
+    refused(error);
+}
 setTimeout(function loose() { loose(); }, 0);
 setTimeout(function () {
     row("One that nobody caught reaches the page's error listener",
         heard instanceof RangeError, heard === null ? "heard nothing" : "heard " + heard);
     row("The page still runs its timers and draws", true, "this line is written by a timer");
-    var total = document.getElementById("total"), pass = good === ROWS && seen === ROWS;
-    total.textContent = (pass ? "PASS" : "FAIL") + ": " + good + " of " + ROWS + " lines";
-    total.className = pass ? "good" : "bad";
 }, 4000);
 </script>
 </body></html>

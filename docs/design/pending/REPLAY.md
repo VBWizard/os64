@@ -391,7 +391,10 @@ picture's format), `picture-fetch`, `font-fetch`. A replay record names
 them on `REPLAY not reproduced:` and a reader refuses any other word
 there. `MISSING picture-scheme`, `FAILED picture` for a refused or
 never-asked address, and `MISSING font` are decided without a fetch and
-are compared. A line the page's input produced on the machine that kept
+are compared. A sheet that failed where the page was kept fails in its
+replay too, so its `FAILED sheet` line is compared, by its address: the
+index keeps no reason, and the line's is `it failed where the page was
+kept`. A line the page's input produced on the machine that kept
 it (a click handler's `FAILED`, an event's `MISSING`) is not reproduced,
 since a replay dispatches no input; the diff compares two replays of one
 corpus with each other and never a kept record with its replay, so both

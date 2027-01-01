@@ -605,7 +605,7 @@ can change unnoticed:
    (Animation's `finished` and `ready`).
 9. **Setters that Chrome has and yonder lacks**: `Animation.timeline`, Document's
    `fullscreen`, `fullscreenEnabled` and `fullscreenElement`
-   ([LegacyLenientSetter]), `StyleSheet.disabled`. **Setters yonder has
+   ([LegacyLenientSetter]). **Setters yonder has
    and Chrome lacks**: `HTMLSelectElement.type`, `HTMLTextAreaElement.type`
    (readonly in HTML).
 10. **The mixin reflections' brand check is "an element"**, not the

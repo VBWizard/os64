@@ -1120,6 +1120,10 @@ struct os64_dom {
     size_t nowned, owned_cap;
     DMutationConsumer sheet_watch;
     bool sheet_watching;
+    /* The links whose `disabled` was taken off, each with the document's
+     * version when it last was (rules.c, d_link_changed). */
+    struct DLinkEnabled { const os64_html_node_t *node; uint64_t version; } *links_enabled;
+    size_t nlinks_enabled, links_enabled_cap;
     /* Constraint validation (validity.c): ValidityState's prototype; the
      * RegExp constructor and RegExp.prototype.exec, taken before any page
      * ran, which judge a control's pattern; the native function a person's
@@ -4613,10 +4617,14 @@ void d_sheet_root_touch(os64_dom_t *dom, const os64_html_node_t *root);
  *   the sheet put there and its element marked; `owner` is the binding
  *   whose listener hears the element.
  * - d_sheet_detached: whether the sheet's element's sheet was made again.
+ * - d_sheet_disabled / d_sheet_set_disabled: the sheet's disabled flag,
+ *   and setting it: 0, or -1 with an exception pending and the flag as it
+ *   was; the trees the sheet styles are touched when it moved.
  * - d_sheet_rules_reset: replace and replaceSync's: every rule out.
  * - d_sheet_rules_joined: false when no script changed the sheet's rules;
  *   true when one did, with their texts joined for the host, or NULL and
  *   0 when they cannot be joined (never the text it had before).
+ * - d_link_changed: the listener's, for os64_dom_link_enabled.
  * - d_sheet_class_mark: CSSStyleSheet's class mark.
  * - d_rule_*: a style rule's declarations as rule.style's store (style.c)
  *   reads and writes them, the reading it is read with, and the rule's
@@ -4628,8 +4636,11 @@ struct DSheetRules *d_sheet_rules_make(os64_dom_t *dom, const os64_html_node_t *
 bool d_sheet_owned_room(os64_dom_t *owner);
 void d_sheet_own(os64_dom_t *owner, DValue *sheet, const os64_html_node_t *node);
 bool d_sheet_detached(const DValue *sheet);
+bool d_sheet_disabled(const DValue *sheet);
+int d_sheet_set_disabled(JSContext *ctx, DValue *sheet, bool disabled);
 void d_sheet_rules_reset(os64_dom_t *dom, DValue *sheet);
 bool d_sheet_rules_joined(DValue *sheet, const char **text, size_t *len);
+void d_link_changed(os64_dom_t *dom, const os64_html_change_t *change);
 void d_sheet_class_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark);
 void d_rule_declarations(const struct DRule *rule, const char **text, size_t *len);
 bool d_rule_quirks(const struct DRule *rule);

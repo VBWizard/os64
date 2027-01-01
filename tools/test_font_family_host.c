@@ -129,6 +129,14 @@ static void hinting(void)
           v.identity==normal_id);
     CHECK(os64_font_family_open_hinted(cache,&list,false,false,64,(os64_font_hint_t)2,&v)==
           OS64_FONT_BAD_ARGUMENT && !v.fonts && !v.font_count);
+    /* One that is no hinting is refused before the cache is touched: a full
+     * cache puts out no entry for it, its oldest here the unhinted one. */
+    for (uint32_t size=65;size<65+OS64_FONT_FAMILY_CACHE_MAX-2;++size)
+        CHECK(!os64_font_family_open(cache,&list,false,false,size,&v));
+    CHECK(os64_font_family_open_hinted(cache,&list,false,false,64,(os64_font_hint_t)2,&v)==
+          OS64_FONT_BAD_ARGUMENT);
+    CHECK(!os64_font_family_open_hinted(cache,&list,false,false,64,OS64_FONT_HINT_NONE,&v) &&
+          v.identity==none_id);
     os64_font_family_cache_destroy(cache);
     CHECK(!os64_text_destroy(text)); CHECK(!live);
 }

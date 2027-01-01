@@ -1,0 +1,26 @@
+From 504159f2735e26d36f1f87e600d245e1f559f9de Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Behdad=20Esfahbod=20=28=D8=A8=D9=87=D8=AF=D8=A7=D8=AF=20?=
+ =?UTF-8?q?=D8=A7=D8=B3=D9=81=D9=87=D8=A8=D8=AF=29?= <behdad@behdad.org>
+Date: Wed, 18 Nov 2026 22:38:43 -0600
+Subject: [PATCH] * src/truetype/ttgxvar.c (ft_var_load_gvar): Fix memory leak.
+
+If the allocation of `tuplescalars` fails, `tuplecoords` was left in
+place, to be overwritten and leaked by the next call.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/truetype/ttgxvar.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/truetype/ttgxvar.c b/src/truetype/ttgxvar.c
+index 28c94bf..f76e00e 100644
+--- a/src/truetype/ttgxvar.c
++++ b/src/truetype/ttgxvar.c
+@@ -2183,6 +2183,7 @@
+ 
+   Fail:
+     FT_FREE( blend->glyphoffsets );
++    FT_FREE( blend->tuplecoords );
+     blend->gv_glyphcnt = 0;
+     goto Exit;
+   }

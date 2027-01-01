@@ -1589,6 +1589,17 @@ static void wo_port_cases(void)
     os64_dom_lanes_settle(wo.windows[1].dom);
     check(owed >= 1 && os64_dom_lanes_owed(wo.windows[1].dom) == owed && wo.port_closes == closes_before,
           "window ports: a close the link answers FULL stays owed");
+    /* Meanwhile the other side, which has not heard, posts a port on it:
+     * the message goes nowhere, so the host is told it was dropped and
+     * closes the lane it names. */
+    closed_back = wo.closed_back;
+    unsigned dropped = wo.port_dropped;
+    wo_run(0, "q.postMessage('nobody here',[new MessageChannel().port2]);", "window ports: a post to an end closed untold");
+    check(wo_step(NULL, &answer) == OS64_DOM_ARRIVAL_MESSAGE && answer == OS64_DOM_PORT_DROPPED &&
+          wo.port_dropped == dropped + 1 && wo.closed_back == closed_back + 1,
+          "window ports: a message for a port with no partner is dropped, the lane it carries closed");
+    wo_step(NULL, NULL);
+    port_posts = wo.port_posts;
     wo.close_full = false;
     os64_dom_lanes_settle(wo.windows[1].dom);
     check(os64_dom_lanes_owed(wo.windows[1].dom) == 0 && wo.port_closes == closes_before + owed,
@@ -1629,6 +1640,10 @@ static void wo_port_cases(void)
     wrong.pack = again;
     check(os64_dom_window_message(wo.windows[1].dom, wo_token(0), &wrong, &refusal, &out) == OS64_DOM_ARRIVAL_ERROR &&
           refusal.lane, "window ports: a lane already live breaks the link");
+    /* A port's message is held to the same rule: the first port's lane,
+     * live at both ends, brings a pack naming a lane of the wrong bit. */
+    check(os64_dom_port_message(wo.windows[1].dom, wo_token(0), 2, 0, odd, sizeof(odd) - 1, NULL, &out) ==
+          OS64_DOM_PORT_BROKEN, "window ports: a port's message that breaks a lane's rule breaks the link");
     check(os64_dom_pack_lanes(odd, sizeof(odd) - 1, 0, wo_close_back, &(WoBack){0}) == OS64_DOM_PACK_LANES_RULE &&
           os64_dom_pack_lanes(again, sizeof(again) - 1, 0, wo_lane_count, &(unsigned){0}) == OS64_DOM_PACK_LANES_OK,
           "window ports: the slot scan reads the same rule");
@@ -1671,6 +1686,25 @@ static void wo_port_departure_cases(void)
     check(os64_dom_lanes_live(wo.windows[0].dom, wo_token(0)) == 0, "port departure: the other side's lanes end");
     wo_close_standalone();
     check(dom_settled(), "port departure: teardown returns every allocation");
+}
+
+/* A port whose partner closed before it was sent: nothing here will post
+ * on its lane, so the lane's close is owed as soon as the post is taken,
+ * and the other window's port ends. */
+static void wo_port_partnerless_cases(void)
+{
+    wo_port_setup();
+    wo_run(0, "const c=new MessageChannel();c.port1.close();w.postMessage('alone','*',[c.port2]);",
+           "port alone: a port with no partner is sent");
+    check(os64_dom_lanes_owed(wo.windows[0].dom) == 1 && wo.port_closes == 0,
+          "port alone: its lane's close is owed at once");
+    wo_pump();
+    wo_run(1, "assert(ports.alone instanceof MessagePort,'the port arrived');", "port alone: it arrives");
+    check(wo.port_closes == 1 && os64_dom_lanes_live(wo.windows[0].dom, wo_token(0)) == 0 &&
+          os64_dom_lanes_live(wo.windows[1].dom, wo_token(0)) == 0,
+          "port alone: the close is told and the lane is over at both ends");
+    wo_close_standalone();
+    check(dom_settled(), "port alone: teardown returns every allocation");
 }
 
 /* A drained window whose first listed port is held only by its far
@@ -1763,15 +1797,16 @@ static void wo_port_frame_cases(void)
                  "u.onmessage=m=>topgot.push(m.data);return;}frames[0].postMessage('moved','*',[...e.ports]);};",
                  "port frame: the top hands what arrives to its frame");
     wo_realm_run(frame.realm,
-                 "globalThis.fgot=[];onmessage=e=>{const p=e.ports[0];globalThis.fd=e.ports[1];"
+                 "globalThis.fgot=[];onmessage=e=>{const p=e.ports[0];globalThis.fd=e.ports[1];globalThis.fe=e.ports[2];"
                  "p.onmessage=m=>{fgot.push(m.data);p.postMessage('from the frame');};};",
                  "port frame: the frame answers on the port");
     wo_run(0, "globalThis.c=new MessageChannel();c.port1.onmessage=e=>heard.push(e.data);"
-              "globalThis.d=new MessageChannel();w.postMessage('take','*',[c.port2,d.port2]);",
-           "port frame: two ports to the opened window");
+              "globalThis.d=new MessageChannel();globalThis.e=new MessageChannel();"
+              "w.postMessage('take','*',[c.port2,d.port2,e.port2]);",
+           "port frame: three ports to the opened window");
     wo_pump_frame(frame.binding);
-    check(os64_dom_lanes_live(top, wo_token(0)) == 2 && os64_dom_lanes_live(frame.binding, wo_token(0)) == 2,
-          "port frame: two lanes, the cluster's, seen from the top and the frame");
+    check(os64_dom_lanes_live(top, wo_token(0)) == 3 && os64_dom_lanes_live(frame.binding, wo_token(0)) == 3,
+          "port frame: three lanes, the cluster's, seen from the top and the frame");
     wo_run(0, "c.port1.postMessage('to the frame');", "port frame: the opener posts");
     wo_pump_frame(frame.binding);
     wo_realm_run(frame.realm, "assert(fgot.length===1&&fgot[0]==='to the frame','the frame heard it');",
@@ -1779,15 +1814,17 @@ static void wo_port_frame_cases(void)
     wo_run(0, "assert(heard.length===1&&heard[0]==='from the frame','heard the frame');",
            "port frame: the opener heard the frame");
     /* The frame sends the second port on to its parent and departs before
-     * the parent's task runs: a PORT arriving meanwhile goes on the port's
-     * own list, and the parent's port hears it once it lands. */
+     * the parent's task runs, still holding the other two: each of those
+     * owes its lane's close, and a PORT arriving for the one in flight
+     * goes on the port's own list, which the parent's port hears once it
+     * lands. */
     wo_realm_run(frame.realm, "parent.postMessage('up','*',[fd]);fd=null;", "port frame: the frame ships a port up");
     unsigned port_closes = wo.port_closes;
     check(os64_dom_context_discard(c1, os64_dom_context_generation(c1), true, &out) == OS64_JS_OK,
           "port frame: the frame's context is discarded");
-    check(os64_dom_lanes_live(top, wo_token(0)) == 2, "port frame: the lanes live until the document departs");
+    check(os64_dom_lanes_live(top, wo_token(0)) == 3, "port frame: the lanes live until the document departs");
     check(os64_dom_depart_finish(frame.binding, &out) == OS64_JS_OK, "port frame: the frame's document departs");
-    check(os64_dom_lanes_owed(top) == 1, "port frame: the lane of the port it held is owed; the shipped one is not");
+    check(os64_dom_lanes_owed(top) == 2, "port frame: the lane of each port it held is owed; the shipped one's is not");
     wo_run(0, "d.port1.postMessage('in between');", "port frame: a post while the shipped port is in flight");
     os64_dom_port_arrival_t answer = OS64_DOM_PORT_NO_LANE;
     while (wo.queued) wo_step(NULL, &answer);
@@ -1795,9 +1832,9 @@ static void wo_port_frame_cases(void)
     wo_pump();
     wo_realm_run(realm, "assert(JSON.stringify(topgot)==='[\"in between\"]','the parent heard it: '+JSON.stringify(topgot));",
                  "port frame: the parent's port hears it once it lands");
-    check(wo.port_closes == port_closes + 1 && os64_dom_lanes_live(top, wo_token(0)) == 1 &&
+    check(wo.port_closes == port_closes + 2 && os64_dom_lanes_live(top, wo_token(0)) == 1 &&
           os64_dom_lanes_live(wo.windows[0].dom, wo_token(0)) == 1,
-          "port frame: the frame's document going closes its own lane, told once; the shipped port's lives on");
+          "port frame: the frame's document going closes its own lanes, each told once; the shipped port's lives on");
 
     wo_drop_queue();
     os64_dom_drain(wo.windows[0].dom);
@@ -1818,7 +1855,8 @@ static void wo_port_frame_cases(void)
 static void wo_port_bound_cases(void)
 {
     wo_port_setup();
-    wo_run(0, "const many=[];for(let i=0;i<64;i++)many.push(new MessageChannel().port2);"
+    wo_run(0, "globalThis.first=new MessageChannel();const many=[first.port2];"
+              "for(let i=1;i<64;i++)many.push(new MessageChannel().port2);"
               "w.postMessage('many','*',many);assert(lanes(0)===64,'64 lanes');"
               "const one=new MessageChannel();globalThis.ol=[];one.port2.onmessage=e=>ol.push(e.data);"
               "throws('DataCloneError',()=>w.postMessage('one','*',[one.port2]));"
@@ -1838,6 +1876,16 @@ static void wo_port_bound_cases(void)
     wo_settle();
     check(wo.port_closes == port_closes + 1 && os64_dom_lanes_live(wo.windows[1].dom, wo_token(0)) == 64,
           "port bound: and its lane is closed at once");
+    /* A lane whose close is only waiting for room on the link is over for
+     * this side, and gives its place up at once. */
+    wo.close_full = true;
+    wo_run(0, "first.port1.close();", "port bound: one of them closed");
+    wo_settle();
+    check(os64_dom_lanes_owed(wo.windows[0].dom) == 1, "port bound: its close cannot be told yet");
+    wo_run(0, "w.postMessage('in its place','*',[new MessageChannel().port2]);assert(lanes(0)===64,'64 again');",
+           "port bound: another port takes its place meanwhile");
+    wo.close_full = false;
+    wo_pump();
     wo_close_standalone();
     check(dom_settled(), "port bound: teardown returns every allocation");
 }
@@ -1871,6 +1919,24 @@ static void wo_port_relay_cases(void)
     wo_pump();
     check(wo.port_relayed == 2 && wo.port_dropped == 1 && wo.closed_back == closed_back + 1,
           "port relay: a message carrying a port is dropped, its lane closed");
+    /* The next link full: the message is lost, and the host is told why. */
+    wo_run(0, "for(let i=0;i<3;i++)c.port1.postMessage(i);", "port relay: three more");
+    wo.cap = 2;
+    os64_dom_port_arrival_t answer;
+    wo_step(NULL, &answer);
+    check(answer == OS64_DOM_PORT_DROPPED && wo.port_full == 1 && wo.port_relayed == 2,
+          "port relay: a message the next link has no room for is dropped, and said to be for that");
+    wo.cap = 100;
+    wo_pump();
+    check(wo.port_relayed == 4 && wo.port_full == 1, "port relay: the ones after it go through");
+    /* The window between goes: neither end of what it relayed has a port
+     * here to close, and each link is told its lane is over. */
+    unsigned port_closes = wo.port_closes;
+    os64_dom_drain(wo.windows[1].dom);
+    check(wo.port_closes == port_closes + 2, "port relay: a drained relay tells both links");
+    while (wo.queued) wo_step(NULL, NULL);
+    check(os64_dom_lanes_live(wo.windows[0].dom, wo_token(0)) == 0 &&
+          os64_dom_lanes_live(wo.windows[2].dom, wo_token(1)) == 0, "port relay: both ends are over");
     wo_close_standalone();
     check(dom_settled(), "port relay: teardown returns every allocation");
 }
@@ -1916,6 +1982,7 @@ static void dom_window_open_cases(void)
     wo_opened_cases();
     wo_port_cases();
     wo_port_departure_cases();
+    wo_port_partnerless_cases();
     wo_port_drain_chain_cases();
     wo_port_frame_cases();
     wo_port_bound_cases();

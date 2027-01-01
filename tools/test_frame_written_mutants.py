@@ -197,7 +197,7 @@ mutants = [
      '    if (r == OS64_HTML_SCRIPT && (l->stopped || l->inside))\n        return OS64_HTML_OK;\n', '', WRITTEN),
     ('end-holds-for-frames-and-style', YONDER,
      '!frame_load_ready(c, now) || frame_written_holds(c->way.doc)) {',
-     '!frame_load_ready(c, now)) {', WRITTEN),
+     '!frame_load_ready(c, now) || (false && frame_written_holds(c->way.doc))) {', WRITTEN),
     ('end-element-load-muted-in-yonder', YONDER,
      '    out->element = c->frame_load_muted ? NULL : c->frame;',
      '    out->element = c->frame;', WRITTEN),

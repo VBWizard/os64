@@ -57,7 +57,7 @@ mutants = [
      '                    uint64_t wa = (right - left) * wy * 255u;'),
     ('the-reduction-weighs-rows-alike', SCALE,
      '            uint64_t wy = bottom - top;',
-     '            uint64_t wy = dh;'),
+     '            uint64_t wy = ((void)(bottom - top), dh);'),
     ('the-reduction-truncates', SCALE,
      '                                   (uint32_t)((s[1] + a / 2) / a) << 16 |',
      '                                   (uint32_t)(s[1] / a) << 16 |'),
