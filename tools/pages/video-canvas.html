@@ -71,7 +71,7 @@ var v2 = $('v2'), x2 = $('c2').getContext('2d'), jumps = 0;
 function still() {
   createImageBitmap(v2, {imageOrientation: 'flipY'}).then(function (b) {
     x2.drawImage(b, 0, 0, 280, 158);
-    say(2, b.width === 854 && b.height === 480, 'copied at ' + v2.currentTime.toFixed(1) + ' seconds, ' + b.width + ' by ' + b.height);
+    say(2, b.width > 280 && b.width === v2.videoWidth && b.height === v2.videoHeight, 'copied at ' + v2.currentTime.toFixed(1) + ' seconds, ' + b.width + ' by ' + b.height);
     b.close();
   }).catch(function (e) { say(2, false, e.name + ': ' + e.message); });
 }
