@@ -30,12 +30,14 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 PLAYER = 'userland/libmedia/media_player.c'
 DOM = 'userland/libdom/media.c'
+REPORT = 'userland/libdom/report.c'
 CANVAS = 'userland/libdom/canvas_image.c'
 BITMAP = 'userland/libdom/image_bitmap.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 SESSION = 'userland/apps/yonder/media.c'
 IN_DOM = 'python3 tools/test_dom_host_parallel.py --jobs 2 --only video-picture'
-CASES = {PLAYER: 'STILLS=1 bash tools/test_media_player_fed_host.sh', DOM: IN_DOM, CANVAS: IN_DOM, BITMAP: IN_DOM,
+CASES = {PLAYER: 'STILLS=1 bash tools/test_media_player_fed_host.sh', DOM: IN_DOM, REPORT: IN_DOM,
+         CANVAS: IN_DOM, BITMAP: IN_DOM,
          YONDER: 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=video-picture bash tools/test_yonder_scripts_host.sh',
          SESSION: 'bash tools/test_yonder_media_threads_host.sh'}
 
@@ -57,6 +59,8 @@ mutants = [
      'p->shown == NULL) {\n            os64_lock_release'),
     ('last-picture-dropped', PLAYER, '            p->last_unasked = e.handle;', '            frame_retire(p, e.handle, c);\n'
      '            p->last_unasked = NULL;'),
+    ('size-told-since-forgotten', PLAYER,
+     '        if (p->pic_w != 0 && (p->shown->w != p->pic_w || p->shown->h != p->pic_h)) {', '        if (false) {'),
     # libdom: which element lends, what is kept, charged, told and let go.
     ('failed-element-lends', DOM, 'm->dormant || m->error != 0 || m->ready < R_METADATA',
      'm->dormant || m->ready < R_METADATA'),
@@ -70,6 +74,8 @@ mutants = [
     ('kept-for-good', DOM, '    } else if (now >= m->still->asked_ms + STILL_KEPT_MS) {', '    } else if (now == UINT64_MAX) {'),
     ('asked-for-good', DOM, '        m->still->asked = false;\n', ''),
     ('parked-while-copied', DOM, ' || m->seeking || m->still != NULL)', ' || m->seeking)'),
+    ('asked-again-in-a-task', DOM, '    if (m->still->task != *d_tasks(dom)) {', '    if (true) {'),
+    ('one-picture-for-every-task', REPORT, '    ++*d_tasks(dom);\n', ''),
     ('converter-not-let-go', DOM,
      '        if (m->session != NULL && dom->media_provider.still_rest != NULL)\n'
      '            dom->media_provider.still_rest(dom->media_provider.opaque, m->session);\n', ''),

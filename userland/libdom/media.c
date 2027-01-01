@@ -79,15 +79,18 @@ enum { CLOCKED_TIMEUPDATE = 1, CLOCKED_PROGRESS = 2 };
 
 /* A STILL: a video's picture kept between the canvas calls that take it, so
  * a page that copies a playing video each frame allocates nothing and a
- * picture drawn twice is converted once. One block, charged to the page's
- * canvas bytes, this at its head and the pixels at its next 64-byte line;
- * it goes with the session, when the video changes size, and at the first
- * media turn STILL_KEPT_MS after the last ask. While it is there the
- * element is not parked (park_effect): a page that copies a video it never
- * put in the document has the last picture when the video ends. */
+ * picture drawn twice is converted once. The host lends one picture a task,
+ * so a script that copies a video in parts has the parts of one picture.
+ * One block, charged to the page's canvas bytes, this at its head and the
+ * pixels at its next 64-byte line; it goes with the session, when the video
+ * changes size, and at the first media turn STILL_KEPT_MS after the last
+ * ask. While it is there the element is not parked (park_effect): a page
+ * that copies a video it never put in the document has the last picture
+ * when the video ends. */
 typedef struct {
     os64_dom_media_still_t lent;    /* `pixels` lies in this block */
     uint64_t asked_ms;              /* when it was made, then the media turn that found it asked for */
+    uint64_t task;                  /* d_tasks when the host last lent it; UINT64_MAX before it has */
     bool asked;                     /* since that turn: an ask, one a frame, reads no clock */
 } DMediaStill;
 #define STILL_KEPT_MS 5000
@@ -1868,7 +1871,8 @@ static const char *still_make(os64_dom_t *dom, DMediaElement *m)
         return status == OS64_GEOMETRY_LIMIT ? "over the page's canvas memory" : "no memory for it";
     m->still = block;
     uintptr_t pixels = ((uintptr_t)block + sizeof(DMediaStill) + STILL_ALIGN - 1) & ~(uintptr_t)(STILL_ALIGN - 1);
-    *m->still = (DMediaStill){.lent = {(uint32_t *)pixels, w, h, 0, false}, .asked_ms = d_host_now_ms(dom)};
+    *m->still = (DMediaStill){.lent = {(uint32_t *)pixels, w, h, 0, false}, .asked_ms = d_host_now_ms(dom),
+                              .task = UINT64_MAX};
     return NULL;
 }
 
@@ -1886,9 +1890,12 @@ static os64_dom_image_status_t still_lend(os64_dom_t *dom, DMediaElement *m, os6
     }
     os64_dom_media_still_t *lent = &m->still->lent;
     m->still->asked = true;
-    os64_dom_media_still_answer_t answer = host->still(host->opaque, m->session, lent);
-    if (answer == OS64_DOM_MEDIA_STILL_REFUSED) return still_refused(dom, m, "no memory to convert it");
-    if (answer != OS64_DOM_MEDIA_STILL_READY) return OS64_DOM_IMAGE_PENDING;
+    if (m->still->task != *d_tasks(dom)) {
+        os64_dom_media_still_answer_t answer = host->still(host->opaque, m->session, lent);
+        if (answer == OS64_DOM_MEDIA_STILL_REFUSED) return still_refused(dom, m, "no memory to convert it");
+        if (answer != OS64_DOM_MEDIA_STILL_READY) return OS64_DOM_IMAGE_PENDING;
+        m->still->task = *d_tasks(dom);
+    }
     size_t stride = (size_t)lent->width * 4;
     view->surface = (draw2d_surface_t){lent->pixels, lent->width, lent->height, stride, stride * lent->height,
                                        DRAW2D_ARGB8_PREMULTIPLIED};

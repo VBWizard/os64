@@ -47,9 +47,8 @@
 #define SHOWN_VIEWS 2                     // os64_media_player_shown's pins held at once, at most
 // The ready ones, the one shown, one being converted, one reconverted, and
 // one for each view `shown` may hold (a pinned frame retired is not free
-// until it is given back). `last_unasked` leaves the ready queue to be it;
-// with the loop turned on since, the queue can fill beside it, one frame
-// fewer then to convert into until the next pick or retire. Frames are
+// until it is given back). `last_unasked` leaves the ready queue for good
+// empty: no picture follows it but a seek's, which retires it. Frames are
 // allocated at first use.
 #define FRAMES (READY_DEPTH + 3 + SHOWN_VIEWS)
 #define PCM_FRAMES (2u * RATE)            // two seconds of sound queued
@@ -625,7 +624,12 @@ static void pick(os64_media_player_t *p, int64_t clock, bool judging, collect_t 
         // A reconversion is of the picture shown before: it goes with it.
         frame_retire(p, p->reconverted, c);
         p->reconverted = NULL;
-        // On to the pace: with the loop turned on since, a newer one may be due.
+        // A size told while it waited unseen was for the picture before it,
+        // and no picture comes after this one to be converted at it.
+        if (p->pic_w != 0 && (p->shown->w != p->pic_w || p->shown->h != p->pic_h)) {
+            p->reconvert = true;
+            (void)os64_bell_ring(&p->picture_bell);
+        }
     }
     if (p->reconverted != NULL && !p->owed) {
         frame_t *old = p->shown;

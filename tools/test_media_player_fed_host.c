@@ -1065,8 +1065,17 @@ static void stills_paused(void)
     (void)os64_media_player_seek(s_still_player, 9 * 48000);        // from the end it plays on
     CHECK(until_state(OS64_MEDIA_PLAYER_ENDED), "still: ended unwatched");
     os64_media_player_frame_t fr;
+    // A size told after the end, before anyone asks for the picture: the
+    // picture thread has served it, on the one shown before, by the ask.
+    os64_media_player_size(s_still_player, 400, 226);
+    os64_sleep(60);
     CHECK(os64_media_player_frame(s_still_player, os64_micros() + 16667, 16667, &fr) && fr.changed,
           "still: the picture of a media that ended unwatched");
+    for (int i = 0; i < 200 && (fr.w != 400 || fr.h != 226); i++) {
+        os64_sleep(5);
+        (void)os64_media_player_frame(s_still_player, os64_micros() + 16667, 16667, &fr);
+    }
+    CHECK(fr.w == 400 && fr.h == 226, "still: ended unwatched, at the size told since: %ux%u", fr.w, fr.h);
     other.number = 0;
     CHECK(ask(&other, waiting_plain) == 0 && memcmp(s.pixels, other.pixels, STILL_BYTES) == 0,
           "still: ended unwatched, the last picture");
@@ -1086,7 +1095,14 @@ static void stills_paused(void)
     (void)os64_media_player_seek(s_still_player, 9 * 48000);
     os64_media_player_play(s_still_player);
     CHECK(until_state(OS64_MEDIA_PLAYER_ENDED), "still: ended, never watched");
+    os64_media_player_size(s_still_player, 416, 234);
+    os64_sleep(60);
     CHECK(os64_media_player_frame(s_still_player, os64_micros() + 16667, 16667, &fr), "still: never watched, a picture");
+    for (int i = 0; i < 200 && (fr.w != 416 || fr.h != 234); i++) {
+        os64_sleep(5);
+        (void)os64_media_player_frame(s_still_player, os64_micros() + 16667, 16667, &fr);
+    }
+    CHECK(fr.w == 416 && fr.h == 234, "still: never watched, at the size told since: %ux%u", fr.w, fr.h);
     CHECK(ask(&other, waiting_plain) == 0 && memcmp(s.pixels, other.pixels, STILL_BYTES) == 0,
           "still: never watched, the last picture");
     stills_close(fed, output);

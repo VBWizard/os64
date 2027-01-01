@@ -842,6 +842,8 @@ struct os64_dom_cluster {
     /* Moves when an image element's answer may have changed in a way no
      * image provider sees (d_images_moved). */
     uint64_t image_serial;
+    /* Moves at each safe point, in any member (d_tasks). */
+    uint64_t tasks;
     /* Canvases with DValueMore.canvas_away set, in every member. */
     size_t canvases_away;
     bool sweep_pending;
@@ -1033,9 +1035,9 @@ struct os64_dom {
      * the last pass that found nothing owed, which leaves the next pass
      * nothing to find while the key stays the same; 0, none. */
     uint64_t image_quiet;
-    /* The standalone binding's image_serial and canvases_away (a cluster
-     * keeps its own). */
-    uint64_t image_serial;
+    /* The standalone binding's image_serial, tasks and canvases_away (a
+     * cluster keeps its own). */
+    uint64_t image_serial, tasks;
     size_t canvases_away;
     /* Records the loop's every-turn checks visited (os64_dom_checks_visited). */
     uint64_t checks_visited;
@@ -3578,6 +3580,10 @@ void d_task_settle(os64_dom_t *dom, os64_js_outcome_t *outcome);
  * It ends at the safe point. */
 void d_task_close(os64_dom_t *dom, const char *task, os64_js_outcome_t *outcome);
 void d_safe_point(os64_dom_t *dom);
+/* A number that stays the same through one task of the page's agent and
+ * moves at its safe point: what is to read the same all through a task is
+ * kept beside it. */
+uint64_t *d_tasks(os64_dom_t *dom);
 /* After a script the host ran with os64_js_run (and a string timer the
  * binding did): what it left owed, settled in a task of its own named
  * `name`, folded into `outcome`. No engine entry when nothing is owed. */

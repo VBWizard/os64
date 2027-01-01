@@ -36,24 +36,32 @@ static void video_picture_cases(void)
     check(frames_js(VPIC_DRAW) && probe_text_is("out","3"),"video picture: drawn, the one picked at the call");
     check(v->frame.serial==3 && v->frame.pixels==fake_picture_pixels && s_cost.video_pictures>pictures,
           "video picture: the box has the picture the canvas moved on to");
-    check(fake_picture.period>0 && fake_picture.blank>0,"video picture: picked for a blank of the display");
+    int64_t now=os64_micros(),period=s_frames.period_us>0?(int64_t)s_frames.period_us:16667;
+    check(fake_picture.period==period && fake_picture.blank==(int64_t)frame_plan_next_blank_us(&s_frames,(uint64_t)now),
+          "video picture: picked for the next blank of the display");
     int stills=fake_picture.stills;
     pictures=s_cost.video_pictures;
     check(frames_js(VPIC_DRAW) && fake_picture.stills==stills && s_cost.video_pictures==pictures,
           "video picture: drawn again, converted once and the box not marked");
 
-    /* While the plane is on, its show thread picks. */
+    /* One picture a task, and one look for it, however many copies. */
+    fake_picture.last=4;
     int frames=fake_picture.frames;
+    check(frames_js("x.drawImage(v,0,0);x.drawImage(v,0,0);x.drawImage(v,0,0)") && fake_picture.frames==frames+2 &&
+          fake_picture.stills==stills+1,"video picture: three copies in a task, picked once");
+
+    /* While the plane is on, its show thread picks. */
+    frames=fake_picture.frames;
     fake_picture.last=9;
     int plane=v->plane_state;
     v->plane_state=OS64_MEDIA_PLANE_ON;
-    check(frames_js(VPIC_DRAW) && fake_picture.frames==frames && probe_text_is("out","3"),
+    check(frames_js(VPIC_DRAW) && fake_picture.frames==frames && probe_text_is("out","4"),
           "video picture: on its plane, nothing is picked for it");
     v->plane_state=plane;
     /* A video past the slots yonder draws is lent all the same. */
     Video was=*v;
     os64_memset(v,0,sizeof(*v));
-    check(frames_js(VPIC_DRAW) && probe_text_is("out","5") && v->node==NULL && v->frame.serial==0,
+    check(frames_js(VPIC_DRAW) && probe_text_is("out","6") && v->node==NULL && v->frame.serial==0,
           "video picture: one with no slot of yonder's is picked and lent");
     *v=was;
 

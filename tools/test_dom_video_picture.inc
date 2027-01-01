@@ -9,13 +9,25 @@
  * grey of 21 - n. */
 
 typedef struct {
-    bool shown, tainted, refused;
+    bool shown, tainted, refused, moves;    /* moves: each ask for pixels finds a later picture */
     uint32_t number;
     unsigned asks, made, rests;
 } VideoPicture;
 static VideoPicture video_pictures[sizeof(media_sessions) / sizeof(media_sessions[0])];
 static char video_told[200];
 static unsigned video_tellings;
+
+/* The end of a task as yonder's scripts have it: a picture is lent for one. */
+static void video_task_over(DomFixture *f)
+{
+    os64_js_outcome_t outcome = {0};
+    os64_dom_script_ended(f->binding, "video picture", &outcome);
+}
+static void video_script(DomFixture *f, const char *source, const char *name)
+{
+    dom_script(f, source, name);
+    video_task_over(f);
+}
 
 static VideoPicture *video_picture_of(void *session) { return &video_pictures[(MediaSession *)session - media_sessions]; }
 static uint32_t video_grey(uint32_t n)
@@ -32,6 +44,7 @@ static os64_dom_media_still_answer_t video_still(void *opaque, void *session, os
     if (still->pixels == NULL) return OS64_DOM_MEDIA_STILL_READY;
     if (p->refused) return OS64_DOM_MEDIA_STILL_REFUSED;
     still->origin_clean = !p->tainted;
+    p->number += p->moves;
     if (still->number == p->number + 1) return OS64_DOM_MEDIA_STILL_READY;
     check(((uintptr_t)still->pixels & 63) == 0, "video picture: its pixels are aligned");
     p->made++;
@@ -89,13 +102,13 @@ static void video_answer(DomFixture *f, const char *what, const char *drawn, con
     snprintf(source, sizeof(source), STORAGE_ASSERT "assert(D===%s,'drawImage: '+D);assert(B===%s,'createImageBitmap: '+B);",
              drawn, made);
     snprintf(name, sizeof(name), "video picture: %s", what);
-    dom_script(f, source, name);
+    video_script(f, source, name);
 }
 static void video_asked(DomFixture *f, const char *what, const char *drawn, const char *made)
 {
     char name[160];
     snprintf(name, sizeof(name), "video picture: %s, asked", what);
-    dom_script(f, "take(v)", name);
+    video_script(f, "take(v)", name);
     video_answer(f, what, drawn, made);
 }
 #define VIDEO_NONE "'nothing drawn'"
@@ -134,9 +147,9 @@ static void video_state_cases(void)
 {
     DomFixture f;
     if (!video_fixture(&f)) return;
-    dom_script(&f, "v=video()", "video picture: a video with no src");
+    video_script(&f, "v=video()", "video picture: a video with no src");
     video_asked(&f, "no src", VIDEO_NO_PICTURE);
-    dom_script(&f, "v.src='steps.mp4'", "video picture: given a src");
+    video_script(&f, "v.src='steps.mp4'", "video picture: given a src");
     video_asked(&f, "src just set", VIDEO_NO_PICTURE);
     VideoPicture *p = video_probed(&f, 0, 64, 48);
     MediaSession *s = &media_sessions[0];
@@ -146,25 +159,25 @@ static void video_state_cases(void)
     /* Decoded and in no document: Chrome 159, headless, answers "nothing
      * drawn" until its compositor has shown one; here the picture is lent
      * as soon as the player has it. */
-    dom_script(&f, "v.remove()", "video picture: out of the document");
+    video_script(&f, "v.remove()", "video picture: out of the document");
     p->shown = true;
     s->facts.current = s->facts.future = s->facts.enough = true;
     media_turn(&f, "video picture: a picture");
     video_asked(&f, "a picture, never in the document", "'frame 0, 64x48, right brighter'", "'64x48 frame 0, 64x48, right brighter'");
-    dom_script(&f, "document.body.append(v)", "video picture: in the document");
+    video_script(&f, "document.body.append(v)", "video picture: in the document");
     video_asked(&f, "in the document", "'frame 0, 64x48, right brighter'", "'64x48 frame 0, 64x48, right brighter'");
-    dom_script(&f, "v.width=128;v.height=30", "video picture: a box of its own");
+    video_script(&f, "v.width=128;v.height=30", "video picture: a box of its own");
     video_asked(&f, "width=128 height=30 attributes", "'frame 0, 64x48, right brighter'", "'64x48 frame 0, 64x48, right brighter'");
-    dom_script(&f, "v.style.display='none'", "video picture: no box");
+    video_script(&f, "v.style.display='none'", "video picture: no box");
     video_asked(&f, "display none", "'frame 0, 64x48, right brighter'", "'64x48 frame 0, 64x48, right brighter'");
 
     /* A seek: the picture before it until the player shows the new one. */
-    dom_script(&f, "v.currentTime=1.05;take(v)", "video picture: a seek just asked");
+    video_script(&f, "v.currentTime=1.05;take(v)", "video picture: a seek just asked");
     video_answer(&f, "just asked to seek", "'frame 0, 64x48, right brighter'", "'64x48 frame 0, 64x48, right brighter'");
-    dom_script(&f, "v.addEventListener('seeking',()=>take(v),{once:true})", "video picture: hears seeking");
+    video_script(&f, "v.addEventListener('seeking',()=>take(v),{once:true})", "video picture: hears seeking");
     media_turn(&f, "video picture: seeking");
     video_answer(&f, "at seeking", "'frame 0, 64x48, right brighter'", "'64x48 frame 0, 64x48, right brighter'");
-    dom_script(&f, "D=B=0;v.addEventListener('seeked',()=>take(v),{once:true})", "video picture: hears seeked");
+    video_script(&f, "D=B=0;v.addEventListener('seeked',()=>take(v),{once:true})", "video picture: hears seeked");
     p->number = 10;
     s->facts.seeked = s->seek_generation;
     s->facts.position = 1.05;
@@ -173,60 +186,70 @@ static void video_state_cases(void)
 
     /* Playing: the picture of now; one task's two draws are one picture,
      * and a bitmap is the picture of its call. */
-    dom_script(&f, "v.play().catch(()=>{})", "video picture: plays");
+    video_script(&f, "v.play().catch(()=>{})", "video picture: plays");
     media_turn(&f, "video picture: playing");
     p->number = 12;
     unsigned made = p->made;
-    dom_script(&f, STORAGE_ASSERT "assert(draw(v)===draw(v));take(v)", "video picture: playing, twice in a task");
+    video_script(&f, STORAGE_ASSERT "assert(draw(v)===draw(v));take(v)", "video picture: playing, twice in a task");
     check(p->made == made + 1, "video picture: a picture drawn twice is made once");
     p->number = 13;
     video_answer(&f, "playing, the picture of its call", "'frame 12, 64x48, right darker'", "'64x48 frame 12, 64x48, right darker'");
+    /* A task long enough for the video to move on under it: its parts are
+     * of one picture, its microtasks' too, and the next task's is the next. */
+    p->moves = true;
+    video_script(&f, STORAGE_ASSERT
+        "var x=canvas(200,200),y=canvas(200,200),z;x.drawImage(v,0,0,32,48,0,0,32,48);x.drawImage(v,32,0,32,48,32,0,32,48);"
+        "y.drawImage(v,0,0);assert(seen(x)==='frame 14, 64x48, right darker',seen(x));assert(seen(x)===seen(y),seen(y));"
+        "Promise.resolve().then(()=>{z=draw(v)})", "video picture: a long task, in parts");
+    video_script(&f, STORAGE_ASSERT "assert(z==='frame 14, 64x48, right darker',z);assert(draw(v)==='frame 15, 64x48, right darker')",
+               "video picture: and the next task");
+    p->moves = false;
     p->number = 19;
     s->facts.ended = true;
     s->facts.position = 2;
     media_turn(&f, "video picture: played to its end");
     video_asked(&f, "after ended", "'frame 19, 64x48, right darker'", "'64x48 frame 19, 64x48, right darker'");
-    dom_script(&f, "v.remove()", "video picture: taken out of the document");
+    video_script(&f, "v.remove()", "video picture: taken out of the document");
     video_asked(&f, "taken out of the document", "'frame 19, 64x48, right darker'", "'64x48 frame 19, 64x48, right darker'");
 
-    dom_script(&f, "v.addEventListener('emptied',()=>take(v),{once:true});v.src='steps.mp4?2'", "video picture: a new src");
+    video_script(&f, "v.addEventListener('emptied',()=>take(v),{once:true});v.src='steps.mp4?2'", "video picture: a new src");
     media_turn(&f, "video picture: emptied");
     video_answer(&f, "at emptied, a new src", VIDEO_NO_PICTURE);
     video_asked(&f, "the new src, opening", VIDEO_NO_PICTURE);
     video_shown(&f, 1, 64, 48, 2);
     video_asked(&f, "the new src, with a picture", "'frame 2, 64x48, right brighter'", "'64x48 frame 2, 64x48, right brighter'");
-    dom_script(&f, "v.removeAttribute('src');v.load()", "video picture: its src taken away");
+    video_script(&f, "v.removeAttribute('src');v.load()", "video picture: its src taken away");
     video_asked(&f, "src taken away and load()", VIDEO_NO_PICTURE);
 
-    dom_script(&f, "v=video('steps.mp4')", "video picture: one that will fail");
+    video_script(&f, "v=video('steps.mp4')", "video picture: one that will fail");
     video_shown(&f, 2, 64, 48, 2);
-    dom_script(&f, "v.src='gone.mp4'", "video picture: a file that is not there");
+    video_script(&f, "v.src='gone.mp4'", "video picture: a file that is not there");
     media_turn(&f, "video picture: opening it");
     media_sessions[3].facts.error = OS64_DOM_MEDIA_ERR_SRC_NOT_SUPPORTED;
     media_turn(&f, "video picture: failed");
-    dom_script(&f, STORAGE_ASSERT "assert(v.error&&v.error.code===4)", "video picture: has an error");
+    video_script(&f, STORAGE_ASSERT "assert(v.error&&v.error.code===4)", "video picture: has an error");
     video_asked(&f, "a file that is not there, after a picture", VIDEO_NO_PICTURE);
-    dom_script(&f, "v=video('steps.mp4')", "video picture: one that breaks");
+    video_script(&f, "v=video('steps.mp4')", "video picture: one that breaks");
     video_shown(&f, 4, 64, 48, 2);
     media_sessions[4].facts.error = OS64_DOM_MEDIA_ERR_DECODE;
     media_turn(&f, "video picture: broke");
     video_asked(&f, "a decode error after a picture", VIDEO_NO_PICTURE);
 
-    dom_script(&f, "v=video('sound.mp4')", "video picture: a sound alone");
+    video_script(&f, "v=video('sound.mp4')", "video picture: a sound alone");
     video_probed(&f, 5, 0, 0);
     video_asked(&f, "a sound alone", VIDEO_NO_PICTURE);
     check(video_pictures[5].asks == 0, "video picture: a sound is not asked for a picture");
-    dom_script(&f, "v=video('',{preload:'none'});v.src='steps.mp4'", "video picture: preload none");
+    video_script(&f, "v=video('',{preload:'none'});v.src='steps.mp4'", "video picture: preload none");
     media_turn(&f, "video picture: preload none, a turn");
     video_asked(&f, "preload none", VIDEO_NO_PICTURE);
     /* A document no window shows lends nothing, as an img there does. */
-    dom_script(&f, "v=document.implementation.createHTMLDocument('').createElement('video');v.src='steps.mp4'",
+    video_script(&f, "v=document.implementation.createHTMLDocument('').createElement('video');v.src='steps.mp4'",
                "video picture: in a document with no window");
     video_asked(&f, "a document with no window", VIDEO_NO_PICTURE);
-    dom_script(&f, STORAGE_ASSERT
+    video_script(&f, STORAGE_ASSERT
         "var a=new Audio('sound.mp4');assert(draw(a)==='throws TypeError',draw(a));"
         "bitmap(a).then(s=>{B=s})", "video picture: an audio element");
-    dom_script(&f, STORAGE_ASSERT
+    video_script(&f, STORAGE_ASSERT
         "assert(B===\"rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '"
         "(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or "
         "SVGImageElement or VideoFrame)'.\",B)", "video picture: an audio element is no source");
@@ -240,29 +263,29 @@ static void video_size_cases(void)
 {
     DomFixture f;
     if (!video_fixture(&f)) return;
-    dom_script(&f, "v=video('wide.mp4')", "video picture: pixels twice as wide as tall");
+    video_script(&f, "v=video('wide.mp4')", "video picture: pixels twice as wide as tall");
     video_shown(&f, 0, 128, 48, 0);
     video_asked(&f, "pixels twice as wide as tall", "'frame 0, 128x48, right brighter'", "'128x48 frame 0, 128x48, right brighter'");
-    dom_script(&f, "bitmap(v,[10,0,20,10]).then(s=>{B=s})", "video picture: a crop");
-    dom_script(&f, STORAGE_ASSERT "assert(B==='20x10 frame 0, 20x10, right darker',B)", "video picture: a crop of 10,0,20,10");
-    dom_script(&f, "v=video('steps.mp4')", "video picture: parts");
+    video_script(&f, "bitmap(v,[10,0,20,10]).then(s=>{B=s})", "video picture: a crop");
+    video_script(&f, STORAGE_ASSERT "assert(B==='20x10 frame 0, 20x10, right darker',B)", "video picture: a crop of 10,0,20,10");
+    video_script(&f, "v=video('steps.mp4')", "video picture: parts");
     VideoPicture *p = video_shown(&f, 1, 64, 48, 0);
-    dom_script(&f, STORAGE_ASSERT
+    video_script(&f, STORAGE_ASSERT
         "var x=canvas(200,200);x.drawImage(v,10,0,40,48,5,5,80,96);"
         "var got=[frame(px(x,9,9)),px(x,80,9)[0]>128,px(x,90,9)[3]].join();assert(got==='0,true,0',got);"
         "x=canvas(200,200);x.drawImage(v,0,0,100,100);"
         "got=[frame(px(x,9,9)),px(x,99,99)[3],px(x,101,9)[3]].join();assert(got==='0,255,0',got);"
         "x=canvas(200,200);x.drawImage(v,60,0,40,48,0,0,40,48);"
         "got=[px(x,2,9)[3],px(x,5,9)[3]].join();assert(got==='255,0',got);", "video picture: nine arguments, five, a part past its edge");
-    dom_script(&f, "var R=[];[[{resizeWidth:32,resizeHeight:24}],[{imageOrientation:'flipY'}]].forEach((a,i)=>bitmap(v,a).then(s=>{R[i]=s}))",
+    video_script(&f, "var R=[];[[{resizeWidth:32,resizeHeight:24}],[{imageOrientation:'flipY'}]].forEach((a,i)=>bitmap(v,a).then(s=>{R[i]=s}))",
                "video picture: resized and turned over");
-    dom_script(&f, STORAGE_ASSERT
+    video_script(&f, STORAGE_ASSERT
         "assert(R.join('|')==='32x24 frame 0, 32x24, right brighter|64x48 frame 0, 64x48, right brighter',R.join('|'))",
         "video picture: a resize, flipY");
     /* What the arguments alone refuse is refused before the video is looked at. */
     unsigned asks = p->asks;
-    dom_script(&f, "[[0,0,0,4],[{resizeWidth:0}]].forEach((a,i)=>bitmap(v,a).then(s=>{R[i]=s}))", "video picture: no width");
-    dom_script(&f, STORAGE_ASSERT
+    video_script(&f, "[[0,0,0,4],[{resizeWidth:0}]].forEach((a,i)=>bitmap(v,a).then(s=>{R[i]=s}))", "video picture: no width");
+    video_script(&f, STORAGE_ASSERT
         "assert(R.join('|')===\"rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0.|"
         "rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The options's resizeWidth or resizeHeight is 0.\",R.join('|'))",
         "video picture: a crop of no width, resizeWidth 0");
@@ -280,18 +303,18 @@ static void video_origin_cases(void)
 {
     DomFixture f;
     if (!video_fixture(&f)) return;
-    dom_script(&f, "v=video('https://other.test/steps.mp4')", "video picture: another origin's");
+    video_script(&f, "v=video('https://other.test/steps.mp4')", "video picture: another origin's");
     VideoPicture *p = video_shown(&f, 0, 64, 48, 0);
     p->tainted = true;
     video_asked(&f, "another origin", "'tainted SecurityError'", "'64x48 tainted SecurityError'");
-    dom_script(&f, STORAGE_ASSERT
+    video_script(&f, STORAGE_ASSERT
         "var c=canvas(9,9);c.drawImage(v,0,0);throws('SecurityError',()=>c.canvas.toDataURL());"
         "c=canvas(9,9);c.drawImage(v,0,0,0,9,0,0,9,9);c.getImageData(0,0,1,1);", "video picture: another origin, toDataURL; a part of no width");
-    dom_script(&f, "v=video('',{crossOrigin:'anonymous'});v.src='https://other.test/steps.mp4'", "video picture: asked with CORS");
+    video_script(&f, "v=video('',{crossOrigin:'anonymous'});v.src='https://other.test/steps.mp4'", "video picture: asked with CORS");
     video_shown(&f, 1, 64, 48, 0);
     check(media_sessions[1].cors == OS64_DOM_MEDIA_CORS_ANONYMOUS, "video picture: the host is asked with CORS");
     video_asked(&f, "another origin, crossOrigin, allowed", "'frame 0, 64x48, right brighter'", "'64x48 frame 0, 64x48, right brighter'");
-    dom_script(&f, "v=video('',{crossOrigin:'anonymous'});v.src='https://other.test/steps.mp4'", "video picture: and not allowed");
+    video_script(&f, "v=video('',{crossOrigin:'anonymous'});v.src='https://other.test/steps.mp4'", "video picture: and not allowed");
     media_turn(&f, "video picture: and not allowed, opening");
     media_sessions[2].facts.error = OS64_DOM_MEDIA_ERR_SRC_NOT_SUPPORTED;
     media_turn(&f, "video picture: and not allowed, failed");
@@ -306,13 +329,13 @@ static void video_kept_cases(void)
 {
     DomFixture f;
     if (!video_fixture(&f)) return;
-    dom_script(&f, "v=video('steps.mp4');var x=canvas(200,200),same;createImageBitmap(new ImageData(64,48)).then(b=>{same=b})",
+    video_script(&f, "v=video('steps.mp4');var x=canvas(200,200),same;createImageBitmap(new ImageData(64,48)).then(b=>{same=b})",
                "video kept: a video and a bitmap of its size");
     VideoPicture *p = video_shown(&f, 0, 64, 48, 0);
-    dom_script(&f, "x.drawImage(same,0,0)", "video kept: the canvas is made");
+    video_script(&f, "x.drawImage(same,0,0)", "video kept: the canvas is made");
     size_t before = f.binding->canvas_bytes;
     check(os64_dom_media_next(f.binding) == UINT64_MAX, "video kept: nothing is owed a turn");
-    dom_script(&f, "x.drawImage(v,0,0)", "video kept: the first draw");
+    video_script(&f, "x.drawImage(v,0,0)", "video kept: the first draw");
     size_t kept = f.binding->canvas_bytes - before;
     check(kept >= 64 * 48 * 4 && kept < 64 * 48 * 4 + 512, "video kept: one picture's bytes, charged to the page");
     check(os64_dom_media_next(f.binding) == p2b_ms + 5000, "video kept: owed a turn in five seconds");
@@ -324,12 +347,16 @@ static void video_kept_cases(void)
         const char *source = video ? "(function(){x.drawImage(v,0,0)})" : "(function(){x.drawImage(same,0,0)})";
         JSValue step = JS_Eval(ctx, source, strlen(source), "video kept", JS_EVAL_TYPE_GLOBAL);
         JS_FreeValue(ctx, JS_Call(ctx, step, JS_UNDEFINED, 0, NULL));
+        video_task_over(&f);
         size_t at = attempts + dom_attempts;
+        unsigned made = p->made;
         for (int i = 0; i < 10; i++) {
-            p->number = (uint32_t)i;
+            p->number = (uint32_t)i + 1;
             JS_FreeValue(ctx, JS_Call(ctx, step, JS_UNDEFINED, 0, NULL));
+            video_task_over(&f);
         }
         cost[video] = attempts + dom_attempts - at;
+        check(p->made - made == (video ? 10 : 0), "video kept: a new picture at each draw");
         JS_FreeValue(ctx, step);
     }
     check(cost[0] == cost[1], "video kept: a draw a frame allocates no more than a bitmap's");
@@ -352,7 +379,7 @@ static void video_kept_cases(void)
     video_asked(&f, "after it was let go", "'frame 5, 64x48, right brighter'", "'64x48 frame 5, 64x48, right brighter'");
     check(f.binding->canvas_bytes >= before + kept, "video kept: kept again");
     before = f.binding->canvas_bytes;
-    dom_script(&f, "v.src='other.mp4'", "video kept: another load");
+    video_script(&f, "v.src='other.mp4'", "video kept: another load");
     check(f.binding->canvas_bytes == before - kept, "video kept: goes with its session");
     check(p->rests == 1, "video kept: a closed session is not told");
     fixture_free(&f);
@@ -366,10 +393,10 @@ static void video_refused_cases(void)
         "\"rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The ImageBitmap could not be allocated.\"";
     DomFixture f;
     if (!video_fixture(&f)) return;
-    dom_script(&f, "v=video('steps.mp4')", "video refused: a video");
+    video_script(&f, "v=video('steps.mp4')", "video refused: a video");
     VideoPicture *p = video_shown(&f, 0, 64, 48, 3);
     /* The size of its block, from one that was lent and let go. */
-    dom_script(&f, "var x=canvas(1,1);x.drawImage(v,0,0)", "video refused: lent once");
+    video_script(&f, "var x=canvas(1,1);x.drawImage(v,0,0)", "video refused: lent once");
     size_t block = f.binding->canvas_bytes;
     media_turn(&f, "video refused: the turn after the ask");
     p2b_advance(5000);
@@ -390,31 +417,31 @@ static void video_refused_cases(void)
     p->refused = false;
     video_asked(&f, "converted again", "'frame 3, 64x48, right brighter'", "'64x48 frame 3, 64x48, right brighter'");
 
-    dom_script(&f, "v=video('steps.mp4?2')", "video refused: another");
+    video_script(&f, "v=video('steps.mp4?2')", "video refused: another");
     video_shown(&f, 1, 64, 48, 3)->refused = true;
     video_asked(&f, "another, no memory to convert it", VIDEO_NONE, kRefused);
     check(video_tellings == 2 && strcmp(video_told, "video 64x48 no memory to convert it") == 0, video_told);
 
     /* One pixel over what a picture may hold, and one as large as may be. */
-    dom_script(&f, "v=video('large.mp4')", "video refused: too large");
+    video_script(&f, "v=video('large.mp4')", "video refused: too large");
     VideoPicture *large = video_shown(&f, 2, 8388609, 1, 3);
     video_asked(&f, "too large", VIDEO_NONE, kRefused);
     check(large->made == 0 && strcmp(video_told, "video 8388609x1 more pixels than one may hold") == 0, video_told);
 
     /* The page's canvas memory: four of 32 MB are its 128, the last over it. */
-    dom_script(&f, "var held=[0,1,2].map(i=>{var c=canvas(4096,2048);c.fillRect(0,0,1,1);return c});v=video('uhd.mp4')",
+    video_script(&f, "var held=[0,1,2].map(i=>{var c=canvas(4096,2048);c.fillRect(0,0,1,1);return c});v=video('uhd.mp4')",
                "video refused: a page with 96 MB of canvas");
     VideoPicture *uhd = video_shown(&f, 3, 4096, 2048, 3);
     video_tellings = 0;
-    dom_script(&f, "var x=canvas(200,200);x.drawImage(v,0,0);x.drawImage(v,0,0);D=seen(x);B='waits';createImageBitmap(v,0,0,4,4).catch(e=>{B=e.message})",
+    video_script(&f, "var x=canvas(200,200);x.drawImage(v,0,0);x.drawImage(v,0,0);D=seen(x);B='waits';createImageBitmap(v,0,0,4,4).catch(e=>{B=e.message})",
                "video refused: over the page's memory, asked");
-    dom_script(&f, STORAGE_ASSERT "assert(D==='nothing drawn',D);assert(/could not be allocated\\.$/.test(B),B)",
+    video_script(&f, STORAGE_ASSERT "assert(D==='nothing drawn',D);assert(/could not be allocated\\.$/.test(B),B)",
                "video refused: over the page's memory");
     check(uhd->made == 0 && video_tellings == 1 && strcmp(video_told, "video 4096x2048 over the page's canvas memory") == 0, video_told);
     /* A canvas gives its old pixels back at its next use. */
-    dom_script(&f, "var c=held.pop();c.canvas.width=1;c.fillRect(0,0,1,1);x.drawImage(v,0,0);D=seen(x)",
+    video_script(&f, "var c=held.pop();c.canvas.width=1;c.fillRect(0,0,1,1);x.drawImage(v,0,0);D=seen(x)",
                "video refused: one canvas given back");
-    dom_script(&f, STORAGE_ASSERT "assert(D==='frame 3, 200x200, right darker'||D==='frame 3, 200x200, right brighter',D)",
+    video_script(&f, STORAGE_ASSERT "assert(D==='frame 3, 200x200, right darker'||D==='frame 3, 200x200, right brighter',D)",
                "video refused: and it is lent");
     check(uhd->made == 1, "video refused: made once there is room");
     fixture_free(&f);
@@ -431,31 +458,31 @@ static void video_parked_cases(void)
     for (int copied = 1; copied >= 0; copied--) {
         DomFixture f;
         if (!video_fixture(&f)) return;
-        dom_script(&f, "v=video('steps.mp4');v.remove();var heard='';v.addEventListener('ended',()=>{heard=draw(v)})",
+        video_script(&f, "v=video('steps.mp4');v.remove();var heard='';v.addEventListener('ended',()=>{heard=draw(v)})",
                    "video parked: one in no document");
         VideoPicture *p = video_shown(&f, 0, 64, 48, 0);
-        dom_script(&f, "v.play().catch(()=>{})", "video parked: played");
+        video_script(&f, "v.play().catch(()=>{})", "video parked: played");
         size_t closed = media_closed;
         for (uint32_t i = 1; i < 20; i++) {
             p2b_advance(100);
             p->number = i;
             media_sessions[0].facts.position = i / 10.0;
-            if (copied) dom_script(&f, "D=draw(v)", "video parked: copied each turn");
+            if (copied) video_script(&f, "D=draw(v)", "video parked: copied each turn");
             media_turn(&f, "video parked: playing");
         }
         media_sessions[0].facts.ended = true;
         media_sessions[0].facts.position = 2;
         media_turn(&f, "video parked: ended");
-        dom_script(&f, STORAGE_ASSERT "assert(v.ended&&v.readyState===4,v.readyState+' '+v.ended)",
+        video_script(&f, STORAGE_ASSERT "assert(v.ended&&v.readyState===4,v.readyState+' '+v.ended)",
                    "video parked: ended, readyState 4");
         if (!copied) {
             check(media_closed == closed + 1, "video parked: one no canvas took is parked at its end");
-            dom_script(&f, STORAGE_ASSERT "assert(heard==='nothing drawn',heard)", "video parked: none in its ended handler");
+            video_script(&f, STORAGE_ASSERT "assert(heard==='nothing drawn',heard)", "video parked: none in its ended handler");
             video_asked(&f, "parked", VIDEO_NO_PICTURE);
             fixture_free(&f);
             continue;
         }
-        dom_script(&f, STORAGE_ASSERT "assert(heard==='frame 19, 64x48, right darker',heard)",
+        video_script(&f, STORAGE_ASSERT "assert(heard==='frame 19, 64x48, right darker',heard)",
                    "video parked: the last picture in its ended handler");
         /* Ten seconds of a page that goes on copying it. */
         for (int i = 0; i < 10; i++) {

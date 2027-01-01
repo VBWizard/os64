@@ -257,7 +257,8 @@ its number:
 | Moment | What happens |
 |---|---|
 | the first ask | the host says whether there is a picture; then the block is allocated, and filled |
-| the same picture asked again | nothing is converted |
+| asked again in the same task | the same picture, and the host is not asked |
+| the same picture asked again later | nothing is converted |
 | another picture | converted into the same block; nothing is allocated |
 | the video's size changes | the block goes, and one of the new size is made |
 | five seconds after the last ask | the block goes at a media turn the page's schedule asks for, and the host's converter with it; a video that had ended in no document is parked then, and not before |
