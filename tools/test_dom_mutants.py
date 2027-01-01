@@ -321,7 +321,7 @@ mutants = [
     # An insertion's change that stops handing its adopted nodes to the
     # adopting steps: the turn's image list is not marked and no kept decode
     # is adopted; a catch by a check of either counts.
-    ('turn-insertion-across-documents-unmoved', 'turn', 'custom', '        if (c->adopted_from != NULL) d_documents_adopted(dom, n, c->adopted_from, document);\n', ''),
+    ('turn-insertion-across-documents-unmoved', 'turn', 'custom', '        if (c->adopted_from != NULL) d_documents_adopted(dom, n, c->adopted_from, document);\n', '        (void)document;\n'),
     # The adopting steps themselves, without the doors: the turn rule alone.
     ('turn-documents-moved-unmarked', 'turn', 'node', '    d_images_moved(dom);\n    if (was != NULL && was != dom) d_images_moved(was);', '    if (was != NULL && was != dom) d_images_moved(was);'),
     ('turn-picture-source-change-unmoved', 'turn', 'canvas_image', '        if(moved)d_images_moved(dom);\n', '        (void)moved;\n'),
@@ -657,7 +657,7 @@ mutants = [
     ('sheets-disabled-moves-generation', 'sheets', 'rules', '    r->disabled = disabled;\n    sheet_touch(sheet, r);',
      '    r->disabled = disabled;\n    sheet_changed(sheet, r);'),
     ('sheets-disabled-host-never-told', 'sheets', 'rules', '    return sheet != NULL && d_sheet_disabled(sheet);\n}\n\n/* ── Links',
-     '    return false;\n}\n\n/* ── Links'),
+     '    return sheet != NULL && false;\n}\n\n/* ── Links'),
     ('sheets-disabled-adoption-untold', 'sheets', 'adopted', 'text->length, d_sheet_disabled(list->sheets[i])};', 'text->length, false};'),
     ('sheets-disabled-option-ignored', 'sheets', 'adopted', '    *disabled = set > 0;\n', ''),
     ('sheets-disabled-option-any-value', 'sheets', 'adopted', '    if (!JS_IsObject(argv[0])) {\n        JS_ThrowTypeError(ctx, "CSSStyleSheet\'s',
@@ -696,7 +696,7 @@ mutants = [
      'if (!d_string(dom,ctx,value,&text)) return -1;'),
     ('members-style-undrawn-keeps', 'members', 'style',
      'if (key->kind == D_STYLE_DRAWN && d_reactions_push(dom,ctx) == 0) {\n        Store store = store_of(dom,entry);\n        result = write(&store,ctx,garb_prop_name_at(key->at),',
-     'if (key->kind != D_STYLE_NONE && d_reactions_push(dom,ctx) == 0) {\n        Store store = store_of(dom,entry);\n        result = write(&store,ctx,key->kind == D_STYLE_DRAWN ? garb_prop_name_at(key->at) : kUndrawn[key->at],'),
+     'if (key->kind != D_STYLE_NONE && d_reactions_push(dom,ctx) == 0) {\n        Store store = store_of(dom,entry);\n        result = write(&store,ctx,garb_prop_name_at(key->at),'),
     ('members-style-modern-ignored', 'members', 'style',
      '} else if (found != NULL && !found->undrawn && (dom->options.modern || !kDrawn[found->at].modern)) {',
      '} else if (found != NULL && !found->undrawn) {'),
@@ -1180,8 +1180,10 @@ mutants = [
 # a mutant's unbounded log into memory; a timeout/signal alone is not a catch.
 # A catch is a failed exit whose log carries a failed check, a sanitizer's
 # report, the engine's own invariant line (libjs's assert: a collection
-# that met a reference count a broken mark function left wrong), or libhtml's
-# lifetime fatal (a group or document freed with a parser still open).
+# that met a reference count a broken mark function left wrong), or one of
+# libhtml's lifetime fatals (a group or document freed with a parser still
+# open, a node released that nothing holds: a hold some wrapper or collection
+# should have taken).
 def child_limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (8*1024*1024, 8*1024*1024))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -1269,7 +1271,8 @@ with tempfile.TemporaryDirectory(prefix='os64-dom-mutants.') as directory:
                 excerpt=evidence.read(128*1024).decode('utf-8', errors='replace')
             recognized=result.returncode and any(mark in excerpt for mark in
                 ['FAIL:', 'ERROR: AddressSanitizer', 'runtime error:', 'engine invariant failure:',
-                 'libhtml: group freed with live borrowers', 'libhtml: a document was freed while'])
+                 'libhtml: group freed with live borrowers', 'libhtml: a document was freed while',
+                 'libhtml: release of a node that is not held'])
             if recognized:
                 caught+=1;print(f'CAUGHT {name}\n{name}: caught',flush=True)
             else: print(f'NOT CAUGHT {name} (exit {result.returncode})\n{name}: MISSED',flush=True)
