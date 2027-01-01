@@ -194,6 +194,27 @@ static void sheet_off_stream(void) {
     check(load_settle() && nsheet_jobs==0 && sheet_submits==submits+3 && rules_w("a")==21 &&
           probe_text_is("out","load s|load s"),"sheet off (stream): told again, and asked for no more");
     loop_drop();
+    /* A script's measurement after its toggle is kept with the count of
+     * sheets ready then, and the link's landing again makes that count: a
+     * timer that measures before the document changes is given the new
+     * sheet's width, not the kept one. The body comes on as half a tag,
+     * which has the stream look for sheets and changes no document. */
+    static const char kHalf[]="<p ", kRest[]=">tail</p><script>document.getElementById('a').title=later</script>";
+    loop_page_begin("<style>div{width:10px}</style><link id=s rel=stylesheet href=a.css><div id=a>a</div>"
+                    "<script>var l=document.getElementById('s'),later='';setTimeout(function(){later=" OFF_W("a") "+''},100);"
+                    "l.disabled=true;l.disabled=false;window.now=" OFF_W("a") "</script>");
+    bool toggled=loop_settle() && sheet_land("/a.css","div{width:20px}") && loop_settle();
+    stream_post_body((const uint8_t *)kHalf,sizeof(kHalf)-1,YONDER_STREAM_CHUNK);
+    check(toggled && loop_settle() && sheet_out("/a.css"),
+          "sheet off (stream): a link toggled while the body is still coming is asked for again");
+    bool again=sheet_land("/a.css","div{width:21px}") && loop_settle();
+    now_ms+=200;
+    again=again && loop_settle() && g.stream.active;
+    stream_post_body((const uint8_t *)kRest,sizeof(kRest)-1,YONDER_STREAM_CHUNK);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+    check(again && loop_settle() && attr_is(probe_id("a"),"title","21"),
+          "sheet off (stream): and once it lands the next measurement has it");
+    loop_drop();
     loop_page("<style>div{width:10px}</style>" OFF_LOG "<link id=s rel=stylesheet href=a.css><div id=a>a</div>"
               "<script>document.addEventListener('DOMContentLoaded',function(){var l=document.getElementById('s');"
               "l.disabled=true;l.disabled=false})</script>");
@@ -342,9 +363,19 @@ static void sheet_off_frames(void) {
     fake_answer(NULL,"https://fixture.test/f.html",200,"Content-Type: text/html\r\n",
                 "<style>#x{height:10px;margin:0}</style><script>window.n=0</script>"
                 "<link id=s rel=stylesheet href=fa.css onload='n++'><p id=x>x</p>"
-                "<script>var l=document.getElementById('s');l.disabled=true;l.disabled=false</script>");
+                "<script src=fs.js></script>");
+    unsigned submits=sheet_submits;
     frames_load_page("<div id=a>a</div><iframe id=a2 src=f.html style='width:300px;height:150px;border:0'></iframe>",
                      "https://fixture.test/page",true);
+    /* The frame is gathered while its parse waits for the script, so the
+     * table its parser began holds the link the script toggles. */
+    frames_scripts_settle();
+    (void)frames_load_settle(NULL);
+    s_frames_owed=true;
+    frames_resources();
+    check(sheet_out("/fa.css") && sheet_submits==submits+1 &&
+          script_land("/fs.js","var l=document.getElementById('s');l.disabled=true;l.disabled=false"),
+          "sheet off (frames): the link's fetch is out as the script after it comes");
     for (int i=0;i<4;i++) {
         frames_scripts_settle();
         (void)frames_load_settle(NULL);
@@ -355,6 +386,7 @@ static void sheet_off_frames(void) {
     }
     frames_scripts_settle();
     const flow_box_t *x=frames_box_in(frames_of(&g.page,"a2"),"x");
+    check(sheet_submits==submits+2,"sheet off (frames): a link toggled by the frame's parser script is fetched again");
     check(x!=NULL && x->rect.h==(int32_t)zoomed_px(40,g.page.laid_zoom) && nsheet_jobs==0 &&
           frames_js("document.getElementById('a').title=String(document.getElementById('a2').contentWindow.n)") &&
           attr_is(probe_id("a"),"title","1"),

@@ -6013,7 +6013,9 @@ static bool loop_scripts_off;   /* the next loop_page's window: scripts off */
 /* The next loop_page's address as asked for, and as its head says it ended
  * after redirects: NULL for the usual pair. */
 static const char *loop_asked, *loop_final;
-static void loop_page(const char *rest) {
+/* The page `rest` begins, its body's end still to come: more may be posted,
+ * and then the verdict. */
+static void loop_page_begin(const char *rest) {
     stream_window();
     g.scripts_on=!loop_scripts_off; g.script_ms=5000; now_ms=100;
     g.modern=!loop_modern_off;
@@ -6024,8 +6026,11 @@ static void loop_page(const char *rest) {
     h.encrypted=loop_encrypted;
     yonder_mail_post_head(g.stream.mail,&h);
     stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
-    stream_post_verdict(true,OS64_FETCH_OK,"");
     free(html);
+}
+static void loop_page(const char *rest) {
+    loop_page_begin(rest);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
 }
 /* Turns until one says there is nothing more to do now, the page on screen
  * laid out in each with the sheets that came to it; false if the stream

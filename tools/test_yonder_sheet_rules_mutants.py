@@ -127,9 +127,8 @@ mutants = [
     # A sheet turned off (§ 8; tools/test_yonder_sheet_disabled.inc).
     ('off-still-applies', YONDER,
      '        if (yonder_scripts_sheet_disabled(scripts, one->node)) {', '        if (false) {'),
-    ('off-asks-the-root', YONDER,
-     '        if (yonder_scripts_sheet_disabled(scripts, one->node)) {',
-     '        if (yonder_scripts_sheet_disabled(page_host(&g.page), one->node)) {'),
+    # Which binding of a page's cluster is asked has no mutant: they look the
+    # node up in one table (libdom's d_find), so each gives the same answer.
     ('off-adoption-still-applies', YONDER, '            if (adopted[i].disabled) {', '            if (false) {'),
     ('off-adoption-turns-off-its-twin', YONDER,
      '                if (input_of[e] < 0)\n                    input_of[e] = INPUT_OFF;\n                continue;\n            }\n            if (input_of[e] < 0)',
@@ -184,7 +183,7 @@ mutants = [
     ('a-claim-takes-another-links-job', YONDER,
      'was->node != sh->node || asked == NULL || !os64_streq(asked, url) ||', 'asked == NULL || !os64_streq(asked, url) ||'),
     ('a-claim-forgets-the-address', YONDER,
-     'was->node != sh->node || asked == NULL || !os64_streq(asked, url) ||', 'was->node != sh->node || asked == NULL ||'),
+     'was->node != sh->node || asked == NULL || !os64_streq(asked, url) ||', 'was->node != sh->node || asked == NULL || url == NULL ||'),
     ('a-claim-forgets-the-policy', YONDER,
      '            !style_request_same(&was->request, &sh->request) || link_asked_again(p, was))',
      '            link_asked_again(p, was))'),
