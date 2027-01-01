@@ -16,11 +16,11 @@ whose waiting messages carry ports refused before anything is reserved, a
 link not live reading nothing, FULL a QuotaExceededError, the pack the
 host's on OK); a port across a link (its lane bounded and undone with a
 refused post, its waiting messages sent behind it, a far partner posted to
-by its lane, a close owed by a closed or departing end and told, kept owed
-at FULL, a lane past the bound or a relay carrying a port refused, a
-closed lane and a link's end ending lanes, bytes with no record a
-messageerror, a lane's broken rule and an unread pack said to the host,
-and a messageerror's ports never landed); the arrival's order (the
+by its lane, a close owed by a closed or departing end or a drained relay
+and told, kept owed at FULL, a lane past the bound or a relay carrying a
+port refused, a closed lane and a link's end ending lanes, bytes with no
+record a messageerror, a lane's broken rule and an unread pack said to
+the host, and a messageerror's ports never landed); the arrival's order (the
 target origin checked against the document now, nothing listening
 entering no engine, a refused pack a messageerror, a call inside a loan
 refused; an engine failure while unpacking has no mutant, since the task
@@ -292,9 +292,9 @@ mutants = [
      '    if (0 && partner != NULL && partner->far != NULL) return port_post_far(dom, ctx, p, argv[0], transfer, count);\n'),
     ('a-closed-port-owes-no-close', MESSAGE,
      '    if (other != NULL && other->far != NULL) lane_owe(other->far);\n', ''),
-    ('a-departing-page-keeps-its-far-pairs', MESSAGE,
-     '        if (partner != NULL && partner->far != NULL) port_disentangle(dom->engine, p);\n',
-     '        (void)partner;\n'),
+    ('a-drained-relay-keeps-its-lanes', LANES,
+     '    for (DLane *e = t->first; e != NULL; e = e->next) lane_owe(e);\n    if (provider != NULL)',
+     '    if (provider != NULL)'),
     ('bytes-with-no-record-are-a-message', MESSAGE,
      '    if (message->clone == NULL)\n        return d_message_event_new(dom, ctx, "messageerror", JS_NULL, origin, source, JS_UNDEFINED,\n'
      '                                   message->posted_us);\n',
@@ -318,9 +318,9 @@ mutants = [
      '    if (read != OS64_DOM_PACK_LANES_OK) return OS64_DOM_PORT_DROPPED;\n'),
     ('a-relay-full-is-not-said', LANES,
      '    if (answer == OS64_DOM_LINK_FULL) *full = true;\n', '    if (0 && answer == OS64_DOM_LINK_FULL) *full = true;\n'),
-    ('a-lane-message-with-no-partner-queued', LANES,
+    ('a-lane-message-with-no-partner-delivered', LANES,
      '    if (e->state == L_CLOSE_OWED || to == NULL || to->closed) return OS64_DOM_PORT_DROPPED;\n',
-     '    if (to == NULL) return OS64_DOM_PORT_DROPPED;\n'),
+     '    if (e->state == L_CLOSE_OWED || to == NULL || to->closed) return OS64_DOM_PORT_DELIVERED;\n'),
     ('a-lane-rule-broken-is-an-error', LANES,
      '        } else if (message->clone == NULL && broke.rule == D_UNPACK_LANE) {\n            answer = OS64_DOM_PORT_BROKEN;\n',
      '        } else if (message->clone == NULL && broke.rule == D_UNPACK_LANE + 100) {\n            answer = OS64_DOM_PORT_BROKEN;\n'),
