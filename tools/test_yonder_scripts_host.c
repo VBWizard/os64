@@ -20103,6 +20103,20 @@ static void frames_script_cases(void) {
     check(a!=NULL && !(a->frame_events_owed&FRAME_OWES_DOM_LOADED),"frame scripts: a frame admitted after its parse is owed no DOMContentLoaded");
     frames_load_drop();
 
+    /* Between the two, the parse over and the load waiting for a sheet, a
+     * window made then reads "interactive". */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><link rel=stylesheet href=held.css>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && !a->load_begun && (a->frame_host==NULL || yonder_frame_member(a->frame_host)==NULL),
+          "frame scripts: a parsed frame with no window waits for its sheet");
+    check(frames_js("out.textContent=document.getElementById('a').contentDocument.readyState") &&
+          probe_text_is("out","interactive"),
+          "frame scripts: a frame admitted between its parse's end and its load reads interactive");
+    (void)sheet_land("held.css","p{color:#123456}");
+    frames_load_drop();
+
     /* A frame navigated to a text body, its head in and none of its bytes,
      * still shows its parsed document, whose load waited for the sheet it
      * asked for when the navigation's start aborted it: a window made for
@@ -20234,6 +20248,31 @@ static void frames_script_cases(void) {
           frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
           probe_text_is("out","loading,rinteractive,rcomplete,"),
           "frame scripts: a document a navigation aborts hears no DOMContentLoaded it was owed, one readystatechange more");
+    }
+    frames_scripts_settle();
+    frames_load_drop();
+    /* Past its DOMContentLoaded, its load held by a sheet alone: the sheet
+     * lands while the new document is still awaited, and the aborted one's
+     * window hears no load. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var heard='';document.addEventListener('readystatechange',"
+                "function(){heard+='r'+document.readyState+','});addEventListener('load',function(){heard+='load,'})</script>"
+                "<link rel=stylesheet href=held.css>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    {
+    bool owed=a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && !a->load_begun;
+    bool set=frames_js("document.getElementById('a').src='g.html'");
+    frames_turn();
+    for (int i=0;i<10;i++) (void)script_turn();
+    bool landed=sheet_land("held.css","p{color:#123456}");
+    for (int i=0;i<10;i++) { sheets_settle(); (void)script_turn(); }
+    a=frames_of(&g.page,"a");
+    check(owed && set && landed && a!=NULL && a->load!=NULL &&
+          frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
+          probe_text_is("out","rinteractive,rcomplete,"),
+          "frame scripts: a document a navigation aborts hears no load when the sheet that held it is in");
     }
     frames_scripts_settle();
     frames_load_drop();
@@ -21830,7 +21869,7 @@ static void frames_load_event_cases(void) {
      * hears two loads. */
     fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
                 "<script>addEventListener('load',function(){parent.note('f');"
-                "parent.document.getElementById('a').src='data:text/html,x'})</script>");
+                "parent.document.getElementById('a').src='mailto:a@example.test'})</script>");
     load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
     fload_settle();
     check((os64_streq(load_log(),"f,a,page,a") || os64_streq(load_log(),"f,a,a,page")) && load_count_true(load_root()),
@@ -22512,6 +22551,8 @@ static void frames_navigation_asker_cases(void) {
     g.page.loaded=true;
     check(frames_js("frames[0].postMessage('replace','*')"),"frame navigation asker: the frame replaces it back");
     frames_scripts_settle();
+    check(os64_streq(g.page.way.url,"https://fixture.test/page#x") && g.way.depth==depth,
+          "frame navigation asker: a frame's replace() of a loaded page's fragment pushes no entry");
     check(frames_js("frames[0].postMessage('assign','*')"),"frame navigation asker: the frame assigns it again");
     frames_scripts_settle();
     check(os64_streq(g.page.way.url,"https://fixture.test/page#y") && g.way.depth==depth+1,
