@@ -15,6 +15,17 @@ typedef struct {
 bool grid_show(grid *, const q_result *, const char *message);
 char *editor_sql(const sbuf_t *, const os64_ui_textview_t *);
 bool recall_sql(sbuf_t *, const char *);
+// Keep the stored bytes even when a duplicate is hidden in the editor.
+// A failed read must not turn into permission to overwrite an unseen draft.
+typedef struct {
+    char *stored;
+    bool ready;
+} q_pad;
+void pad_release(q_pad *pad);
+bool pad_read(q_pad *pad, const char *workspace, const char *provider, const char *path);
+bool pad_restore(const q_pad *pad, sbuf_t *empty, const char *history_head);
+bool pad_write(q_pad *pad, const char *workspace, const char *provider, const char *path,
+               sbuf_t *buffer);
 bool load_sql(sbuf_t *, const char *, char *);
 bool save_document(sbuf_t *, const q_result *, const char *, bool replace);
 #endif

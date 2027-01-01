@@ -63,6 +63,60 @@ fail:
     return false;
 }
 
+void pad_release(q_pad *pad)
+{
+    os64_free(pad->stored);
+    *pad = (q_pad){0};
+}
+
+static bool load_draft(void *user, int64_t id, const char *sql, size_t bytes)
+{
+    (void)id;
+    q_pad *pad = user;
+    if (pad->stored) return false;
+    pad->stored = os64_malloc(bytes + 1);
+    if (!pad->stored) return false;
+    os64_memcpy(pad->stored, sql, bytes + 1);
+    return true;
+}
+
+bool pad_read(q_pad *pad, const char *workspace, const char *provider, const char *path)
+{
+    pad_release(pad);
+    if (!q_load_scratchpad(workspace, provider, path, load_draft, pad)) {
+        pad_release(pad);
+        return false;
+    }
+    pad->ready = true;
+    return true;
+}
+
+bool pad_restore(const q_pad *pad, sbuf_t *empty, const char *history_head)
+{
+    if (!pad->ready) return false;
+    if (!pad->stored || (history_head && os64_streq(pad->stored, history_head))) return true;
+    if (!recall_sql(empty, pad->stored)) return false;
+    empty->dirty = false;
+    return true;
+}
+
+bool pad_write(q_pad *pad, const char *workspace, const char *provider, const char *path,
+               sbuf_t *buffer)
+{
+    if (!pad->ready) return false;
+    // Run may use a selection. A scratchpad holds the complete editor.
+    char *sql = editor_sql(buffer, NULL);
+    if (!sql) return false;
+    bool ok = q_save_scratchpad(workspace, provider, path, pad->stored ? pad->stored : "", sql);
+    if (ok) {
+        os64_free(pad->stored);
+        pad->stored = *sql ? sql : NULL;
+        buffer->dirty = false;
+    }
+    if (!ok || !*sql) os64_free(sql);
+    return ok;
+}
+
 bool load_sql(sbuf_t *b, const char *path, char *error)
 {
     sbuf_t next;

@@ -127,7 +127,7 @@ static void workspace(void)
     assert(!strcmp(list.paths[0], other) && value(file, "PRAGMA user_version") == 1);
 
     int64_t first, id;
-    assert(q_save_scratchpad(file, "SQLite", path, query));
+    assert(q_save_scratchpad(file, "SQLite", path, "", query));
     assert(q_record_run(file, "SQLite", path, query, &first) && first > 0);
     edit(file, "UPDATE history SET pinned=1,last_used=1");
     assert(q_record_run(file, "SQLite", path, query, &id) && id == first);
@@ -165,25 +165,30 @@ static void workspace(void)
     snap.count = 0;
     assert(q_record_run(file, "SQLite", path, "private", &id) && !id);
     assert(q_load_history(file, "SQLite", path, collect_sql, &snap) && !snap.count);
+    assert(!q_save_scratchpad(file, "SQLite", path, query, "private"));
+    assert(!q_save_scratchpad(file, "SQLite", path, "", "private"));
     assert(!value(file, "SELECT count(*) FROM history WHERE sql='private'"));
     edit(file, "UPDATE settings SET save_history=1");
+    assert(!q_save_scratchpad(file, "SQLite", path, "", "stale window"));
+    assert(!q_save_scratchpad(file, "SQLite", path, "old", ""));
+    assert(!q_save_scratchpad(file, "SQLite", path, "old", "overwrite"));
     sqlite3 *busy = NULL;
     assert(sqlite3_open(file, &busy) == SQLITE_OK);
     assert(sqlite3_exec(busy, "BEGIN EXCLUSIVE", NULL, NULL, NULL) == SQLITE_OK);
     assert(!q_record_run(file, "SQLite", path, "locked", &id) && !id);
-    assert(!q_save_scratchpad(file, "SQLite", path, "locked"));
+    assert(!q_save_scratchpad(file, "SQLite", path, query, "locked"));
     assert(sqlite3_close(busy) == SQLITE_OK);
     assert(q_load_scratchpad(file, "SQLite", path, collect_sql, &snap) && snap.count == 1);
 
     static char big[Q_SQL_LIMIT+2];
     memset(big, 'x', Q_SQL_LIMIT+1);
-    assert(!q_save_scratchpad(file, "SQLite", path, big));
+    assert(!q_save_scratchpad(file, "SQLite", path, query, big));
     assert(!q_record_run(file, "SQLite", path, big, &id));
     big[Q_SQL_LIMIT] = 0;
-    assert(q_save_scratchpad(file, "SQLite", path, big));
+    assert(q_save_scratchpad(file, "SQLite", path, query, big));
     snap = (snapshot){ .expected=big };
     assert(q_load_scratchpad(file, "SQLite", path, collect_sql, &snap) && snap.count == 1);
-    assert(q_save_scratchpad(file, "SQLite", path, ""));
+    assert(q_save_scratchpad(file, "SQLite", path, big, ""));
     snap.count = 0;
     assert(q_load_scratchpad(file, "SQLite", path, collect_sql, &snap) && !snap.count);
     edit(file, "UPDATE history SET sql='before'||char(0)||'after'");
@@ -196,11 +201,11 @@ static void workspace(void)
     assert(!value("collision.db", "SELECT count(*) FROM sqlite_schema WHERE name='settings'"));
     assert(value("collision.db", "SELECT count(*) FROM recents") == 1);
     edit(file, "PRAGMA user_version=2");
-    assert(!q_save_scratchpad(file, "SQLite", path, query));
+    assert(!q_save_scratchpad(file, "SQLite", path, "", query));
     assert(!q_remember_db(file, "SQLite", path));
     assert(value(file, "PRAGMA user_version") == 2);
     assert(!q_record_run("unrelated.db", "SQLite", path, query, &id));
-    assert(!q_save_scratchpad(file, "SQLite", "relative", query));
+    assert(!q_save_scratchpad(file, "SQLite", "relative", "", query));
 }
 
 static void workspace_visit(void)

@@ -6,12 +6,26 @@ provider works with local SQLite files. Server connections such as PostgreSQL
 are outside this release.
 
 From the desktop, right-click the wallpaper and choose **Tools → Quarry SQL**.
-From a shell on a graphical boot, run `/bin/quarry` or give it an existing
-database path.
+In Roam, open a `.db` database or a `.sql` script. If you have personal
+file associations, use **Open With** to choose `/bin/quarry` and remember
+the choice for each extension.
+
+From Husk on a graphical desktop, run `quarry` by itself or give it an
+existing database, a script, or both. Opening a script loads it into the
+editor. Check the connection before pressing **F5** to execute it.
 
 ```sh
-/bin/quarry /home/orchard.db
+quarry /home/orchard.db
+quarry /home/report.sql
+quarry /home/orchard.db /home/report.sql
+quarry -d /home/orchard.db -s /home/report.txt
 ```
+
+A path ending in `.sql` in any letter case selects a script. Other paths
+select databases. Use `-d` or `--database` and `-s` or `--sql` to override
+that choice. Either order works. Use `--` before a path beginning with a
+dash. If the startup script cannot be loaded, Quarry leaves the editor
+empty and reports the error before opening a database.
 
 ![Quarry with the recent databases menu open above the orchard query and its two rows of fruit](quarry.png)
 
@@ -19,9 +33,10 @@ The connection strip identifies the current connection. **Schema** and **History
 are on the left. On the right, type SQL above the results grid. The bottom
 line reports errors, row and change counts, and elapsed time.
 
-**Quarry saves the SQL you run by default**, including literal values in
-failed or canceled queries. See [query history](#query-history) to turn
-off recording before running sensitive SQL.
+**By default Quarry stores both the SQL you run and unfinished scratchpad
+text** in `$HOME/.quarry.db`. This includes literal values in failed or
+canceled queries. [Turn off recording](#inspect-the-workspace) before
+typing sensitive SQL.
 
 ## Reopen a recent database
 
@@ -48,7 +63,7 @@ for the workspace file to be released before they can read or update it.
 1. Choose **New DB** and enter a fresh name such as `/home/orchard.db`.
    Use **Open DB** for an existing database. Check the connection strip
    before running SQL. If opening fails, your previous connection stays open.
-2. Paste the following script into the editor. Click **Run** or press **F5**.
+2. Enter the following script into the editor. Click **Run** or press **F5**.
 
 ```sql
 CREATE TABLE fruit(name TEXT PRIMARY KEY, quantity INTEGER);
@@ -64,7 +79,7 @@ SELECT name, quantity FROM fruit ORDER BY name;
    the grid lists columns, declared types, explicit NOT NULL flags, defaults,
    primary-key positions and hidden or generated column codes. For indexes
    and triggers it shows the owning table and SQL definition.
-5. Choose **Close DB**, reopen the file, and run the selected query.
+5. Choose **Close DB**, reopen the file, select the last line again and run it.
    The committed rows are in the database. **Save SQL** saves the editor
    text separately.
 
@@ -76,6 +91,7 @@ SELECT name, quantity FROM fruit ORDER BY name;
 | Request cancellation | **Stop** or **Esc** |
 | Reopen a recent database | Arrow beside **Open DB** or **Ctrl+R** |
 | Open an SQL script | **Open SQL** or **Ctrl+O** |
+| Return from a script to the scratchpad | **Scratchpad** or **Ctrl+W** |
 | Save the whole editor to a chosen path | **Save SQL** or **Ctrl+S** |
 | Bring back a previous query without executing it | Select a History entry and choose **Recall** |
 | Export the current grid | **CSV** |
@@ -123,6 +139,31 @@ cancellation at a progress check. A storage operation can delay the response.
 Stopping a script does not undo earlier commits. Check the connection strip
 and query the affected rows if the outcome is uncertain.
 
+## Scratchpads
+
+Each database has its own unnamed editor. Quarry saves the entire draft
+when you switch or close databases, open an SQL file or quit normally.
+It restores that draft when you return. Launching Quarry without a file
+or choosing **Close DB** gives you a separate draft for disconnected work.
+The selection and cursor position reset on restore.
+
+Try running `SELECT 42;`, then add a second line and leave it half written.
+Reopen the database. **History** shows what you ran, and the editor holds
+both lines. If the whole draft matches the newest History entry byte for
+byte, the editor opens blank. Use **Recall** to bring the query back.
+Even one extra space keeps the draft visible.
+
+A named script takes precedence over a scratchpad and stays open when you
+switch databases. **Scratchpad** or **Ctrl+W** takes you back to the draft
+for the current connection. Opening a script does not run it or replace
+your stored draft. Saving a draft as a file clears its old scratchpad copy.
+
+An automatic save can fail if the workspace is unavailable, another window
+changed the draft, recording is disabled or the text exceeds 1 MiB. Choose
+**Keep** and use **Save SQL** to preserve your work. If a draft could not
+be read, **Scratchpad** retries the load. Use **Save SQL** for a durable
+copy before a forced close or reboot.
+
 ## Query history
 
 **History** shows the latest 20 runs for the connected database. Switch
@@ -150,8 +191,8 @@ home directory. You can also run `/bin/quarry /home/.quarry.db` if your
 home directory is `/home`.
 
 **Session history** starts empty. Queries you run here stay in memory
-until you close the workspace or switch databases. The editor still holds
-your text. Check the connection strip before pressing **F5**.
+until you close the workspace or switch databases. While inspecting this
+file, the unnamed editor is temporary too. Use **Save SQL** to keep it.
 
 Try this query to see the latest stored entries across databases.
 
@@ -171,8 +212,9 @@ Use `1` to turn recording back on. Finish any open transaction, then press
 **Ctrl+R** or use the **Open DB** arrow to return to a recent database.
 The menu reflects committed changes to the list. Quarry reads the saved
 settings when you switch. Turning recording off leaves previously stored
-SQL on disk.
-While it is off, Quarry shows new runs in memory until you disconnect.
+SQL on disk. While it is off, Quarry keeps new runs in memory until you
+disconnect and does not automatically store new scratchpad text. Existing
+drafts can still be opened.
 
 **History \*** means the list may be incomplete or include temporary
 entries. This happens when the workspace is busy, when a run cannot be
@@ -183,9 +225,9 @@ into the workspace later. Save any scripts you need to keep.
 
 An asterisk beside SQL marks unsaved edits. Saving writes the whole editor,
 even when part of it is selected. **Keep** returns to your unsaved text.
-**Discard** allows the pending close, open or recall to continue. Changing
-databases keeps the editor text. Check the target before reusing a query.
-Unexecuted edits are absent from history. Use **Save SQL** to keep them.
+**Discard** allows the pending action to continue. Quarry asks before
+replacing edits to a named file. Use **Save SQL** to write those edits
+to disk. Automatic scratchpad saves do not modify a script file.
 
 **CSV** writes a header and the rows from the current complete grid.
 It is disabled for partial previews and messages. Text with embedded line

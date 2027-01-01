@@ -29,6 +29,15 @@ static os64_directory_t *test_directory;
 static unsigned navigations;
 
 void *os64_malloc(size_t n) { return allocation_failure?NULL:malloc(n); }
+void *os64_realloc(void *p,size_t n) { return allocation_failure?NULL:realloc(p,n); }
+int64_t os64_seek(int32_t fd,int64_t offset,int32_t whence)
+{
+    assert((fd==10 || fd==11) && !offset);
+    assert(whence==OS64_SEEK_SET || whence==OS64_SEEK_END);
+    size_t size=fd==10?strlen(settings):mapping_size;
+    cursor[fd-10]=whence==OS64_SEEK_END?size:0;
+    return (int64_t)cursor[fd-10];
+}
 void os64_free(void *p) { free(p); }
 int64_t os64_open(const char *path,const char *mode)
 {
@@ -138,6 +147,18 @@ static void resolve(const char *file,os64_launch_status_t want,const char *appli
 }
 static void configuration_tests(void)
 {
+    char shipped[OS64_CONF_MAX];
+    FILE *file=fopen("etc/file-associations.conf","r");
+    assert(file);
+    size_t length=fread(shipped,1,sizeof(shipped)-1,file);
+    assert(feof(file) && !ferror(file));
+    fclose(file);
+    shipped[length]=0;
+    rules(shipped);
+    resolve("/home/fruit.DB",OS64_LAUNCH_OK,"/bin/quarry");
+    resolve("/home/a folder/seed.Sql",OS64_LAUNCH_OK,"/bin/quarry");
+    resolve("/home/.quarry.db",OS64_LAUNCH_OK,"/bin/quarry");
+    resolve("/home/seed.sql.txt",OS64_LAUNCH_OK,"/bin/scribe");
     rules(".txt = /bin/old\n.TXT = /apps/a program\n.md=/bin/scribe\n");
     resolve("/home/a folder/a \"quote\";$(literal).TxT",OS64_LAUNCH_OK,"/apps/a program");
     resolve("/dir.txt/no-extension",OS64_LAUNCH_UNASSOCIATED,"");

@@ -243,19 +243,27 @@ bool q_load_scratchpad(const char *workspace, const char *provider, const char *
 }
 
 bool q_save_scratchpad(const char *workspace, const char *provider, const char *path,
-                       const char *sql)
+                       const char *previous, const char *sql)
 {
-    if (!valid_path(path) || !valid_sql(sql)) return false;
+    if (!valid_path(path) || !valid_sql(previous) || !valid_sql(sql)) return false;
+    if (!*previous && !*sql) return true;
     sqlite3 *db = open_workspace(workspace);
     if (!db) return false;
+    int enabled;
+    if (*sql && (!history_setting(db, &enabled) || !enabled)) return finish(db, false);
+
+    // Two disconnected windows can edit the same draft. Match the text we
+    // read so a later save in another window survives a stale update.
+    const char *query = !*previous ?
+        "INSERT INTO scratchpads(provider,path,sql) VALUES(?1,?2,?3)" :
+        *sql ? "UPDATE scratchpads SET sql=?3 WHERE provider=?1 AND path=?2 AND sql=?4" :
+               "DELETE FROM scratchpads WHERE provider=?1 AND path=?2 AND sql=?3";
     sqlite3_stmt *s = NULL;
-    const char *query = *sql ?
-        "INSERT INTO scratchpads(provider,path,sql) VALUES(?1,?2,?3)"
-        " ON CONFLICT(provider,path) DO UPDATE SET sql=excluded.sql" :
-        "DELETE FROM scratchpads WHERE provider=?1 AND path=?2";
     bool ok = target(db, &s, query, provider, path) &&
-              (!*sql || sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK) &&
-              sqlite3_step(s) == SQLITE_DONE;
+              sqlite3_bind_text(s, 3, *sql ? sql : previous, -1, SQLITE_STATIC) == SQLITE_OK &&
+              (!*sql || !*previous ||
+               sqlite3_bind_text(s, 4, previous, -1, SQLITE_STATIC) == SQLITE_OK) &&
+              sqlite3_step(s) == SQLITE_DONE && sqlite3_changes(db) == 1;
     ok = sqlite3_finalize(s) == SQLITE_OK && ok;
     return finish(db, ok);
 }
