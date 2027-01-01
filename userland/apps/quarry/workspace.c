@@ -88,25 +88,30 @@ static bool target(sqlite3 *db, sqlite3_stmt **s, const char *sql,
            sqlite3_bind_text(*s, 2, path, -1, SQLITE_STATIC) == SQLITE_OK;
 }
 
+static bool remember_path(sqlite3 *db, const char *provider, const char *path)
+{
+    sqlite3_stmt *s = NULL;
+    // A fresh rowid on every visit gives a stable order even for opens in
+    // the same clock tick. Eviction affects the recent list for this provider.
+    bool ok = target(db, &s, "INSERT OR REPLACE INTO main.recents(provider,path) VALUES(?1,?2)", provider, path) &&
+              sqlite3_step(s) == SQLITE_DONE;
+    ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+    if (ok) {
+        ok = prepare(db, &s,
+            "DELETE FROM main.recents WHERE id IN (SELECT id FROM main.recents WHERE provider=?1"
+            " ORDER BY id DESC LIMIT -1 OFFSET ?2)", provider) &&
+            sqlite3_bind_int(s, 2, Q_RECENTS) == SQLITE_OK && sqlite3_step(s) == SQLITE_DONE;
+        ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+    }
+    return ok;
+}
+
 bool q_remember_db(const char *workspace, const char *provider, const char *path)
 {
     if (!valid_path(path)) return false;
     sqlite3 *db = open_workspace(workspace);
     if (!db) return false;
-    sqlite3_stmt *s = NULL;
-    // A fresh rowid on every visit gives a stable order even for opens in
-    // the same clock tick. Eviction affects the recent list for this provider.
-    bool ok = target(db, &s, "INSERT OR REPLACE INTO recents(provider,path) VALUES(?1,?2)", provider, path) &&
-              sqlite3_step(s) == SQLITE_DONE;
-    ok = sqlite3_finalize(s) == SQLITE_OK && ok;
-    if (ok) {
-        ok = prepare(db, &s,
-            "DELETE FROM recents WHERE id IN (SELECT id FROM recents WHERE provider=?1"
-            " ORDER BY id DESC LIMIT -1 OFFSET ?2)", provider) &&
-            sqlite3_bind_int(s, 2, Q_RECENTS) == SQLITE_OK && sqlite3_step(s) == SQLITE_DONE;
-        ok = sqlite3_finalize(s) == SQLITE_OK && ok;
-    }
-    return finish(db, ok);
+    return finish(db, remember_path(db, provider, path));
 }
 
 // Read main explicitly. A user's TEMP table can have the same name.
@@ -145,17 +150,34 @@ bool q_recent_dbs(const char *workspace, const char *provider, q_recents *out)
     return false;
 }
 
+// A file at the workspace path may be unrelated or from a newer Quarry.
+// Recognize both supported versions without initializing or migrating it.
+static bool active_workspace(sqlite3 *db)
+{
+    int id, version;
+    return db && sqlite3_get_autocommit(db) &&
+           scalar(db, "PRAGMA main.application_id", &id) && id == WORKSPACE_ID &&
+           scalar(db, "PRAGMA main.user_version", &version) &&
+           (version == 0 || version == WORKSPACE_VERSION);
+}
+
+bool q_sqlite_remember_workspace(sqlite3 *db, const char *path)
+{
+    // Record the visit on connect, before the editor can start a transaction.
+    // The workspace already holds the file lease, so use that same handle.
+    if (!valid_path(path) || !active_workspace(db) ||
+        sqlite3_exec(db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) return false;
+    if (remember_path(db, q_sqlite.name, path) &&
+        sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) == SQLITE_OK) return true;
+    if (!sqlite3_get_autocommit(db))
+        sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+    return false;
+}
+
 bool q_sqlite_workspace_recents(sqlite3 *session, q_recents *out)
 {
     out->count = 0;
-    // Opening the menu must not migrate a legacy workspace, change session
-    // pragmas or complete a transaction started in the editor.
-    int id, version;
-    return session && sqlite3_get_autocommit(session) &&
-           scalar(session, "PRAGMA main.application_id", &id) && id == WORKSPACE_ID &&
-           scalar(session, "PRAGMA main.user_version", &version) &&
-           (version == 0 || version == WORKSPACE_VERSION) &&
-           read_recents(session, q_sqlite.name, out);
+    return active_workspace(session) && read_recents(session, q_sqlite.name, out);
 }
 
 static bool valid_sql(const char *sql)

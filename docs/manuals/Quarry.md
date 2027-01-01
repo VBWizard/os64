@@ -37,9 +37,11 @@ Quarry stores normalized absolute paths in `$HOME/.quarry.db` (by default
 in different folders have separate entries. Reopening a database moves it to
 the top. Older entries drop off the list without deleting the database files.
 If the workspace is busy or unwritable, you can still use **Open DB**.
-When you open the workspace itself, the menu reads the list through your
-open connection. Other windows still need to wait for the workspace file
-to be released before they can read or update it.
+Opening `.quarry.db` itself adds it to the list, too. Quarry records the
+visit and reads the menu through the open connection. After switching
+databases or restarting Quarry, use **Ctrl+R** to return to the workspace.
+Queries run there stay in **Session history**. Other windows must wait
+for the workspace file to be released before they can read or update it.
 
 ## Make your first database
 

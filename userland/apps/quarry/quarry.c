@@ -318,16 +318,17 @@ static void connect_to(const char *path, bool create)
     else app.workspace_mode = SEPARATE_WORKSPACE;
     if (app.workspace_mode == ACTIVE_WORKSPACE) {
         app.history.text = "Session history";
-    } else {
-        if (app.workspace_mode == NO_WORKSPACE ||
-            !q_load_history(app.workspace, app.provider->name, app.path, load_entry, NULL)) {
-            clear_history();
-            app.history.text = "History *";
-        }
-        if (!*app.catalog.error &&
-            (app.workspace_mode == NO_WORKSPACE ||
-             !q_remember_db(app.workspace, app.provider->name, app.path)))
-            note("Connected. Could not update recent databases.");
+    } else if (app.workspace_mode == NO_WORKSPACE ||
+               !q_load_history(app.workspace, app.provider->name, app.path, load_entry, NULL)) {
+        clear_history();
+        app.history.text = "History *";
+    }
+    if (!*app.catalog.error) {
+        bool saved = app.workspace_mode == ACTIVE_WORKSPACE ?
+            q_sqlite_remember_workspace(app.db, app.path) :
+            app.workspace_mode == SEPARATE_WORKSPACE &&
+            q_remember_db(app.workspace, app.provider->name, app.path);
+        if (!saved) note("Connected. Could not update recent databases.");
     }
     history_list();
 }
