@@ -465,6 +465,24 @@ static bool geometry_refuse_layout;
  * cannot be measured beside a frame that can), and how many were tried. */
 static const os64_html_document_t *geometry_refuse_doc;
 static uint64_t geometry_refused_doc_tries;
+/* The next layout of this one document answered as one that stopped partway
+ * (flow_incomplete), once, and the document's layouts refused from then on,
+ * until the case puts geometry_refuse_doc back: the retry of a page whose
+ * old tree was let go for the room. The tree so answered is named until the
+ * next layout begins. */
+static const os64_html_document_t *geometry_partial_doc;
+static const flow_tree_t *geometry_partial_tree;
+static void geometry_partial_over(void) { geometry_partial_tree=NULL; }
+static void geometry_partial_take(const os64_html_document_t *doc, const flow_tree_t *tree) {
+    if(geometry_partial_doc==NULL || doc!=geometry_partial_doc || tree==NULL) return;
+    geometry_partial_tree=tree;
+    geometry_partial_doc=NULL;
+    geometry_refuse_doc=doc;
+}
+bool __real_flow_incomplete(const flow_tree_t *);
+bool __wrap_flow_incomplete(const flow_tree_t *tree) {
+    return (tree!=NULL && tree==geometry_partial_tree) || __real_flow_incomplete(tree);
+}
 /* A case's hook at every read of the clock: what script cannot do itself
  * (frames_turns_cases frees a frame between two callbacks). */
 static void (*micros_hook)(void);
@@ -1325,6 +1343,7 @@ static void retire_sample(const os64_html_document_t *doc) {
 flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_t *model,
     int32_t width,const flow_env_t *env) {
     retire_sample(doc);
+    geometry_partial_over();
     // A refusal after reclaiming the old geometry exercises the retry's
     // teardown and recovery, rather than the usual preserve-old-tree path.
     if(budget_active && budget_refuse_retry && g.page.tree==NULL) {
@@ -1334,6 +1353,7 @@ flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_
     if(geometry_refuse_layout) return NULL;
     if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout(doc,model,width,env);
+    geometry_partial_take(doc,tree);
     if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
     layout_delay_spend();
@@ -1347,6 +1367,7 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
     int32_t width,const flow_env_t *env,const flow_tree_t *previous,const flow_reuse_inputs_t *inputs,flow_profile_t *profile,
     int64_t (*clock)(void *),void *clock_ctx) {
     retire_sample(doc);
+    geometry_partial_over();
     // A refusal after reclaiming the old geometry exercises the retry's
     // teardown and recovery, rather than the usual preserve-old-tree path.
     if(budget_active && budget_refuse_retry && g.page.tree==NULL) {
@@ -1357,6 +1378,7 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
     if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout_incremental(doc,model,width,env,previous,inputs,profile,clock,clock_ctx);
     if(profile) last_graft_profile=*profile;
+    geometry_partial_take(doc,tree);
     if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
     layout_delay_spend();
