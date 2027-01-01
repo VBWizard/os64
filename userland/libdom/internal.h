@@ -3355,6 +3355,9 @@ void d_media_session_facts(os64_dom_t *dom, bool *playing, bool *paused_after_pl
 /* A video element's picture size as shown (videoWidth, videoHeight): 0
  * before HAVE_METADATA, with no picture, or with no record yet. */
 void d_media_video_size(os64_dom_t *dom, const os64_html_node_t *node, uint32_t *width, uint32_t *height);
+/* The picture a video shows now, in `view` until the next call that may run
+ * script, with nothing to give back; d_image_borrow's answers. */
+os64_dom_image_status_t d_media_still(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_image_view_t *view);
 /* A video element's playback quality counters (getVideoPlaybackQuality):
  * pictures shown and dropped since its load, 0 with no session. */
 void d_media_quality(os64_dom_t *dom, const os64_html_node_t *node, uint64_t *shown, uint64_t *dropped);

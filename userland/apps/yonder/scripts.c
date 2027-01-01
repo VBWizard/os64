@@ -6096,6 +6096,11 @@ bool yonder_scripts_media_turn(yonder_scripts_t *s)
     return s->dom != NULL && os64_dom_media_turn(s->dom);
 }
 
+uint64_t yonder_scripts_media_next(const yonder_scripts_t *s)
+{
+    return s != NULL && !s->dead && s->options.modern && s->dom != NULL ? os64_dom_media_next(s->dom) : UINT64_MAX;
+}
+
 bool yonder_scripts_media_pending(const yonder_scripts_t *s)
 {
     return s != NULL && !s->dead && s->dom != NULL && os64_dom_media_due(s->dom);

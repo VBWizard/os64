@@ -139,6 +139,12 @@ struct yonder_media {
     bool player_finished;           // its `finished`: it reads no byte again
     bool player_told;               // the asks made before it existed have been given to it
     bool player_loaded;             // os64_media_player_loaded told
+    // A picture lent to a canvas (yonder_media_still): the converter kept
+    // from one ask to the next, the window's alone; and, under `lock`,
+    // whether the page may not read the pixels back (an opaque response,
+    // told by the thread that took its head, or a file not the page's).
+    os64_media_still_t still;
+    bool tainted;
     bool size_told;                 // a conversion size was told (yonder_media_size, or the natural one)
     bool probe_told;                // the window has put the probe's length into `facts`
     bool bytes_failed;              // the bytes' failure (`failed`, `why`), copied under `lock` by
@@ -344,6 +350,17 @@ static bool keep(yonder_media_t *m, const uint8_t *data, size_t n)
     return true;
 }
 
+// A response's type, heard before any byte of it is kept, so no picture is
+// made from an opaque one before the session is tainted by it.
+static void response_heard(yonder_media_t *m, const yonder_fetched_t *got)
+{
+    if (got->type != WAY_TYPE_OPAQUE)
+        return;
+    os64_lock_acquire(&m->lock);
+    m->tainted = true;
+    os64_lock_release(&m->lock);
+}
+
 // The running fetch's head: its status, where its body begins, the
 // resource's length, and whether the server answers ranges: a 206 says
 // so, and so may a 200's Accept-Ranges. A request for the bytes from past
@@ -352,6 +369,7 @@ static bool keep(yonder_media_t *m, const uint8_t *data, size_t n)
 // fails the load (`why` says why).
 static bool head_taken(yonder_media_t *m, const yonder_fetched_t *head)
 {
+    response_heard(m, head);
     m->heard.status = head->status;
     yonder_media_content_type(head->headers, head->headers_len, m->heard.type, sizeof(m->heard.type));
     if (head->status != 0 && (head->status < 200 || head->status > 299)) {
@@ -470,6 +488,7 @@ static bool pump_ahead(yonder_media_t *m, uint64_t ahead)
     os64_lock_release(&m->lock);
     if (done && !m->arrived && !m->failed && !m->headed) {
         if (got != NULL) {
+            response_heard(m, got);
             m->heard.status = got->status;
             yonder_media_content_type(got->headers, got->headers_len, m->heard.type, sizeof(m->heard.type));
         }
@@ -1239,6 +1258,7 @@ struct os64_media_output *yonder_media_shared_output(void)
 // Frees a session no thread is using any more (threads_done_locked).
 static void session_free(yonder_media_t *m)
 {
+    yonder_media_still_rest(m);
     if (m->fed != NULL)
         os64_media_fed_close(m->fed);   // the page's hold, if the close never came
     if (m->file >= 0)
@@ -1282,6 +1302,8 @@ yonder_media_t *yonder_media_open(const yonder_media_request_t *r)
     m->referrer = r->referrer != NULL ? copy_text(r->referrer) : NULL;
     m->policy = r->policy;
     m->picture = r->picture;
+    // A file answers no fetch, so its pictures are judged by who asks.
+    m->tainted = is_scheme(r->url, "file:") && (r->referrer == NULL || !is_scheme(r->referrer, "file://"));
     os64_strcopy(m->element, sizeof(m->element), r->element != NULL ? r->element : (r->picture ? "video" : "audio"));
     m->named = copy_text(r->named != NULL ? r->named : r->url);
     if (m->url == NULL || (r->referrer != NULL && m->referrer == NULL) || m->named == NULL || os64_bell_make(&m->bell) != 0 ||
@@ -1804,6 +1826,45 @@ void yonder_media_shown_done(yonder_media_t *m, os64_media_player_view_t *view)
     if (p != NULL)
         os64_media_player_shown_done(p, view);
     *view = (os64_media_player_view_t){0};
+}
+
+os64_dom_media_still_answer_t yonder_media_still(yonder_media_t *m, os64_dom_media_still_t *still)
+{
+    os64_media_player_t *p = m->picture ? player_of(m) : NULL;
+    if (p == NULL)
+        return OS64_DOM_MEDIA_STILL_NONE;
+    int r;
+    if (still->pixels == NULL) {
+        os64_media_player_view_t view = {0};
+        r = os64_media_player_shown(p, &view);
+        if (r == 0)
+            os64_media_player_shown_done(p, &view);
+        else if (r == OS64_MEDIA_BUSY)
+            r = 0;                  // every view of it is out: there is one
+        else
+            r = OS64_MEDIA_NO_PICTURE;
+    } else {
+        m->still.pixels = still->pixels;
+        m->still.width = still->width;
+        m->still.height = still->height;
+        m->still.number = still->number;
+        r = os64_media_player_still(p, &m->still);
+        m->still.pixels = NULL;
+        still->number = m->still.number;
+    }
+    // Read after the picture: what it was made from was heard before it.
+    os64_lock_acquire(&m->lock);
+    still->origin_clean = !m->tainted;
+    os64_lock_release(&m->lock);
+    return r == 0 ? OS64_DOM_MEDIA_STILL_READY
+         : r == OS64_MEDIA_NO_PICTURE ? OS64_DOM_MEDIA_STILL_NONE : OS64_DOM_MEDIA_STILL_REFUSED;
+}
+
+void yonder_media_still_rest(yonder_media_t *m)
+{
+    if (m->still.scaler != NULL)
+        os64_media_scaler_destroy(m->still.scaler);
+    m->still = (os64_media_still_t){0};
 }
 
 void yonder_media_size(yonder_media_t *m, uint32_t width, uint32_t height)

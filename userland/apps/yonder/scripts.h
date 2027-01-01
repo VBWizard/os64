@@ -50,6 +50,9 @@ bool yonder_scripts_image_fire(yonder_scripts_t *,os64_js_outcome_t *);
 // date with their sound (no script; true when a task waits), whether one
 // of their tasks waits, and one run as a task.
 bool yonder_scripts_media_turn(yonder_scripts_t *scripts);
+// When that turn is next owed with no news from a session
+// (os64_dom_media_next); UINT64_MAX for none.
+uint64_t yonder_scripts_media_next(const yonder_scripts_t *scripts);
 bool yonder_scripts_media_pending(const yonder_scripts_t *scripts);
 bool yonder_scripts_media_fire(yonder_scripts_t *scripts, os64_js_outcome_t *outcome);
 // What the page asked of Media Source Extensions and was told (dom/media.h's
