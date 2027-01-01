@@ -54,6 +54,8 @@
 // passed, leaving the shown picture alone, so the queues keep moving and
 // the sound plays on. Playing or paused, a picture owed after a seek (or
 // the open) lands unshown then, so facts.seeked moves with nobody watching.
+// The media's last picture is kept aside when it is passed so: a frame call
+// after the end is answered it.
 //
 // LOCKS: the player's lock is taken after its output's, never before; the
 // player never calls into the output while holding it, and makes no GUI
@@ -226,6 +228,15 @@ typedef struct {
     int way;                        // OS64_MEDIA_SCALED_*
 } os64_media_player_conversion_t;
 
+// What the stills (os64_media_player_still) have cost the caller's thread:
+// how many were converted, their microseconds in total and the worst (the
+// scaler's make included), and how often and how long at most a call waited
+// for a source that was out.
+typedef struct {
+    uint64_t made, total_us, waits;
+    int64_t worst_us, wait_worst_us;
+} os64_media_player_stills_t;
+
 typedef struct {
     int state;                      // OS64_MEDIA_PLAYER_*
     bool probed;                    // `info` holds (metadata)
@@ -266,7 +277,8 @@ typedef struct {
     uint32_t pictures_held;
     uint64_t pictures_bytes;
     os64_media_player_conversion_t convert;
-    uint32_t sound_queued;          // frames
+    os64_media_player_stills_t stills;
+    uint32_t sound_queued;         // frames
     uint32_t delay_us;              // the sink's
     int64_t sync;
     int64_t conversion_us;
@@ -351,6 +363,33 @@ typedef struct {
 // after it.
 int os64_media_player_shown(os64_media_player_t *p, os64_media_player_view_t *out);
 void os64_media_player_shown_done(os64_media_player_t *p, os64_media_player_view_t *view);
+
+// A STILL: the picture the pace last picked, converted from the decoded
+// picture at a size of the caller's own, whatever size the player converts
+// to (a page's canvas takes the video at its natural size while its box
+// shows it at another).
+typedef struct {
+    uint32_t *pixels;               // the caller's: XRGB rows of `width`, `height` of them, the X byte 0xFF
+    uint32_t width, height;
+    uint64_t number;                // the picture in `pixels`; 0 none. The caller sets it to 0 with a new
+                                    // buffer or a new size
+    os64_media_scaler_t *scaler;    // made by the call for the size asked and kept for the next; the
+    uint32_t scaler_w, scaler_h;    // caller's to destroy (os64_media_scaler_destroy)
+} os64_media_still_t;
+
+// `s` filled with that picture, on the calling thread. Returns 0, having
+// converted nothing when `s` holds it already (its `number`);
+// OS64_MEDIA_NO_PICTURE with none picked or after a failure, `s` as it was;
+// or the scaler's refusal, `number` then 0. Moves nothing in the pace: a
+// caller that owns it asks os64_media_player_frame first, or is given the
+// picture of its last frame call.
+//
+// It waits for one thing: while the picture is being converted again for a
+// new size, its decoded picture is with the picture thread, and the call
+// sleeps, holding no lock, until that one conversion ends (facts.stills).
+// Everything else is the conversion itself, made with no lock held.
+// The caller's thread, as `frame`; never two at once.
+int os64_media_player_still(os64_media_player_t *p, os64_media_still_t *s);
 
 #pragma GCC visibility pop
 

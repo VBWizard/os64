@@ -3,8 +3,8 @@
 // THE THREADS AND THE LOCK.
 //
 //   caller    every public call: the controls, the size, `frame` (the
-//             pace's pick and judge, the picture on the screen, `shown`)
-//             and the facts.
+//             pace's pick and judge, the picture on the screen, `shown`),
+//             the facts, and a still's conversion (os64_media_player_still).
 //   decoding  opens the media, then every libmedia call but release and
 //             the scaler: pulls with os64_media_next, asking only for the
 //             kinds its queues have room for, and pushes into the decoded
@@ -47,7 +47,10 @@
 #define SHOWN_VIEWS 2                     // os64_media_player_shown's pins held at once, at most
 // The ready ones, the one shown, one being converted, one reconverted, and
 // one for each view `shown` may hold (a pinned frame retired is not free
-// until it is given back). Frames are allocated at first use.
+// until it is given back). `last_unasked` leaves the ready queue to be it;
+// with the loop turned on since, the queue can fill beside it, one frame
+// fewer then to convert into until the next pick or retire. Frames are
+// allocated at first use.
 #define FRAMES (READY_DEPTH + 3 + SHOWN_VIEWS)
 #define PCM_FRAMES (2u * RATE)            // two seconds of sound queued
 #define CHUNK_FRAMES 4096u                // what the decoding thread asks for at once
@@ -80,6 +83,7 @@ typedef struct frame {
     uint32_t w, h;
     int64_t at, duration;
     os64_media_picture_t *source;         // kept until retired: a resize converts it again
+    uint64_t number;                      // which decoded picture it is: a reconversion keeps it
     struct frame *next_free;
     // PINNED (os64_media_player_shown, the show thread's copy): a retire
     // is owed and done at the last unpin, so a pinned frame's pixels never
@@ -127,7 +131,18 @@ struct os64_media_player {
     frame_t *free_frames;
     frame_t *shown;                       // the caller's: the picture on the screen
     frame_t *reconverted;                 // the shown one converted again at a new size
+    // The pictures' last one, its time over with nobody asking for frames
+    // (retire_unasked): out of the ready queue, so the end can come, and
+    // shown by the next pick, whoever makes it.
+    frame_t *last_unasked;
     uint32_t shown_serial, told_serial;
+    uint64_t numbered;                    // the pictures numbered so far (frame_t.number)
+    // The source os64_media_player_still is converting on the caller's
+    // thread, with the lock let go: no reconversion takes it, and a retire
+    // of its frame leaves its release (`lent_owed`) to the call.
+    os64_media_picture_t *lent;
+    bool lent_owed;
+    os64_media_player_stills_t stills;    // what the stills have cost (facts)
 
     int state;
     bool want_play;                       // last play/pause request, including while opening or ended
@@ -233,8 +248,9 @@ static void release_decoded(void *context, void *handle)
     collect_add(context, handle);
 }
 
-// A frame back on the free list, its source collected; a pinned one at its
-// last unpin. Under the lock.
+// A frame back on the free list, its source collected, or, while a still
+// reads it, left to that call to collect; a pinned one at its last unpin.
+// Under the lock.
 static void frame_retire(os64_media_player_t *p, frame_t *f, collect_t *c)
 {
     if (f == NULL)
@@ -243,7 +259,10 @@ static void frame_retire(os64_media_player_t *p, frame_t *f, collect_t *c)
         f->retire_owed = true;
         return;
     }
-    collect_add(c, f->source);
+    if (f->source != NULL && f->source == p->lent)
+        p->lent_owed = true;
+    else
+        collect_add(c, f->source);
     f->source = NULL;
     f->next_free = p->free_frames;
     p->free_frames = f;
@@ -256,6 +275,20 @@ static void frame_unpin(os64_media_player_t *p, frame_t *f, collect_t *c)
         f->retire_owed = false;
         frame_retire(p, f, c);
     }
+}
+
+// A reconversion not to be shown: retired, the source it took with it back
+// with the picture on the screen, which can then be converted again. Under
+// the lock.
+static void reconverted_drop(os64_media_player_t *p, collect_t *c)
+{
+    frame_t *f = p->reconverted;
+    p->reconverted = NULL;
+    if (f != NULL && p->shown != NULL && p->shown->source == NULL && p->shown->number == f->number) {
+        p->shown->source = f->source;
+        f->source = NULL;
+    }
+    frame_retire(p, f, c);
 }
 
 static void release_ready(void *context, void *handle)
@@ -365,9 +398,11 @@ static uint32_t seek_to(os64_media_player_t *p, int64_t target, collect_t *c, in
     p->newest = -1;
     p->owed = true;
     p->sound_over = false;
-    // A reconversion of the picture from before the seek is not shown after it.
-    frame_retire(p, p->reconverted, c);
-    p->reconverted = NULL;
+    // A reconversion of the picture from before the seek is not shown after
+    // it, and neither is the media's last one, if nobody had asked for it.
+    reconverted_drop(p, c);
+    frame_retire(p, p->last_unasked, c);
+    p->last_unasked = NULL;
     p->reconvert = false;
     p->state = play ? OS64_MEDIA_PLAYER_BUFFERING : OS64_MEDIA_PLAYER_PAUSED;
     (void)os64_bell_ring(&p->decode_bell);
@@ -439,7 +474,9 @@ static uint32_t readiness(const os64_media_player_t *p)
         return fed_readiness(p, now_us());
     bool queued = os64_media_queue_count(&p->pcm) > 0 || sound_all_queued(p);
     bool current = p->probed && p->failure == 0 &&
-                   (p->has_picture ? p->shown != NULL || os64_media_pictures_count(&p->ready) > 0 : queued);
+                   (p->has_picture ? p->shown != NULL || p->last_unasked != NULL ||
+                                         os64_media_pictures_count(&p->ready) > 0
+                                   : queued);
     bool future = current &&
                   (!p->has_picture || os64_media_pictures_count(&p->ready) > 0 ||
                    os64_media_pictures_finished(&p->decoded)) &&
@@ -574,10 +611,22 @@ static void voice_room(void *ctx)
     (void)os64_bell_ring(&p->decode_bell);
 }
 
-// The pace's pick at `clock`, the picture owed shown whatever its time, and
-// a reconversion swapped in. Under the lock.
+// The pace's pick at `clock`, the picture owed (or the first of all) shown
+// whatever its time, and a reconversion swapped in, or the last picture that
+// nobody had asked for. Under the lock.
 static void pick(os64_media_player_t *p, int64_t clock, bool judging, collect_t *c)
 {
+    if (p->last_unasked != NULL && !p->owed) {
+        frame_t *old = p->shown;
+        p->shown_serial++;
+        p->shown = p->last_unasked;
+        p->last_unasked = NULL;
+        frame_retire(p, old, c);
+        // A reconversion is of the picture shown before: it goes with it.
+        frame_retire(p, p->reconverted, c);
+        p->reconverted = NULL;
+        // On to the pace: with the loop turned on since, a newer one may be due.
+    }
     if (p->reconverted != NULL && !p->owed) {
         frame_t *old = p->shown;
         p->shown_serial++;
@@ -593,7 +642,10 @@ static void pick(os64_media_player_t *p, int64_t clock, bool judging, collect_t 
         shown = &shown_entry;
     }
     os64_media_pace_pick_t k = os64_media_pace_pick(&p->pace, &p->ready, clock, shown, judging);
-    if (!k.show && p->owed && os64_media_pictures_count(&p->ready) > 0)
+    // With none shown yet the first is, its time come or not: a seek's or
+    // the open's picture is no longer owed once nobody asked for it
+    // (retire_unasked).
+    if (!k.show && (p->owed || p->shown == NULL) && os64_media_pictures_count(&p->ready) > 0)
         k = (os64_media_pace_pick_t){true, 0, false};
     if (!k.show)
         return;
@@ -643,7 +695,9 @@ static void judge(os64_media_player_t *p, int64_t clock, int64_t now)
 // Nobody has asked for a frame for a while: what the clock passed is retired
 // from the ready queue (counted dropped), the latest one due kept for the
 // next frame call, the shown picture left alone; at the end of the pictures
-// the last one goes too once its time is over, or the end would never come.
+// the last one leaves the queue too once its time is over, or the end would
+// never come, and is kept aside for the next frame call (last_unasked), so
+// a video that ended unwatched shows its last picture to whoever asks.
 // Under the lock.
 static void retire_unasked(os64_media_player_t *p, int64_t now, collect_t *c)
 {
@@ -677,7 +731,8 @@ static void retire_unasked(os64_media_player_t *p, int64_t now, collect_t *c)
         if (last->at + lasts <= clock) {
             os64_media_pictures_entry_t e;
             os64_media_pictures_take(&p->ready, &e);
-            frame_retire(p, e.handle, c);
+            frame_retire(p, p->last_unasked, c);
+            p->last_unasked = e.handle;
             p->pace.dropped++;
         }
     }
@@ -729,8 +784,10 @@ static int64_t picture_thread(void *arg)
         service(p, now);
         // A resize while not playing: the shown picture again, at the new
         // size. A shown frame whose source is out (a reconversion in flight,
-        // its result not yet taken) waits for the result to be swapped in.
-        bool again = p->reconvert && p->shown != NULL && p->shown->source != NULL && p->free_frames != NULL;
+        // its result not yet taken) waits for the result to be swapped in,
+        // and one whose source is lent waits for the still to give it back.
+        bool again = p->reconvert && p->shown != NULL && p->shown->source != NULL && p->shown->source != p->lent &&
+                     p->free_frames != NULL;
         if (p->reconvert && p->shown == NULL)
             p->reconvert = false;
         const os64_media_pictures_entry_t *front = os64_media_pictures_peek(&p->decoded, 0);
@@ -748,6 +805,7 @@ static int64_t picture_thread(void *arg)
         }
         os64_media_picture_t *source;
         int64_t at, duration;
+        uint64_t number;
         frame_t *shown_from = NULL;
         if (again) {
             // The source goes with the conversion, so a retire of the shown
@@ -758,6 +816,7 @@ static int64_t picture_thread(void *arg)
             shown_from->source = NULL;
             at = shown_from->at;
             duration = shown_from->duration;
+            number = shown_from->number;
         } else {
             // Skip what is overdue at the blank this conversion could reach.
             int64_t reach = os64_media_pace_reach(now, p->conversion_us, p->last_blank, p->period_us);
@@ -774,6 +833,7 @@ static int64_t picture_thread(void *arg)
             source = e.handle;
             at = e.at;
             duration = e.duration;
+            number = ++p->numbered;
         }
         frame_t *f = p->free_frames;
         p->free_frames = f->next_free;
@@ -820,6 +880,7 @@ static int64_t picture_thread(void *arg)
         f->h = h;
         f->at = at;
         f->duration = duration;
+        f->number = number;
         f->source = source;
         if (shown_from != NULL) {
             // To the caller directly while the frame it replaces is still
@@ -1203,6 +1264,93 @@ void os64_media_player_shown_done(os64_media_player_t *p, os64_media_player_view
     view->frame = NULL;
 }
 
+// The decoded picture the screen's was made from, or NULL while the picture
+// thread has it out for a reconversion. Under the lock.
+static os64_media_picture_t *shown_source(const os64_media_player_t *p)
+{
+    if (p->shown->source != NULL)
+        return p->shown->source;
+    return p->reconverted != NULL && p->reconverted->number == p->shown->number ? p->reconverted->source : NULL;
+}
+
+int os64_media_player_still(os64_media_player_t *p, os64_media_still_t *s)
+{
+    if (p == NULL || s == NULL || s->pixels == NULL || s->width == 0 || s->height == 0)
+        return OS64_MEDIA_BAD_ARGS;
+    collect_t c = {0};
+    int64_t waited_from = 0;
+    os64_media_picture_t *source = NULL;
+    os64_lock_acquire(&p->lock);
+    for (;;) {
+        if (p->shown == NULL || p->failure != 0) {
+            os64_lock_release(&p->lock);
+            return OS64_MEDIA_NO_PICTURE;
+        }
+        if (p->shown->number == s->number)
+            break;
+        source = shown_source(p);
+        if (source != NULL)
+            break;
+        // THE ONE WAIT: the picture thread has the source, for one
+        // conversion at most, which it makes with no lock held; it gives the
+        // source back, or hands it on with the reconversion, before it can
+        // take another. Nothing is held here while this sleeps, so the
+        // picture thread and the show thread go on.
+        if (waited_from == 0)
+            waited_from = now_us();
+        os64_lock_release(&p->lock);
+        (void)os64_sleep(1);
+        os64_lock_acquire(&p->lock);
+    }
+    if (waited_from != 0) {
+        int64_t waited = now_us() - waited_from;
+        p->stills.waits++;
+        if (waited > p->stills.wait_worst_us)
+            p->stills.wait_worst_us = waited;
+    }
+    if (source == NULL) {
+        os64_lock_release(&p->lock);
+        return 0;                           // the buffer holds this picture already
+    }
+    uint64_t number = p->shown->number;
+    p->lent = source;
+    os64_lock_release(&p->lock);
+
+    int r = 0;
+    int64_t began = now_us();
+    if (s->scaler == NULL || s->scaler_w != s->width || s->scaler_h != s->height) {
+        os64_media_scaler_destroy(s->scaler);
+        s->scaler = NULL;
+        r = os64_media_scaler_create(s->width, s->height, 0, &s->scaler);
+        s->scaler_w = s->width;
+        s->scaler_h = s->height;
+    }
+    if (r == 0)
+        r = os64_media_scaler_convert(s->scaler, source, s->pixels, s->width * 4);
+    s->number = r == 0 ? number : 0;
+    int64_t cost = now_us() - began;
+
+    os64_lock_acquire(&p->lock);
+    p->lent = NULL;
+    if (p->lent_owed) {
+        // Its frame was retired meanwhile: released here, which only lists
+        // it for the decoding thread (media.c § THREADS).
+        p->lent_owed = false;
+        collect_add(&c, source);
+    }
+    if (r == 0) {
+        p->stills.made++;
+        p->stills.total_us += (uint64_t)cost;
+        if (cost > p->stills.worst_us)
+            p->stills.worst_us = cost;
+    }
+    if (p->reconvert)
+        (void)os64_bell_ring(&p->picture_bell);     // a size asked meanwhile waited for the source
+    os64_lock_release(&p->lock);
+    collect_release(p, &c);
+    return r;
+}
+
 // ---------------------------------------------------------------- the decoding thread
 
 // The media is open: the voice is added, the pace and the clock are set,
@@ -1270,7 +1418,8 @@ static void finish(os64_media_player_t *p)
     os64_media_pictures_flush(&p->ready, release_ready, ready_context);
     frame_retire(p, p->shown, &c);
     frame_retire(p, p->reconverted, &c);
-    p->shown = p->reconverted = NULL;
+    frame_retire(p, p->last_unasked, &c);
+    p->shown = p->reconverted = p->last_unasked = NULL;
     os64_lock_release(&p->lock);
     collect_release(p, &c);
     for (int i = 0; i < FRAMES; i++)
@@ -2001,6 +2150,7 @@ void os64_media_player_facts(os64_media_player_t *p, os64_media_player_facts_t *
     f.decoded_depth = DECODED_DEPTH;
     f.ready_depth = READY_DEPTH;
     f.convert = p->convert;
+    f.stills = p->stills;
     f.frames_held = __atomic_load_n(&p->frames_held, __ATOMIC_RELAXED);
     f.frames_bytes = __atomic_load_n(&p->frames_bytes, __ATOMIC_RELAXED);
     f.pictures_held = __atomic_load_n(&p->pictures_held, __ATOMIC_RELAXED);

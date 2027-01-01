@@ -24,9 +24,14 @@
 // counted and at most a second each time (beside another voice, twice the
 // ring and the delay); beside another voice it must leave that voice's sound
 // in the device, unflushed and unbroken.
+//
+// And THE STILLS (§ the stills, below): the picture given to the caller at
+// a size of its own, through resizes, seeks, an end nobody watched, a plane
+// and the close, its one wait holding no lock.
 
 #include <math.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -52,8 +57,18 @@ int64_t os64_micros(void)
     return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
 
+// What a still's wait does besides sleep (§ the stills): called on the
+// waiting thread, inside the player's own sleep.
+static _Thread_local void (*t_waiting)(void);
+
 int64_t os64_sleep(uint64_t ms)
 {
+    if (t_waiting != NULL) {
+        void (*waiting)(void) = t_waiting;
+        t_waiting = NULL;           // its own sleeps are plain ones
+        waiting();
+        t_waiting = waiting;
+    }
     usleep((useconds_t)(ms * 1000));
     return 0;
 }
@@ -843,8 +858,304 @@ static void play(const play_case_t *pc)
     for (int i = 0; i < 100 && os64_media_output_destroy(output) != 0; i++) os64_sleep(10);
 }
 
+// ---------------------------------------------------------------- the stills
+
+// os64_media_player_still (a page's canvas asking for the video), on the
+// caller's thread beside the picture thread's conversions and the show
+// thread's picks. Each step says what it holds.
+
+#define STILL_W 1280u
+#define STILL_H 720u
+#define STILL_BYTES ((size_t)STILL_W * STILL_H * 4)
+
+static os64_media_player_t *s_still_player;
+static unsigned s_waits_seen;
+
+// Inside the still's one wait: the player answers a call that takes its
+// lock, so the wait holds it not. A lock held here is a lock this thread
+// would spin on for ever: the alarm ends the run, and says so.
+static void held_wait(int sig)
+{
+    (void)sig;
+    static const char said[] = "FAIL: a still's wait holds the player's lock\n";
+    (void)!write(1, said, sizeof(said) - 1);
+    _exit(1);
+}
+
+static void waiting_plain(void)
+{
+    os64_media_player_view_t view;
+    alarm(60);
+    if (os64_media_player_shown(s_still_player, &view) == 0)
+        os64_media_player_shown_done(s_still_player, &view);
+    alarm(0);
+    s_waits_seen++;
+}
+
+// On a plane: the still's thread stays in its wait until the show thread
+// has picked the picture at the new size, which takes the picture thread's
+// conversion and the show thread's pick, each under the lock.
+static unsigned s_waits_served;
+static uint32_t s_want_w;
+static void waiting_plane(void)
+{
+    alarm(60);
+    for (int i = 0; i < 2000; i++) {
+        os64_media_player_view_t view;
+        bool there = false;
+        if (os64_media_player_shown(s_still_player, &view) == 0) {
+            there = view.w == s_want_w;
+            os64_media_player_shown_done(s_still_player, &view);
+        }
+        if (there) {
+            s_waits_served++;
+            break;
+        }
+        os64_sleep(1);
+    }
+    alarm(0);
+    s_waits_seen++;
+}
+
+static int ask(os64_media_still_t *s, void (*waiting)(void))
+{
+    t_waiting = waiting;
+    int r = os64_media_player_still(s_still_player, s);
+    t_waiting = NULL;
+    return r;
+}
+
+static bool opaque(const os64_media_still_t *s)
+{
+    for (size_t i = 0; i < (size_t)s->width * s->height; i++)
+        if (s->pixels[i] >> 24 != 0xFF) return false;
+    return true;
+}
+
+// Frame calls as a window's, until `state` (and the seek, if one is given)
+// or ten seconds. Answers whether a picture was had at the last of them.
+static bool pump(int state, uint32_t seek)
+{
+    os64_media_player_frame_t fr = {0};
+    for (int i = 0; i < 2000; i++) {
+        bool have = os64_media_player_frame(s_still_player, os64_micros() + 16667, 16667, &fr);
+        os64_media_player_facts_t f;
+        os64_media_player_facts(s_still_player, &f);
+        if (have && f.state == state && (seek == 0 || f.seeked == seek)) return true;
+        os64_sleep(5);
+    }
+    return false;
+}
+
+static bool until_state(int state)
+{
+    os64_media_player_facts_t f;
+    for (int i = 0; i < 4000; i++) {
+        os64_media_player_facts(s_still_player, &f);
+        if (f.state == state) return true;
+        os64_sleep(5);
+    }
+    return false;
+}
+
+static void stills_open(os64_media_fed_t **fed, os64_media_output_t **output, bool picture)
+{
+    s_finished = false;
+    CHECK(os64_media_fed_create(fed) == 0, "stills: the fed media");
+    os64_media_fed_buffer_t *v = os64_media_fed_add(*fed, "video/mp4; codecs=\"avc1.640020\"");
+    append(*fed, v, &s_720, s_720.init[0], s_720.init[1]);
+    for (int i = 0; i < s_720.count; i++) append(*fed, v, &s_720, s_720.frag[i][0], s_720.frag[i][1]);
+    os64_media_fed_end(*fed);
+    CHECK(os64_media_output_create(output) == 0, "stills: the output");
+    os64_media_player_config_t cfg = {.fed = *fed, .want = OS64_MEDIA_WANT_PICTURE, .output = *output,
+                                      .refused = OS64_MEDIA_VOICE_PLAY_ON, .finished = finished};
+    CHECK(os64_media_player_create(&cfg, &s_still_player) == 0, "stills: the player");
+    os64_media_player_size(s_still_player, 320, 180);
+    if (picture) CHECK(pump(OS64_MEDIA_PLAYER_PAUSED, 0), "stills: paused with a picture");
+}
+
+static void stills_close(os64_media_fed_t *fed, os64_media_output_t *output)
+{
+    os64_media_player_close(s_still_player);
+    os64_media_fed_close(fed);
+    for (int i = 0; i < 500 && !__atomic_load_n(&s_finished, __ATOMIC_ACQUIRE); i++) os64_sleep(10);
+    CHECK(__atomic_load_n(&s_finished, __ATOMIC_ACQUIRE), "stills: the player let go");
+    for (int i = 0; i < 100 && os64_media_output_destroy(output) != 0; i++) os64_sleep(10);
+}
+
+static os64_media_still_t still_make(void)
+{
+    return (os64_media_still_t){.pixels = aligned_alloc(64, STILL_BYTES), .width = STILL_W, .height = STILL_H};
+}
+
+static void stills_paused(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_output_t *output;
+    os64_media_player_facts_t f;
+    os64_media_still_t s = still_make(), other = still_make();
+
+    // Before anything was picked there is none, and the ask leaves it so.
+    stills_open(&fed, &output, false);
+    CHECK(ask(&s, NULL) == OS64_MEDIA_NO_PICTURE && s.number == 0, "still: none before the first pick");
+    CHECK(pump(OS64_MEDIA_PLAYER_PAUSED, 0), "still: paused with a picture");
+    os64_media_still_t bad = s;
+    bad.width = 0;
+    CHECK(ask(&bad, NULL) == OS64_MEDIA_BAD_ARGS, "still: no width");
+
+    // The same picture twice is converted once.
+    CHECK(ask(&s, NULL) == 0 && s.number != 0 && opaque(&s), "still: the first picture");
+    uint64_t first = s.number;
+    os64_media_scaler_t *scaler = s.scaler;
+    CHECK(ask(&s, NULL) == 0 && s.number == first && s.scaler == scaler, "still: the same picture again");
+    os64_media_player_facts(s_still_player, &f);
+    CHECK(f.stills.made == 1, "still: made %lu times for one picture", (unsigned long)f.stills.made);
+
+    // Asked while the picture is out for a new size, a still waits for it
+    // and gives the same picture: the reconversion keeps its source, and the
+    // wait holds no lock (waiting_plain).
+    s_waits_seen = 0;
+    bool same = true, kept = true;
+    for (int i = 0; i < 400 && (s_waits_seen < 3 || i < 60); i++) {
+        os64_media_player_size(s_still_player, 640 + (uint32_t)(i % 7) * 16, 360);
+        if (i % 3 == 1) os64_sleep((uint64_t)(i % 5));
+        other.number = 0;
+        same &= ask(&other, waiting_plain) == 0 && other.number == first;
+        if (i % 10 == 0) kept &= memcmp(s.pixels, other.pixels, STILL_BYTES) == 0;
+        if (i % 4 == 0) {
+            os64_media_player_frame_t fr;
+            (void)os64_media_player_frame(s_still_player, os64_micros() + 16667, 16667, &fr);
+        }
+    }
+    os64_media_player_facts(s_still_player, &f);
+    CHECK(same && kept, "still: the same picture through the resizes (number %d, pixels %d)", same, kept);
+    CHECK(s_waits_seen >= 3 && f.stills.waits >= 1 && f.stills.wait_worst_us > 0,
+          "still: waited for a reconversion (%u sleeps, %lu waits)", s_waits_seen, (unsigned long)f.stills.waits);
+    printf("stills, paused: %lu made, worst %ld us; %lu waits, the longest %ld us\n", (unsigned long)f.stills.made,
+           (long)f.stills.worst_us, (unsigned long)f.stills.waits, (long)f.stills.wait_worst_us);
+
+    // A seek asked while the picture is out: the picture before it until the
+    // next frame call, then the one at the target.
+    for (int i = 0; i < 6; i++) {
+        // The clip is one picture but for the flash of two at each whole
+        // second, its first among them (its timeline starts at 33 ms): none,
+        // then a flash, in turn.
+        int64_t to = (int64_t)(i + 2) * 48000 + (i % 2 == 0 ? 12000 : 2000);
+        other.number = s.number = 0;
+        CHECK(ask(&s, waiting_plain) == 0, "still: before seek %d", i);
+        os64_media_player_size(s_still_player, 320 + (uint32_t)i * 32, 180);
+        if (i % 2) os64_sleep(1);
+        uint32_t g = os64_media_player_seek(s_still_player, to);
+        CHECK(ask(&other, waiting_plain) == 0 && other.number == s.number, "still: seek %d asked, the one before", i);
+        CHECK(memcmp(s.pixels, other.pixels, STILL_BYTES) == 0, "still: seek %d asked, its pixels", i);
+        CHECK(pump(OS64_MEDIA_PLAYER_PAUSED, g), "still: seek %d landed", i);
+        CHECK(ask(&other, waiting_plain) == 0 && other.number != s.number, "still: seek %d, a new one", i);
+        CHECK(memcmp(s.pixels, other.pixels, STILL_BYTES) != 0, "still: seek %d, its pixels", i);
+    }
+
+    // Played to the end with frames asked for: the last picture.
+    uint32_t g = os64_media_player_seek(s_still_player, 9 * 48000 + 24000);
+    CHECK(pump(OS64_MEDIA_PLAYER_PAUSED, g), "still: near the end");
+    os64_media_player_play(s_still_player);
+    CHECK(pump(OS64_MEDIA_PLAYER_ENDED, 0), "still: watched to the end");
+    s.number = 0;
+    CHECK(ask(&s, NULL) == 0, "still: the last picture");
+    // The same with nobody asking for one: kept aside, and the next frame
+    // call's (readiness counts it a picture held too).
+    (void)os64_media_player_seek(s_still_player, 9 * 48000);        // from the end it plays on
+    CHECK(until_state(OS64_MEDIA_PLAYER_ENDED), "still: ended unwatched");
+    os64_media_player_frame_t fr;
+    CHECK(os64_media_player_frame(s_still_player, os64_micros() + 16667, 16667, &fr) && fr.changed,
+          "still: the picture of a media that ended unwatched");
+    other.number = 0;
+    CHECK(ask(&other, waiting_plain) == 0 && memcmp(s.pixels, other.pixels, STILL_BYTES) == 0,
+          "still: ended unwatched, the last picture");
+
+    // Closed with a reconversion under way, straight after a still.
+    os64_media_player_size(s_still_player, 1280, 720);
+    CHECK(ask(&other, waiting_plain) == 0, "still: at the close");
+    stills_close(fed, output);
+    os64_media_scaler_destroy(s.scaler);
+    os64_media_scaler_destroy(other.scaler);
+
+    // Never watched at all: from the open to the end with no frame call, its
+    // first is the last picture.
+    other.scaler = NULL;
+    other.number = 0;
+    stills_open(&fed, &output, false);
+    (void)os64_media_player_seek(s_still_player, 9 * 48000);
+    os64_media_player_play(s_still_player);
+    CHECK(until_state(OS64_MEDIA_PLAYER_ENDED), "still: ended, never watched");
+    CHECK(os64_media_player_frame(s_still_player, os64_micros() + 16667, 16667, &fr), "still: never watched, a picture");
+    CHECK(ask(&other, waiting_plain) == 0 && memcmp(s.pixels, other.pixels, STILL_BYTES) == 0,
+          "still: never watched, the last picture");
+    stills_close(fed, output);
+    os64_media_scaler_destroy(other.scaler);
+    free(s.pixels);
+    free(other.pixels);
+}
+
+static void stills_plane(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_output_t *output;
+    os64_media_player_facts_t f;
+    os64_media_still_t s = still_make();
+    stills_open(&fed, &output, true);
+    pthread_mutex_lock(&s_gui.m);
+    s_gui.on = true;
+    pthread_mutex_unlock(&s_gui.m);
+    os64_media_player_plane_want(s_still_player, true);
+    CHECK(os64_media_player_plane(s_still_player, 1) == 0, "stills, a plane: made");
+
+    // The show thread picks and retires while stills are made back to back:
+    // the picture a still reads is retired under it, and is released by it.
+    os64_media_player_play(s_still_player);
+    uint64_t last = 0;
+    bool forward = true, solid = true;
+    unsigned moved = 0, asked = 0;
+    for (int64_t began = os64_micros(); os64_micros() - began < 4000000;) {
+        bool ok = ask(&s, waiting_plain) == 0;
+        forward &= ok && s.number >= last;
+        if (s.number != last) moved++;
+        last = s.number;
+        if (++asked % 64 == 1) solid &= opaque(&s);
+    }
+    os64_media_player_facts(s_still_player, &f);
+    CHECK(forward && solid && moved > 20, "stills, a plane: %u pictures, forward %d, opaque %d", moved, forward, solid);
+    CHECK(f.pictures_held <= f.decoded_depth + f.ready_depth + 4, "stills, a plane: %u pictures held",
+          f.pictures_held);
+    printf("stills, a plane playing: %u asks, %u pictures, worst %ld us, held %u\n", asked, moved,
+           (long)f.stills.worst_us, f.pictures_held);
+
+    // Paused and resized: a still that waits is waiting for the picture
+    // thread alone, and the show thread publishes the new size meanwhile.
+    os64_media_player_pause(s_still_player);
+    CHECK(until_state(OS64_MEDIA_PLAYER_PAUSED), "stills, a plane: paused");
+    s_waits_seen = s_waits_served = 0;
+    for (int i = 0; i < 400 && s_waits_seen < 3; i++) {
+        s_want_w = 640 + (uint32_t)(i % 7) * 16;
+        os64_media_player_size(s_still_player, s_want_w, 360);
+        if (i % 3 == 1) os64_sleep((uint64_t)(i % 5));
+        s.number = 0;
+        CHECK(ask(&s, waiting_plane) == 0, "stills, a plane: resized %d", i);
+    }
+    CHECK(s_waits_seen >= 3 && s_waits_served == s_waits_seen,
+          "stills, a plane: the new size was shown inside %u of %u waits", s_waits_served, s_waits_seen);
+    os64_media_player_play(s_still_player);
+    s.number = 0;
+    CHECK(ask(&s, waiting_plain) == 0, "stills, a plane: at the close");
+    stills_close(fed, output);
+    pthread_mutex_lock(&s_gui.m);
+    s_gui.on = false;
+    pthread_mutex_unlock(&s_gui.m);
+    os64_media_scaler_destroy(s.scaler);
+    free(s.pixels);
+}
+
 int main(int argc, char **argv)
 {
+    signal(SIGALRM, held_wait);
     if (argc < 2) { printf("usage: %s <tools/pages>\n", argv[0]); return 2; }
     load(argv[1], "sync-fed-720p", &s_720);
     load(argv[1], "sync-fed-a48", &s_a48);
@@ -872,7 +1183,17 @@ int main(int argc, char **argv)
         {"unmuted on a late sink, the dial at -200 ms", true, 0, false, true, 300000, 150000, 3000000, 0, 0, 0, false,
          -9600},
     };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) play(&cases[i]);
+    // STILLS=1: the stills alone (a quicker look while working on them).
+    if (getenv("STILLS") == NULL)
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) play(&cases[i]);
+    pthread_mutex_lock(&s_dev.m);
+    s_dev.on = false;
+    pthread_mutex_unlock(&s_dev.m);
+    pthread_mutex_lock(&s_gui.m);
+    s_gui.on = false;
+    pthread_mutex_unlock(&s_gui.m);
+    stills_paused();
+    stills_plane();
     printf("media player fed: %u checks, %u failed\n", s_checks, s_failed);
     return s_failed == 0 ? 0 : 1;
 }
