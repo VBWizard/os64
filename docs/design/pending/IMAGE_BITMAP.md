@@ -273,6 +273,10 @@ its number:
 - A page that copies a playing video pays one conversion a new picture on its
   own thread. `/tests/avbench -x 1920x1080` measures it, and
   `/tests/playertest still` beside a playing player. Not measured on the P5.
+- Drawn at another size, the still goes through libdraw2d's span path for
+  straight pixels, as an img does: it is opaque, so its bytes are both. A
+  canvas as the source takes the general sampler (DEBTS.md, "Filtered canvas
+  scaling").
 - A page that never asks has a pointer an element and no other cost.
 - **The one wait.** A picture being converted again for a new box size has its
   decoded picture with the player's picture thread, and an ask at that moment

@@ -588,6 +588,10 @@ static JSValue draw_from_source(JSContext *ctx,os64_dom_t *dom,DValue *e,const o
             return status==OS64_DOM_IMAGE_PENDING||source_node->tag==OS64_HTML_TAG_VIDEO?JS_UNDEFINED:
                 d_error(ctx,status==OS64_DOM_IMAGE_REFUSED?"QuotaExceededError":"InvalidStateError","Image source is unavailable");
         }
+        // A video's pixels are opaque, so straight and premultiplied are the
+        // same bytes, and libdraw2d has its fast scaling for straight ones
+        // (draw2d_image_route).
+        if(source_node->tag==OS64_HTML_TAG_VIDEO)image.surface.format=DRAW2D_ARGB8_STRAIGHT;
     }
     if(draw) {
         draw->acquired=os64_js_ledger_now();

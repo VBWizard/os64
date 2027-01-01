@@ -759,7 +759,9 @@ static int stills_of(const char *path, int64_t win)
         failed = os64_media_player_still(pr.r.player, &s);
         if (facts(&pr.r).stills.waits != waits)
             through += __atomic_load_n(&taker.taken, __ATOMIC_ACQUIRE) - taken;
-        os64_sleep(20);
+        // The frame call that takes the picture at its new size, without
+        // which the next size sends nothing out.
+        (void)still_play(&pr, plane, 20, NULL, &failed);
     }
     __atomic_store_n(&taker.stop, true, __ATOMIC_RELEASE);
     if (thread >= 0)

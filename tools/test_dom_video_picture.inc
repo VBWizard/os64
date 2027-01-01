@@ -204,6 +204,13 @@ static void video_state_cases(void)
     video_script(&f, STORAGE_ASSERT "assert(z==='frame 14, 64x48, right darker',z);assert(draw(v)==='frame 15, 64x48, right darker')",
                "video picture: and the next task");
     p->moves = false;
+    /* Drawn at another size it takes libdraw2d's fast route, a canvas's copy
+     * of it the general one: the same pixels. */
+    video_script(&f, STORAGE_ASSERT
+        "var c=canvas(64,48),a=canvas(90,70),b=canvas(90,70);c.drawImage(v,0,0);a.drawImage(v,3.3,1.6,81,55);"
+        "b.drawImage(c.canvas,3.3,1.6,81,55);a.drawImage(v,10,5,40,30,20,20,13,9);b.drawImage(c.canvas,10,5,40,30,20,20,13,9);"
+        "var p=a.getImageData(0,0,90,70).data,q=b.getImageData(0,0,90,70).data;"
+        "assert(p.every((n,i)=>n===q[i]));assert(new Set(p).size>6,'flat')", "video picture: scaled, as a canvas's copy is");
     p->number = 19;
     s->facts.ended = true;
     s->facts.position = 2;
