@@ -342,7 +342,7 @@ mutants = [
      '        bool setter = false && kind == D_CE_SETTER &&', [DOMC]),
     ('ce-wrap-keeps-attributes', CUSTOM_C,
      '            int flags = desc.flags & (JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);',
-     '            int flags = JS_PROP_C_W_E | (desc.flags & 0);', [DOMC]),
+     '            int flags = desc.flags & (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);', [DOMC]),
     ('ce-wrap-keeps-getter', CUSTOM_C, 'JS_DefinePropertyGetSet(ctx, owner, key, JS_DupValue(ctx, desc.getter), wrapper,',
      'JS_DefinePropertyGetSet(ctx, owner, key, JS_UNDEFINED, wrapper,', [DOMC]),
     ('ce-wrap-keeps-length', CUSTOM_C, '    JSValue wrapper = JS_NewCFunctionData(ctx, trampoline, length, 0, 2, data);',
