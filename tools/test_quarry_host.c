@@ -203,10 +203,61 @@ static void workspace(void)
     assert(!q_save_scratchpad(file, "SQLite", "relative", query));
 }
 
+static void shared_workspace(void)
+{
+    const char *file = "shared.db";
+    char error[Q_ERROR];
+    q_recents list;
+    assert(q_remember_db(file, "SQLite", "/home/apples.db"));
+    assert(q_remember_db(file, "SQLite", "/home/pears.db"));
+    assert(q_remember_db(file, "Other", "/home/ignored.db"));
+    db = provider->connect(file, false, error);
+    assert(db && sql("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT"));
+    // A fresh workspace open cannot read through this lease. The menu
+    // must also ignore objects created in the editor's temp schema.
+    assert(!q_recent_dbs(file, "SQLite", &list));
+    assert(sql("CREATE TEMP TABLE recents(dummy); PRAGMA query_only=ON"));
+    assert(q_sqlite_workspace_recents(db, &list) && list.count == 2);
+    assert(!strcmp(list.paths[0], "/home/pears.db"));
+    assert(!strcmp(list.paths[1], "/home/apples.db"));
+    assert(sql("PRAGMA query_only") && !strcmp(result.cells[0][0].text, "1"));
+    assert(sql("PRAGMA query_only=OFF; BEGIN; DELETE FROM main.recents"));
+    assert(!q_sqlite_workspace_recents(db, &list) && !list.count);
+    assert(provider->transaction(db));
+    assert(sql("SELECT count(*) FROM main.recents") && !strcmp(result.cells[0][0].text, "0"));
+    transact(Q_ROLLBACK);
+    assert(q_sqlite_workspace_recents(db, &list) && list.count == 2);
+    assert(sql("BEGIN; UPDATE settings SET save_history=0;"
+               "DELETE FROM main.recents WHERE path='/home/pears.db'; COMMIT"));
+    assert(q_sqlite_workspace_recents(db, &list) && list.count == 1);
+    assert(!strcmp(list.paths[0], "/home/apples.db"));
+    assert(!sqlite3_next_stmt(db, NULL));
+    provider->disconnect(db);
+    int64_t id;
+    assert(q_record_run(file, "SQLite", "/home/apples.db", "select 1", &id) && !id);
+    assert(!value(file, "SELECT count(*) FROM history"));
+
+    edit("legacy.db", "PRAGMA application_id=0x51525931;"
+         "CREATE TABLE recents(id INTEGER PRIMARY KEY,provider TEXT,path TEXT);"
+         "INSERT INTO recents VALUES(1,'SQLite','/home/test.db')");
+    db = provider->connect("legacy.db", false, error);
+    assert(db && q_sqlite_workspace_recents(db, &list) && list.count == 1);
+    assert(sql("PRAGMA user_version") && !strcmp(result.cells[0][0].text, "0"));
+    assert(sql("PRAGMA user_version=2"));
+    assert(!q_sqlite_workspace_recents(db, &list) && !list.count);
+    assert(sql("PRAGMA user_version=1; PRAGMA application_id=0"));
+    assert(!q_sqlite_workspace_recents(db, &list) && !list.count);
+    assert(sql("PRAGMA application_id=0x51525931; DROP TABLE recents"));
+    assert(!q_sqlite_workspace_recents(db, &list) && !list.count);
+    assert(sql("SELECT 42") && !strcmp(result.cells[0][0].text, "42"));
+    provider->disconnect(db);
+}
+
 int main(void)
 {
     recent_databases();
     workspace();
+    shared_workspace();
     char error[Q_ERROR];
     assert(!provider->connect("new.db", false, error));
     db = provider->connect("new.db", true, error);

@@ -1,5 +1,8 @@
 #include "workspace.h"
+#include "provider.h"
 #include <sqlite3.h>
+
+enum { WORKSPACE_ID = 0x51525931, WORKSPACE_VERSION = 1 };
 
 static bool scalar(sqlite3 *db, const char *sql, int *value)
 {
@@ -18,8 +21,8 @@ static bool initialize(sqlite3 *db)
     int id, version, occupied;
     if (!scalar(db, "PRAGMA application_id", &id) ||
         !scalar(db, "PRAGMA user_version", &version)) return false;
-    if (id == 0x51525931) {
-        if (version != 0) return version == 1;
+    if (id == WORKSPACE_ID) {
+        if (version != 0) return version == WORKSPACE_VERSION;
         if (!scalar(db, "SELECT EXISTS(SELECT id,provider,path FROM recents)", &occupied))
             return false;
     } else {
@@ -106,14 +109,12 @@ bool q_remember_db(const char *workspace, const char *provider, const char *path
     return finish(db, ok);
 }
 
-bool q_recent_dbs(const char *workspace, const char *provider, q_recents *out)
+// Read main explicitly. A user's TEMP table can have the same name.
+static bool read_recents(sqlite3 *db, const char *provider, q_recents *out)
 {
-    out->count = 0;
-    sqlite3 *db = open_workspace(workspace);
-    if (!db) return false;
     sqlite3_stmt *s = NULL;
     bool ok = prepare(db, &s,
-        "SELECT path FROM recents WHERE provider=?1 ORDER BY id DESC LIMIT ?2", provider) &&
+        "SELECT path FROM main.recents WHERE provider=?1 ORDER BY id DESC LIMIT ?2", provider) &&
         sqlite3_bind_int(s, 2, Q_RECENTS) == SQLITE_OK;
     size_t count = 0;
     while (ok) {
@@ -128,10 +129,33 @@ bool q_recent_dbs(const char *workspace, const char *provider, q_recents *out)
         if (i != n) continue;
         out->paths[count++][n] = 0;
     }
-    ok = sqlite3_finalize(s) == SQLITE_OK && ok;
-    if (!finish(db, ok)) return false;
+    if (sqlite3_finalize(s) != SQLITE_OK || !ok) return false;
     out->count = count;
     return true;
+}
+
+bool q_recent_dbs(const char *workspace, const char *provider, q_recents *out)
+{
+    out->count = 0;
+    sqlite3 *db = open_workspace(workspace);
+    if (!db) return false;
+    bool ok = read_recents(db, provider, out);
+    if (finish(db, ok)) return true;
+    out->count = 0;
+    return false;
+}
+
+bool q_sqlite_workspace_recents(sqlite3 *session, q_recents *out)
+{
+    out->count = 0;
+    // Opening the menu must not migrate a legacy workspace, change session
+    // pragmas or complete a transaction started in the editor.
+    int id, version;
+    return session && sqlite3_get_autocommit(session) &&
+           scalar(session, "PRAGMA main.application_id", &id) && id == WORKSPACE_ID &&
+           scalar(session, "PRAGMA main.user_version", &version) &&
+           (version == 0 || version == WORKSPACE_VERSION) &&
+           read_recents(session, q_sqlite.name, out);
 }
 
 static bool valid_sql(const char *sql)

@@ -11,10 +11,14 @@ typedef struct {
     char paths[Q_RECENTS][Q_PATH];
 } q_recents;
 
-// Database paths are absolute. The workspace is separate from the target
-// session and holds a lease only for the duration of each call.
+// Database paths are absolute. File-based calls take a short workspace lease.
 bool q_remember_db(const char *workspace, const char *provider, const char *path);
 bool q_recent_dbs(const char *workspace, const char *provider, q_recents *out);
+
+// While inspecting the workspace, borrow the active SQLite connection
+// between commands. Leave the connection and its transaction to the caller.
+struct sqlite3;
+bool q_sqlite_workspace_recents(struct sqlite3 *session, q_recents *out);
 
 // Rows are borrowed during the callback. Discard partial output if a read
 // fails. An absent scratchpad succeeds with no callback. Empty text clears it.
