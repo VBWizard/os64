@@ -1337,7 +1337,7 @@ plain line `kept: not whole: <why>` on the record: a step of keeping the
 page failed, no memory to keep a piece of the page, no thread to write the
 page, or the page is larger than is kept. The scripts and
 sheets kept before it stay, and so do the page's bytes if they were
-already whole.
+already on the disk.
 
 **The lane that writes a kept page** (page_keeper.h; `keep_pages` off
 makes none). The claim's folder apart, no file of a kept page is opened by
