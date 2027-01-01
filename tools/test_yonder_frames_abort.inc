@@ -117,6 +117,30 @@ static void frames_abort_cases(void) {
     (void)sheet_land("held.css","p{color:#123456}");
     frames_load_drop();
 
+    /* A memberless frame cut while its body is still coming: nothing hears
+     * its parse's end, and its timing is not given one either, only the
+     * abort's domComplete. */
+    char first[1400];
+    snprintf(first,sizeof(first),"<!--%1100s--><p id=x>kid</p>","");
+    fake_answer(NULL,"https://fixture.test/nc.php",204,"","");
+    frames_load_page(FA_PAGE,"https://fixture.test/page",true);
+    frames_turn();
+    (void)frames_load_turn();
+    bool part=frame_land_part("https://fixture.test/kid.html",first,strlen(first));
+    (void)frames_load_turn();
+    a=frames_of(&g.page,"a");
+    check(part && a!=NULL && a->load!=NULL && a->load->state==FRAME_LOAD_PARSING &&
+          yonder_frame_member(a->frame_host)==NULL,"frame abort: the scriptless kid's body is still coming");
+    (void)frames_js("document.getElementById('a').src='nc.php'");
+    fa_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->frame_aborted && a->frame_timing.at[OS64_DOM_TIMING_DOM_COMPLETE]!=OS64_DOM_TIMING_NOT_YET &&
+          a->frame_timing.at[OS64_DOM_TIMING_DOM_INTERACTIVE]==OS64_DOM_TIMING_NOT_YET &&
+          a->frame_timing.at[OS64_DOM_TIMING_DOM_CONTENT_LOADED_END]==OS64_DOM_TIMING_NOT_YET &&
+          nc_out("document.getElementById('a').contentDocument.readyState","complete"),
+          "frame abort: cut, it is complete and was never interactive");
+    frames_load_drop();
+
     /* The removal's state half (i2): the parent holds the kid's document,
      * still loading, and removes the frame; the document it holds reads
      * "complete" from then on. */
