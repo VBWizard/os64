@@ -80,6 +80,7 @@ static void fi_button(bool down, int32_t x, int32_t y) {
     inputs_run();
 }
 static void fi_click(int32_t x, int32_t y);
+static FormWidget *fi_widget(const Page *p, const char *id);
 /* A click at window point (x, y) as the window hands it to a control's
  * widget there: the Modern Web's through its pointer, the classic through
  * the window's dispatch, which gives it to a text field's ghost the page's
@@ -189,6 +190,7 @@ static void fi_commit_going(bool modern);
 static void fi_press_in_focused(bool modern);
 static void fi_fieldset_press(bool modern);
 static void fi_script_takes(bool modern);
+static void fi_script_blur_takes_nothing(bool modern);
 static void fi_tab_admits(bool modern);
 static void fi_door_gesture(bool modern);
 static void fi_validate(bool modern);
@@ -233,6 +235,7 @@ static void fi_round(bool modern) {
     fi_press_in_focused(modern);
     fi_fieldset_press(modern);
     fi_script_takes(modern);
+    fi_script_blur_takes_nothing(modern);
     fi_tab_admits(modern);
     fi_door_gesture(modern);
     fi_validate(modern);
@@ -641,6 +644,36 @@ static void fi_doors(bool modern) {
           fi_name(name,sizeof(name),"a stand-in in a frame opens nothing, and says so once"));
     frames_load_drop();
 
+    /* The click's own listener takes the frame out of the page: the click
+     * has no default action left to have, so nothing is said of it. */
+    a=fi_page("","https://fixture.test/f.html",
+              "<head><script>addEventListener('click',function(){parent.L('gone');"
+              "parent.document.getElementById('a').remove()})</script></head><frameset><frame id=s src=x.html></frameset>",
+              modern);
+    fi_click(134,74);
+    check(a!=NULL && fi_out_is("gone") && !g.stream.active && frames_record_count("stand-in clicked in a frame")==0,
+          fi_name(name,sizeof(name),"a stand-in's click in a frame its listener removes is not recorded"));
+    if (!fi_out_is("gone")) fi_report("stand-in in a removed frame",a);
+    fi_settle();
+    frames_load_drop();
+
+    /* The click's listener makes its target a link: the link the document
+     * holds once the listeners have run is the one followed. Following it is
+     * the frame's model's work with the classic input alone: the Modern
+     * Web's DOM follows its own links. */
+    if (!modern) {
+        a=fi_page("","https://fixture.test/f.html",
+                  "<style>html,body{margin:0}a{display:block;height:50px}</style><a id=l>go</a><script>"
+                  "document.getElementById('l').addEventListener('click',function(e){e.target.href='made.html'})</script>",
+                  modern);
+        fake_answer(NULL,"https://fixture.test/made.html",204,"","");
+        fi_click(150,70);
+        fi_settle();
+        check(a!=NULL && !g.stream.active && fi_asked("https://fixture.test/made.html")==1,
+              fi_name(name,sizeof(name),"an address a link in a frame is given by its click's own listener is asked for once"));
+        frames_load_drop();
+    }
+
     /* A stand-in at the top, frames on (a frameset's frame): its click
      * opens its source, as with frames off. */
     probe_modern_off=!modern;
@@ -1014,6 +1047,26 @@ static void fi_user_activation(bool modern) {
               fi_name(name,sizeof(name),"userActivation: a press in a frame with no script reaches its same-origin "
                       "sibling and the top (U5)"));
     }
+    /* A frame no script has touched whose one handler is a keyup's: the
+     * press admits nothing, and the key let go in it, which activates
+     * nothing itself, gives it its host. The host is for the document the
+     * person pressed, so its activation is that press. */
+    frames_load_drop();
+    {
+        Page *a=fi_page("","https://fixture.test/f.html","<style>html,body{margin:0}#t{height:100px}</style>"
+                        "<body onkeyup=\"var u=navigator.userActivation;"
+                        "document.getElementById('t').textContent=u.isActive+' '+u.hasBeenActive\"><div id=t>t</div>",modern);
+        fi_click(150,80);
+        check(a!=NULL && a->frame_host==NULL && a->touched && focus_page()==a,
+              fi_name(name,sizeof(name),"userActivation: a press in a frame that hears only keyup gives it no host"));
+        os64_gui_event_t up={.type=OS64_GUI_EVENT_KEY_UP,.key={.ascii='x'}};
+        window_event(NULL,&up);
+        inputs_run();
+        check(a!=NULL && a->frame_host!=NULL && os64_streq(frames_text_in(a,"t"),"true true"),
+              fi_name(name,sizeof(name),"userActivation: a host made for a frame already pressed reads the press"));
+        if (a!=NULL && !os64_streq(frames_text_in(a,"t"),"true true"))
+            fprintf(stderr,"a host made for a pressed frame: [%s]\n",frames_text_in(a,"t"));
+    }
     s_ua_loaded=true;
 
     /* U14: a removed frame's kept object reads false. */
@@ -1108,6 +1161,34 @@ static void fi_going(bool modern) {
     check(a!=NULL && fi_log_is(a,before),
           fi_name(name,sizeof(name),"and the input queued for it is passed over"));
     if (a!=NULL && !fi_log_is(a,before)) fi_report("queued focused going",a);
+    frames_load_drop();
+
+    /* The controls of a frame marked going, and of the scriptless frame
+     * inside it, which is not marked itself: their widgets go at the mark,
+     * so none holds a place in Tab's order until the frame is freed, and
+     * the widgets built again meanwhile are the parent's alone. So are the
+     * widgets built before the mark, the frame's element already out of the
+     * page: the frame inside is gone with the one round it. */
+    fake_answer(NULL,"https://fixture.test/g.html",200,FI_HTML_TYPE,"<input id=gi>");
+    a=fi_page("<input id=pi>","https://fixture.test/f.html",
+              "<script>var hosted=1</script><input id=ai><iframe id=g src=/g.html></iframe>",modern);
+    fi_settle();
+    Page *in=a!=NULL ? frames_of(a,"g") : NULL;
+    check(fi_widget(&g.page,"pi")!=NULL && fi_widget(a,"ai")!=NULL && in!=NULL && in->frame_host==NULL &&
+          fi_widget(in,"gi")!=NULL && frames_js("document.getElementById('a').remove()"),
+          fi_name(name,sizeof(name),"a frame with a control, and a control in a frame inside it, is removed"));
+    forms_build();
+    check(a!=NULL && !a->frame_going && g.nfw==1 && fi_widget(&g.page,"pi")!=NULL,
+          fi_name(name,sizeof(name),"not yet marked going, the widgets built are the parent's alone"));
+    if (g.nfw!=1) fprintf(stderr,"widgets with a removed frame: %d\n",(int)g.nfw);
+    frames_match(&g.page,page_doc(&g.page));
+    check(a!=NULL && a->frame_going && g.page.first_child==a && in!=NULL && !in->frame_going && g.nfw==1 &&
+          fi_widget(&g.page,"pi")!=NULL,
+          fi_name(name,sizeof(name),"marked going, not yet freed, its controls and its frame's have no widget"));
+    forms_build();
+    check(g.nfw==1 && fi_widget(&g.page,"pi")!=NULL,
+          fi_name(name,sizeof(name),"and the widgets built again before it is freed are the parent's alone"));
+    fi_settle();
     frames_load_drop();
 }
 
@@ -2683,6 +2764,36 @@ static void fi_script_takes(bool modern) {
     check(a!=NULL && fi_focused(&g.page,"p1") && s_focus_page==NULL && fi_log_is(a,"focus f|blur f"),
           fi_name(name,sizeof(name),"a parent's focus() takes the keyboard from a frame's field, which hears its blur"));
     if (!fi_log_is(a,"focus f|blur f")) fi_report("parent's focus() from a frame's field",a);
+    frames_load_drop();
+}
+
+/* One task's focus() and blur() calls in two documents: the window's focus
+ * goes to a document at each focus() made in it and at no blur(), though a
+ * blur() is performed with that document's next field already focused. So
+ * the parent's window hears the frame take the focus, its own field take it
+ * back, and the frame take it again, and nothing between for the blur().
+ * The Modern Web's DOM alone: the classic one has no contentDocument. */
+static void fi_script_blur_takes_nothing(bool modern) {
+    if (!modern) return;
+    char name[240];
+    static const char child[]="<style>html,body{margin:0}input{display:block;width:100px;height:25px;margin:0;border:0}"
+        "</style><input id=f><input id=g>";
+    Page *a=fi_page_around("<style>body>input{position:absolute;left:400px;width:100px;height:20px;margin:0}</style>"
+                           "<input id=p1 style=top:20px><input id=p2 style=top:60px>","","https://fixture.test/f.html",
+                           child,modern);
+    fi_ui_click(410,25);
+    check(a!=NULL && fi_focused(&g.page,"p1"),fi_name(name,sizeof(name),"the two documents' fixture's parent field holds the focus"));
+    check(frames_js("addEventListener('blur',e=>{if(e.target===window)L('wblur')});"
+                    "addEventListener('focus',e=>{if(e.target===window)L('wfocus')});"
+                    "const d=document.getElementById('a').contentDocument,at=(t,i)=>t.getElementById(i);"
+                    "at(d,'f').focus();at(document,'p2').focus();at(d,'f').blur();at(document,'p1').focus();at(d,'g').focus()"),
+          fi_name(name,sizeof(name),"one task moves the focus between two documents"));
+    inputs_run();
+    fi_settle();
+    check(a!=NULL && s_focus_page==a,fi_name(name,sizeof(name),"the last focus()'s document is the focused one"));
+    check(fi_out_is("wblur|wfocus|wblur"),
+          fi_name(name,sizeof(name),"a blur() in a document without the window's focus does not bring it there"));
+    if (!fi_out_is("wblur|wfocus|wblur")) fi_report("focus() and blur() across two documents",a);
     frames_load_drop();
 }
 
