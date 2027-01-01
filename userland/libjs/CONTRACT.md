@@ -36,7 +36,9 @@ the context accessor compare each calling unit's identifier before exposing a
 context. A binding built separately from the host must pass its own compiled-in
 identifier, not one supplied by the host. Publish matching os64 and QuickJS
 headers as one port profile. Relevant public configuration changes
-require a new identifier. This detects accidental header/library disagreement;
+require a new identifier, and so does a new layout of a public structure:
+the runtime copies a module loader whole, so a host built with a shorter one
+would have it read past the end. This detects accidental header/library disagreement;
 it does not validate or isolate native code.
 
 Creation installs language built-ins, including Promise and Date, but no host
@@ -1197,7 +1199,19 @@ wrapper's module entry (`js_engine.h`) is built on that:
   dynamic import there). `baseless(base)` may be NULL: it is asked when an
   `import()`'s own specifier resolved to nothing, and says the script named
   `base` has no address to resolve against (a classic script of another
-  site), which the thrown words then say.
+  site), which the thrown words then say. `meta(base, specifier, why)`
+  answers `import.meta.resolve`, and may be NULL, which throws.
+- **`import.meta`** has HTML's two properties, made as the module is
+  compiled: `url`, and `resolve(specifier)`, a function of the module's
+  realm that asks the loader's `meta` what the specifier means in the
+  module it was made for, however and by whomever it is called. It loads
+  nothing. The argument is turned to a string, a lone surrogate in it to
+  U+FFFD, as a URL's parse reads it (Chrome 159 throws, Firefox does not),
+  and a NUL to C0 80, for the host to read as a URL's parse does: nothing
+  at either end, `%00` inside; in the words of a throw it is U+FFFD. No answer is a
+  TypeError in the host's words, or libjs's when it gave none. The object
+  is marked for the member census (patch 0052), so a host that has set
+  those handlers hears of it, a marked object it never marked itself.
 - **Which `import()` is asking** is `os64_js_realm_import_call`'s answer
   (patch 0074), for a loader and at any other time: the call's place in the
   runtime's count, how many calls have been made, and whether the
@@ -1873,6 +1887,20 @@ script the host compiles with no script running has no place in it. A
 regular expression whose compile runs out of stack is the parse's
 `RangeError` when it is a literal in the source, and a `SyntaxError` from
 the `RegExp` constructor and `compile()`, as in V8.
+
+A list spread into a call, or handed to `apply`, `Reflect.apply` or
+`Reflect.construct`, holds at most 120,000 values (patch 0076). A longer one
+is a `RangeError`, in V8's words for a stack that ran out under the `v8`
+dialect. The list is a block of the runtime's heap, 16 bytes a value, and a
+bound function whose own values and the call's come to more than 1,024 takes
+one more, so both count against `memory_bytes`, and one the heap has no
+room for is any refused allocation: the runtime has failed, whatever the
+script caught.
+
+The lists of the calls under way hold at most 480,000 values together, a
+bound function's own values among them where they are joined on the heap. A
+call past that is the `RangeError` of a stack that ran out, so a recursion
+that hands a long list on ends there with the runtime sound.
 
 ### Well-known symbols of explicit resource management
 

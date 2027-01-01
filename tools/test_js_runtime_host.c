@@ -3552,6 +3552,10 @@ static void stack_overflow_cases(void)
         {"a regular expression literal", "eval('/'+R('[',N)+R(']',N)+'/v')"},
         {"a literal in new Function", "new Function('/'+R('[',N)+R(']',N)+'/v')"},
         {"a literal met late", "var i=0;function r(){eval('/x'+i+++'/');return r()+1}r()"},
+        /* The lookahead at a pattern's `[` runs out first, and the parse,
+         * with no answer from it, finds the `[` no name to declare: what it
+         * says of the source then is not what eval throws. */
+        {"a pattern met late", "var s='(function(){var '+R('[',60)+R(']',60)+'=0})';function r(){eval(s);return r()+1}r()"},
         {"eval, templates", "eval(R('`${',N)+'1'+R('}`',N))"},
         {"new Function", "new Function(R('(',N)+'1'+R(')',N))"},
         {"a comparator", "function f(){[1,2].sort(f)}f()"},
@@ -3592,7 +3596,7 @@ static void stack_overflow_cases(void)
             check(said, "a stack that runs out is a RangeError in its dialect's words");
         }
         snprintf(expected, sizeof(expected), "true RangeError: %s",
-                 v8 ? words : "too many arguments in function call (only 65534 allowed)");
+                 v8 ? words : "too many arguments in function call (only 120000 allowed)");
         for (size_t i = 0; i < sizeof(kMany) / sizeof(kMany[0]); i++) {
             snprintf(source, sizeof(source),
                      "var A=new Array(200000).fill(65);try{%s;return 'no error'}"
@@ -3625,6 +3629,315 @@ static void stack_overflow_cases(void)
               "and the next parse says what is wrong with its own source");
     }
     os64_js_destroy(runtime);
+}
+
+/* The engine's bytes charged against its limit, as a call sees them. */
+static JSValue heap_during_call(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv)
+{
+    (void)this_value; (void)argc; (void)argv;
+    JSMemoryUsage usage;
+    JS_ComputeMemoryUsage(JS_GetRuntime(ctx), &usage);
+    return JS_NewInt64(ctx, usage.malloc_size);
+}
+
+/* What the argument lists of the calls under way hold together, asked of the
+ * bound itself: four full lists fit when nothing else is held and one value
+ * more does not, so a list a call kept, or took off twice, shows. */
+static const char kHeld[] =
+    "function L(n){return new Array(n).fill(65)}var A=L(120000);"
+    "function hold(){'use strict';var i=0,lists=arguments;"
+    "function go(){return i===lists.length?'held':go.apply(null,lists[i++])}return go()}"
+    "function none(){try{hold(A,A,A,A)}catch(e){return false}"
+    "try{hold(A,A,A,A,[1]);return false}catch(e){return e instanceof RangeError}}";
+
+/* How many arguments a call takes, each way a page hands it a list. */
+static void argument_limit_cases(void)
+{
+    enum { MOST = 120000 };
+    /* Each answers how many of A's values its callee saw. A's last value is
+     * its length, so Math.max says the list came whole. */
+    static const char *const kForms[] = {
+        "Math.max.apply(null,A)", "Math.max(...A)", "[].push(...A)", "[].concat(...A).length",
+        "String.fromCharCode.apply(null,A).length",
+        "String.fromCharCode.apply(null,new Uint8Array(A.length)).length",
+        "(function(){return arguments.length}).apply(null,A)",
+        "(function(a,b){return arguments.length}).apply(null,A)",
+        "(function(...r){return r.length})(...A)",
+        "(function(...r){return Math.max(...r)})(...A)",
+        "(function*(){yield arguments.length})(...A).next().value",
+        "(function(){return arguments.length-1}).bind(null,1).apply(null,A)",
+        "(function(){return arguments.length-2}).bind(null,1).bind(null,2)(...A)",
+        "Math.max.bind(null,1).apply(null,A)",
+        "new (class{constructor(){this.n=arguments.length}})(...A).n",
+        "new (class extends class{constructor(){this.n=arguments.length}}{})(...A).n",
+        "new (function(){this.n=arguments.length-1}.bind(null,1))(...A).n",
+        "new Array(...A).length",
+        "Reflect.apply(Math.max,null,A)", "Reflect.construct(Array,A).length",
+        "(new Proxy(function(){return arguments.length},{}))(...A)",
+        "(new Proxy(function(){},{apply(t,s,a){return a.length}}))(...A)",
+    };
+    /* A bound function's joined list: every value, in its order, on both
+     * sides of the count where the list leaves the stack. */
+    static const struct { const char *name, *body, *expected; } kBound[] = {
+        {"the joined list, about its edge",
+         "return [1022,1023,1024,1025,5000].map(function(n){"
+         "var f=function(){for(var i=0;i<arguments.length;i++)if(arguments[i]!==i)return 'wrong at '+i;return arguments.length};"
+         "return f.bind.apply(f,[null].concat(I(0,400)))(...I(400,n))}).join()", "1022,1023,1024,1025,5000"},
+        {"a constructor's new.target and this",
+         "function X(){this.n=arguments.length;this.t=new.target===X}var B=X.bind(null,1),x=new B(...I(0,3000));"
+         "return x.n+' '+x.t+' '+(x instanceof X)", "3001 true true"},
+        {"its this value", "return function(){return this.a+arguments.length}.bind({a:1})(...I(0,3000))", "3001"},
+        {"what it throws", "try{(function(){throw new TypeError('own '+arguments.length)}).bind(null,1)(...I(0,3000))}"
+         "catch(e){return e.name+': '+e.message}", "TypeError: own 3001"},
+    };
+    /* A bound function reached again before it returns. A chain's names are
+     * cleared, or each bind's copy of the last one fills the heap. The first
+     * chain's outermost function holds the long list, so every one it calls
+     * is handed it and joins it again. */
+    static const char *const kDeep[] = {
+        "var f=function(){},i;for(i=0;i<50000;i++){Object.defineProperty(f,'name',{value:''});"
+        "f=i<49999?f.bind(null):f.bind.apply(f,[null].concat(I(0,1100)))}f()",
+        "var f=function(){},i;for(i=0;i<50000;i++){Object.defineProperty(f,'name',{value:''});f=f.bind(null)}f()",
+        "function r(){return b(...a)}var a=I(0,2000),b=r.bind(null,1);r()",
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    config.limits.memory_bytes = 256u << 20;
+    config.limits.execution_ms = 120000;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    char source[900], expected[200];
+    check(execute_fixture(runtime, "function L(n){var a=new Array(n).fill(65);a[n-1]=n;return a}"
+                          "function I(from,to){var a=[];for(;from<to;from++)a.push(from);return a}", &outcome) == OS64_JS_OK,
+          "the argument cases' lists");
+    for (int v8 = 0; v8 < 2; v8++) {
+        if (v8) check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for a call's arguments");
+        for (size_t i = 0; i < sizeof(kForms) / sizeof(kForms[0]); i++) {
+            snprintf(source, sizeof(source), "return [65535,65536,%d].map(function(n){var A=L(n);return n-(%s)}).join()",
+                     MOST, kForms[i]);
+            check(dialect_says(runtime, source, "0,0,0"), "a call takes a list as long as the limit");
+            snprintf(expected, sizeof(expected), "true RangeError: %s", v8 ? "Maximum call stack size exceeded"
+                     : "too many arguments in function call (only 120000 allowed)");
+            snprintf(source, sizeof(source),
+                     "return [%d,1000000].map(function(n){var A=L(n);try{return %s}"
+                     "catch(e){return (e instanceof RangeError)+' '+e.name+': '+e.message}}).filter(function(w){return w!=='%s'}).join()",
+                     MOST + 1, kForms[i], expected);
+            check(dialect_says(runtime, source, ""), "a longer one is a RangeError");
+        }
+        for (size_t i = 0; i < sizeof(kBound) / sizeof(kBound[0]); i++) {
+            bool said = dialect_says(runtime, kBound[i].body, kBound[i].expected);
+            if (!said) fprintf(stderr, "a bound function's long list: %s\n", kBound[i].name);
+            check(said, "a bound function's long list");
+        }
+        snprintf(expected, sizeof(expected), "RangeError: %s 42", v8 ? "Maximum call stack size exceeded" : "stack overflow");
+        for (size_t i = 0; i < sizeof(kDeep) / sizeof(kDeep[0]); i++) {
+            snprintf(source, sizeof(source), "try{(function(){%s})();return 'no error'}"
+                     "catch(e){return e.name+': '+e.message+' '+eval('6*7')}", kDeep[i]);
+            check(dialect_says(runtime, source, expected), "bound functions without end stop at the stack's end");
+        }
+    }
+    os64_js_destroy(runtime);
+
+    /* The lists are the script heap's: one block for the call's, and one
+     * more for a bound function's. Each is measured against a list of one
+     * value, whose block holds that one. */
+    runtime = create_fixture(&config);
+    if (!runtime) return;
+    context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+    JSValue global = JS_GetGlobalObject(context);
+    check(JS_SetPropertyStr(context, global, "heap",
+                            JS_NewCFunction(context, heap_during_call, "heap", 0)) == 1, "a call that reads the heap");
+    JS_FreeValue(context, global);
+    snprintf(source, sizeof(source),
+             "var A=new Array(%d).fill(1),B=heap.bind(null),n=(A.length-1)*16,o=[1],"
+             "warm=heap.apply(null,o)+B.apply(null,o),before=heap.apply(null,o),a=heap.apply(null,A)-heap.apply(null,o),b=B.apply(null,A)-B.apply(null,o);"
+             "return [a>=n&&a<n+4096,b>=2*n&&b<2*n+8192,heap.apply(null,o)===before].join()", MOST);
+    check(dialect_says(runtime, source, "true,true,true"), "a call's lists are counted against the script heap");
+    os64_js_destroy(runtime);
+
+    /* Each allocation of a call with a long list, refused in turn: the call
+     * throws, the next one runs, and the teardown finds nothing left. */
+    static const char *const kRefused[] = {
+        "(function(A,f,B){return f.apply(null,A)})",
+        "(function(A,f,B){return B.apply(null,A)})",
+        "(function(A,f,B){return Reflect.construct(B,A).n})",
+    };
+    for (size_t i = 0; i < sizeof(kRefused) / sizeof(kRefused[0]); i++) {
+        size_t count = 1;
+        unsigned refused = 0;
+        for (size_t cut = 0; cut <= count; cut++) {
+            if (os64_js_create_with_teardown(&config, OS64_JS_TEARDOWN_RECLAIM, OS64_JS_ABI_ID,
+                                             &runtime, &outcome) != OS64_JS_OK || runtime == NULL) {
+                check(false, "refused list fixture constructed");
+                return;
+            }
+            context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+            static const char kSet[] =
+                "[new Array(120000).fill(1),function(){'use strict';if(this)this.n=arguments.length;return arguments.length}]";
+            JSValue set = JS_Eval(context, kSet, sizeof(kSet) - 1, "set.js", JS_EVAL_TYPE_GLOBAL);
+            static const char kBind[] = "(function(f){return f.bind(null,1)})";
+            JSValue bind = JS_Eval(context, kBind, sizeof(kBind) - 1, "bind.js", JS_EVAL_TYPE_GLOBAL);
+            JSValue call = JS_Eval(context, kRefused[i], strlen(kRefused[i]), "call.js", JS_EVAL_TYPE_GLOBAL);
+            JSValue list = JS_GetPropertyUint32(context, set, 0), callee = JS_GetPropertyUint32(context, set, 1);
+            JSValue bound = JS_Call(context, bind, JS_UNDEFINED, 1, (JSValueConst *)&callee);
+            JSValueConst arguments[] = {list, callee, bound};
+            int32_t want = MOST + (i != 0), got = 0;
+            /* The first call makes what the engine leaves until it is asked
+             * for (Function.prototype.apply is one); the lists are the
+             * second's. */
+            JSValue answer = JS_Call(context, call, JS_UNDEFINED, 3, arguments);
+            check(JS_ToInt32(context, &got, answer) == 0 && got == want, "a call with a long list");
+            JS_FreeValue(context, answer);
+            got = 0;
+            size_t start = attempts;
+            if (cut != 0) cut_arm(&engine_cut, attempts + cut);
+            answer = JS_Call(context, call, JS_UNDEFINED, 3, arguments);
+            if (cut != 0) cut_disarm(&engine_cut);
+            if (cut == 0) {
+                count = attempts - start;
+                check(count >= (i == 0 ? 1u : 2u), "a call with a long list asks for its blocks");
+                check(!JS_IsException(answer), "an unrefused call with a long list runs");
+            } else {
+                check(JS_IsException(answer), "a refused list is an exception");
+                if (JS_IsException(answer)) refused++;
+                JSValue error = JS_GetException(context);
+                const char *said = JS_ToCString(context, error);
+                check(said != NULL && strcmp(said, "InternalError: out of memory") == 0,
+                      "the engine's ordinary out of memory");
+                JS_FreeCString(context, said);
+                JS_FreeValue(context, error);
+                answer = JS_Call(context, call, JS_UNDEFINED, 3, arguments);
+            }
+            bool ran = JS_ToInt32(context, &got, answer) == 0 && got == want;
+            if (!ran) fprintf(stderr, "refused list %zu, cut %zu of %zu: then answered %d\n", i, cut, count, (int)got);
+            check(ran, "and the same call runs after it");
+            JS_FreeValue(context, answer);
+            static const char kNone[] = "none()";
+            JS_FreeValue(context, JS_Eval(context, kHeld, sizeof(kHeld) - 1, "held.js", JS_EVAL_TYPE_GLOBAL));
+            answer = JS_Eval(context, kNone, sizeof(kNone) - 1, "none.js", JS_EVAL_TYPE_GLOBAL);
+            check(JS_ToBool(context, answer) == 1, "and no list is held after it");
+            JS_FreeValue(context, answer);
+            JS_FreeValue(context, bound);
+            JS_FreeValue(context, callee);
+            JS_FreeValue(context, list);
+            JS_FreeValue(context, call);
+            JS_FreeValue(context, bind);
+            JS_FreeValue(context, set);
+            os64_js_teardown_report_t report;
+            os64_js_destroy_report(runtime, &report);
+            check(!report.leaked, "a call with a long list, refused or not, leaves nothing for teardown to find");
+        }
+        check(refused == count, "each of the call's allocations was refused once");
+    }
+}
+
+/* A recursion passing ten values by apply, ten thousand calls deep, on a
+ * stack that has room for it. yonder's own stack ends one near 930 calls
+ * (measured on a host build), so there the bound is never what stops it. */
+enum { WRAPPER_STACK_BYTES = 400 << 20 };
+static void *wrapper_recursion_thread(void *unused)
+{
+    os64_js_config_t config = fixture_config();
+    config.limits.stack_bytes = WRAPPER_STACK_BYTES;
+    config.limits.memory_bytes = 256u << 20;
+    config.limits.execution_ms = 120000;
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (runtime != NULL) {
+        check(dialect_says(runtime, "function w(n){return n===0?arguments.length:w.apply(this,[n-1,1,2,3,4,5,6,7,8,9])}"
+                           "return w(10000,1,2,3,4,5,6,7,8,9)", "10"),
+              "ten thousand calls passing ten values by apply are under the bound");
+        os64_js_destroy(runtime);
+    }
+    return unused;
+}
+
+static void held_argument_cases(void)
+{
+    static const struct { const char *name, *body, *expected; } kCases[] = {
+        {"four full lists", "return hold(A,A,A,A)", "held"},
+        {"a value short of them", "return hold(A,A,A,L(119999))", "held"},
+        {"a call that throws", "try{(function(){throw 1}).apply(null,A)}catch(e){return e}", "1"},
+        {"a generator left suspended", "globalThis.g=(function*(...r){yield r.length;yield 0})(...A);return g.next().value", "120000"},
+        {"an async function left waiting", "var n=0;(async function(...r){n=r.length;await new Promise(function(){})})(...A);return n", "120000"},
+        {"an async function that throws", "var n=0;(async function(...r){n=r.length;throw 1})(...A).catch(function(){});return n", "120000"},
+        {"a constructor that throws", "try{new (class{constructor(){throw 2}})(...A)}catch(e){return e}", "2"},
+        {"super, its parent throwing",
+         "try{new (class extends class{constructor(){throw 3}}{constructor(...r){super(...r)}})(...A)}catch(e){return e}", "3"},
+        {"Reflect.construct, throwing", "try{Reflect.construct(function(){throw 4},A)}catch(e){return e}", "4"},
+        {"a list whose getter throws",
+         "try{Math.max.apply(null,{length:5,0:1,1:1,get 2(){throw 5}})}catch(e){return e}", "5"},
+        {"a list whose getter calls with a list",
+         "return Math.max.apply(null,{length:2,get 0(){return Math.max.apply(null,A)},1:7})", "65"},
+        {"a spread into eval", "return eval(...['6*7',A])", "42"},
+        {"a spread into eval that throws", "try{eval(...['throw 6'])}catch(e){return e}", "6"},
+        {"a proxy's trap that throws", "try{new Proxy(function(){},{apply(){throw 7}})(...A)}catch(e){return e}", "7"},
+        {"a list past a call's limit", "try{Math.max(...L(120001))}catch(e){return e.name}", "RangeError"},
+        {"a bound function's own values", "return (function(){return arguments.length}).bind(null,...L(5000))()", "5000"},
+        {"a bound function that throws", "try{(function(){throw 8}).bind(null,...L(5000))(...A)}catch(e){return e}", "8"},
+        {"a bound constructor that throws", "try{new (function(){throw 9}.bind(null,...L(5000)))}catch(e){return e}", "9"},
+        {"twenty binds over a full list",
+         "var c=function(){return arguments.length};for(var i=0;i<20;i++)c=c.bind(null,i);return c(...A)", "120020"},
+    };
+    /* Each is a recursion without end, refused in the words of a stack that
+     * ran out. Those with a long list would end the heap first, and with it
+     * the runtime. */
+    static const char *const kEndless[] = {
+        "function f(...a){return f(...a)}f(...L(1000))",
+        "function f(...a){return f(...a)}f(...L(60000))",
+        "function f(...a){return f(...a)}f(...L(100000))",
+        "function f(){return f.apply(null,arguments)}f(...L(100000))",
+        "function f(){return Reflect.apply(f,null,A)}f()",
+        "function F(){return new F(...A)}new F",
+        "function F(){return Reflect.construct(F,A)}new F",
+        "class B{constructor(){new C}}class C extends B{constructor(){super(...A)}}new C",
+        "var b=function(){return b()}.bind(null,...L(100000));b()",
+    };
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    config.limits.memory_bytes = 512u << 20;
+    config.limits.stack_bytes = 2u << 20;
+    config.limits.execution_ms = 120000;
+    char source[900], expected[200];
+    for (int v8 = 0; v8 < 2; v8++) {
+        for (size_t i = 0; i < sizeof(kEndless) / sizeof(kEndless[0]); i++) {
+            os64_js_runtime_t *runtime = create_fixture(&config);
+            if (!runtime) return;
+            JSContext *context = os64_js_context(runtime, OS64_JS_ABI_ID, &outcome);
+            if (v8) check(JS_SetErrorDialect(context, JS_ERROR_DIALECT_V8) == 0, "the v8 dialect for held arguments");
+            check(execute_fixture(runtime, kHeld, &outcome) == OS64_JS_OK, "the held arguments' lists");
+            snprintf(source, sizeof(source), "try{%s}catch(e){return (e instanceof RangeError)+' '+e.name+': '+e.message}",
+                     kEndless[i]);
+            snprintf(expected, sizeof(expected), "true RangeError: %s", v8 ? "Maximum call stack size exceeded" : "stack overflow");
+            bool said = dialect_says(runtime, source, expected);
+            if (!said) fprintf(stderr, "held arguments, without end: %s\n", kEndless[i]);
+            check(said, "a recursion without end that hands a list on is a stack that ran out");
+            check(execute_fixture(runtime, "globalThis.later=6*7", &outcome) == OS64_JS_OK &&
+                  dialect_says(runtime, "return later", "42"), "and later scripts run");
+            check(dialect_says(runtime, "return none()", "true"), "and no list is held after it");
+            os64_js_destroy(runtime);
+        }
+    }
+    os64_js_runtime_t *runtime = create_fixture(&config);
+    if (!runtime) return;
+    check(execute_fixture(runtime, kHeld, &outcome) == OS64_JS_OK, "the held arguments' lists");
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        bool said = dialect_says(runtime, kCases[i].body, kCases[i].expected);
+        bool none = dialect_says(runtime, "return none()", "true");
+        if (!said || !none) fprintf(stderr, "held arguments: %s\n", kCases[i].name);
+        check(said, "a call under the bound");
+        check(none, "no list is held after it");
+    }
+    os64_js_destroy(runtime);
+
+    pthread_attr_t attributes;
+    pthread_t thread;
+    bool ran = pthread_attr_init(&attributes) == 0 &&
+               pthread_attr_setstacksize(&attributes, (size_t)WRAPPER_STACK_BYTES + (16u << 20)) == 0 &&
+               pthread_create(&thread, &attributes, wrapper_recursion_thread, NULL) == 0;
+    if (ran) pthread_join(thread, NULL);
+    pthread_attr_destroy(&attributes);
+    check(ran, "the wrapper recursion's thread runs");
 }
 
 static void output_cases(void)
@@ -4717,9 +5030,15 @@ static void module_cases(void)
     os64_js_outcome_t outcome;
     os64_js_runtime_t *runtime = task_fixture(&config, "globalThis.order = '';");
     if (!runtime) return;
-    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL};
+    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL, NULL};
     check(os64_js_set_module_loader(runtime, "other-abi", &loader, &outcome) == OS64_JS_ABI_MISMATCH &&
           os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome) == OS64_JS_OK, "a module loader is set");
+    /* The runtime copies the struct whole, so its layout is the identifier's:
+     * a host built when it had no `meta` is refused. */
+    check(sizeof(loader) == 40 &&
+          os64_js_set_module_loader(runtime, "os64-js/9;quickjs=2026-06-04;lp64;value=16;limb=64;atomics=0", &loader,
+                                    &outcome) == OS64_JS_ABI_MISMATCH,
+          "a loader of another layout is of another ABI identifier");
     JSValue raw = JS_Eval(task_context, "1", 1, "raw", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_NO_RESOLVE);
     check(JS_IsException(raw), "the engine refuses NO_RESOLVE outside a compiled-only module");
     JS_FreeValue(task_context, JS_GetException(task_context));
@@ -5013,7 +5332,7 @@ static void import_call_cases(void)
     os64_js_runtime_t *runtime = task_fixture(&config,
         "globalThis.said = ''; globalThis.hear = e => { said += e.name + ': ' + e.message + '|'; };");
     if (!runtime) return;
-    const os64_js_module_loader_t loader = {NULL, import_call_resolve, import_call_source, import_call_baseless};
+    const os64_js_module_loader_t loader = {NULL, import_call_resolve, import_call_source, import_call_baseless, NULL};
     import_realm = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &outcome);
     os64_js_import_call_t call;
     os64_js_realm_import_call(import_realm, &call);
@@ -5062,6 +5381,98 @@ static void import_call_cases(void)
     task_context = NULL;
     import_realm = NULL;
 }
+/* import.meta.resolve: the function's shape, and what the host's `meta` is
+ * asked for each argument and says back. */
+static char meta_asks[512];
+static char *meta_answer(void *opaque, const char *base, const char *specifier, char **why)
+{
+    check(opaque == module_store, "import.meta.resolve asks with the loader's own opaque");
+    size_t at = strlen(meta_asks);
+    snprintf(meta_asks + at, sizeof(meta_asks) - at, "%s<%s>", strrchr(base, '/'), specifier);
+    if (!strncmp(specifier, "why", 3)) {
+        *why = os64_malloc(strlen(specifier) + 1);
+        if (*why != NULL) strcpy(*why, specifier);
+        return NULL;
+    }
+    return module_resolve(opaque, base, specifier);
+}
+static void module_meta_cases(void)
+{
+    os64_js_config_t config = fixture_config();
+    os64_js_outcome_t outcome;
+    os64_js_runtime_t *runtime = task_fixture(&config,
+        "globalThis.said = ''; globalThis.metas = {};"
+        "globalThis.tell = (m, ...a) => { try { said = 'answers ' + m(...a); } catch (e) { said = e.name + ': ' + e.message; } };");
+    if (!runtime) return;
+    os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL, meta_answer};
+    check(os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome) == OS64_JS_OK, "a loader that answers meta");
+    static const char source[] = "metas[import.meta.url] = import.meta;";
+    os64_js_module_t *a = NULL, *b = NULL;
+    check(os64_js_module_compile(runtime, OS64_JS_ABI_ID, source, strlen(source), "https://m.test/dir/a#1",
+                                 "https://m.test/a", &a, &outcome) == OS64_JS_OK &&
+          os64_js_module_compile(runtime, OS64_JS_ABI_ID, source, strlen(source), "https://m.test/b", NULL, &b,
+                                 &outcome) == OS64_JS_OK &&
+          module_task(runtime, a, &outcome) == OS64_JS_OK && module_task(runtime, b, &outcome) == OS64_JS_OK,
+          "two modules hand out their import.meta");
+    static const struct { const char *run, *said, *asked, *what; } rows[] = {
+        {"const A = metas['https://m.test/a'], R = A.resolve, d = Object.getOwnPropertyDescriptor(A, 'resolve');"
+         "globalThis.A = A; globalThis.R = R;"
+         "said = [Object.getOwnPropertyNames(A), Object.getPrototypeOf(A), d.writable, d.enumerable, d.configurable, "
+         "R.name, R.length, Object.getOwnPropertyNames(R), Object.getPrototypeOf(R) === Function.prototype, "
+         "R === A.resolve, R === metas['https://m.test/b'].resolve, String(R).replace(/\\s+/g, ' ')].join('|')",
+         "url,resolve||true|true|true|resolve|1|length,name|true|true|false|function resolve() { [native code] }", "",
+         "import.meta holds url then resolve, a plain function of one argument, one a module"},
+        {"said = [R, new Proxy(R, {construct: () => ({})})].map(f => { try { new f('./x'); return 'made'; } "
+         "catch (e) { return e.name; } }).join()", "TypeError,TypeError", "", "it is no constructor"},
+        {"tell(R, './x')", "answers https://m.test/dir/x", "/a#1<./x>",
+         "it asks for the module by the name it was compiled under, not its import.meta.url"},
+        {"A.url = 'https://m.test/z/'; tell(s => R.call(metas['https://m.test/b'], s, 'https://m.test/q/'), './x')",
+         "answers https://m.test/dir/x", "/a#1<./x>", "its receiver, a second argument and a written url change nothing"},
+        {"tell(metas['https://m.test/b'].resolve, './x')", "answers https://m.test/x", "/b<./x>", "another module's own"},
+        {"tell(R)", "TypeError: cannot resolve module specifier 'undefined'", "/a#1<undefined>", "no argument is undefined"},
+        {"tell(R, null)", "TypeError: cannot resolve module specifier 'null'", "/a#1<null>", "null is its text"},
+        {"tell(R, {toString() { return './t'; }})", "answers https://m.test/dir/t", "/a#1<./t>", "an object is its toString"},
+        {"tell(R, {toString() { throw RangeError('mine'); }})", "RangeError: mine", "", "a toString's throw is the call's"},
+        {"tell(R, Symbol('./x'))", "TypeError: cannot convert symbol to string", "", "a Symbol is a TypeError"},
+        {"tell(R, './a\\ud800b\\udc00\\ud83d\\ude00')", "answers https://m.test/dir/a\xEF\xBF\xBD" "b\xEF\xBF\xBD\xF0\x9F\x98\x80",
+         "/a#1<./a\xEF\xBF\xBD" "b\xEF\xBF\xBD\xF0\x9F\x98\x80>", "a lone surrogate is U+FFFD and a pair is its character"},
+        {"tell(R, './\\ud7ff\\ue000')", "answers https://m.test/dir/\xED\x9F\xBF\xEE\x80\x80",
+         "/a#1<./\xED\x9F\xBF\xEE\x80\x80>", "the characters either side of the surrogates are themselves"},
+        {"tell(R, './a\\0b\\0')", "answers https://m.test/dir/a\xEF\xBF\xBD" "b\xEF\xBF\xBD", "/a#1<./a\xC0\x80" "b\xC0\x80>",
+         "a NUL is the host's to read, inside and at the end"},
+        {"tell(R, 'why\\0\\0'); said = String(said === 'TypeError: why\\ufffd\\ufffd')", "true", "/a#1<why\xC0\x80\xC0\x80>",
+         "and U+FFFD in the host's words"},
+        {"tell(R, 'why not')", "TypeError: why not", "/a#1<why not>", "the host's words are the TypeError's"},
+        {"const w = 'why ' + 'x'.repeat(400); tell(R, w); said = String(said === 'TypeError: ' + w); ", "true", NULL,
+         "long ones whole"},
+        {"delete A.resolve; said = String('resolve' in A)", "false", "", "it can be deleted"},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        meta_asks[0] = '\0';
+        char script[1200];
+        snprintf(script, sizeof(script), "{%s}", rows[i].run);
+        check(os64_js_run(runtime, script, strlen(script), "https://m.test/s.js", &outcome) == OS64_JS_OK &&
+              import_calls_said(runtime, rows[i].said) &&
+              (rows[i].asked == NULL || !strcmp(meta_asks, rows[i].asked)), rows[i].what);
+    }
+    /* A host with no answer to give, and none set. */
+    loader.meta = NULL;
+    static const char ask[] = "tell(R, './x')";
+    check(JS_SetErrorDialect(task_context, JS_ERROR_DIALECT_V8) == 0 &&
+          os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome) == OS64_JS_OK &&
+          os64_js_run(runtime, ask, strlen(ask), "https://m.test/s.js", &outcome) == OS64_JS_OK &&
+          import_calls_said(runtime, "TypeError: Failed to resolve module specifier ./x: Relative references must "
+                                     "start with either \"/\", \"./\", or \"../\"."),
+          "a loader with no meta answers no specifier");
+    check(os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, NULL, &outcome) == OS64_JS_OK &&
+          os64_js_run(runtime, ask, strlen(ask), "https://m.test/s.js", &outcome) == OS64_JS_OK &&
+          import_calls_said(runtime, "TypeError: Failed to resolve module specifier ./x: Relative references must "
+                                     "start with either \"/\", \"./\", or \"../\"."),
+          "nor does a function kept past its loader");
+    os64_js_destroy(runtime);
+    fixture_runtime = NULL;
+    task_context = NULL;
+}
 /* A graph's every module compiled, uncut: a compile under memory pressure
  * is DEBTS' 0011b row (resolve_labels), which this sweep is not about, so
  * the dynamic import's target is compiled too and the run's loader never
@@ -5069,7 +5480,7 @@ static void import_call_cases(void)
 static void module_scenario_compile(os64_js_runtime_t *runtime, os64_js_module_t **graph)
 {
     os64_js_outcome_t outcome;
-    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL};
+    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL, NULL};
     os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome);
     static const char *const names[] = {"https://m.test/a.js", "https://m.test/b.js", "https://m.test/lazy.js",
                                         "https://m.test/dyn.js", "https://m.test/entry.js"};
@@ -5600,7 +6011,7 @@ static os64_js_runtime_t *module_bytecode_fixture(void)
     os64_js_config_t config = fixture_config();
     os64_js_outcome_t outcome;
     os64_js_runtime_t *runtime = task_fixture(&config, "globalThis.order = '';");
-    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL};
+    const os64_js_module_loader_t loader = {(void *)module_store, module_resolve, module_source, NULL, NULL};
     if (runtime != NULL) os64_js_set_module_loader(runtime, OS64_JS_ABI_ID, &loader, &outcome);
     return runtime;
 }
@@ -7036,7 +7447,7 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--overflow")) {
-        stack_overflow_cases();
+        stack_overflow_cases(); argument_limit_cases(); held_argument_cases();
         check(live == 0, "stack overflow: native and engine allocations balance");
         printf("libjs stack overflow: %u checks, %u failures\n", checks, failures);
         return failures != 0;
@@ -7256,6 +7667,7 @@ int main(int argc, char **argv)
     script_host_cases();
     module_cases();
     import_call_cases();
+    module_meta_cases();
     module_sweep_cases();
     module_species_cases();
     module_watch_sweep_cases();
@@ -7278,6 +7690,8 @@ int main(int argc, char **argv)
     address_escape_cases();
     error_wording_cases();
     stack_overflow_cases();
+    argument_limit_cases();
+    held_argument_cases();
     symbol_dispose_cases();
     legacy_caller_cases();
     regexp_legacy_cases();

@@ -436,6 +436,155 @@ static void import_map_base_case(void) {
     request_drop();
 }
 
+#ifndef YONDER_HOST_FAKES_ONLY    /* frames_js is this suite's own */
+/* import.meta.resolve: what each specifier means in the page's own module,
+ * in /sub/m.js and in a blob's or a data: module, through the page's import
+ * map as an import's own; and the words of each refusal under yonder's
+ * agent (`says` NULL: the one wording) and under Chrome's, Chrome 159's. */
+#define RELATIVE_WORDS ": Relative references must start with either \"/\", \"./\", or \"../\"."
+#define BASE_WORDS ": Invalid relative url or base scheme isn't hierarchical."
+static const struct { const char *of, *specifier, *url, *says; } kMeta[] = {
+    {"page", "./x", "http://fixture.test/x", NULL},
+    {"page", "https://a.test/one.css", "https://a.test/one-9f.css", NULL},
+    {"page", "HTTPS://A.TEST:443/one.css", "https://a.test/one-9f.css", NULL},
+    {"page", "https://a.test/one.css?q", "https://a.test/one.css?q", NULL},
+    {"page", "https://a.test/dir/f.css", "https://a.test/other/f.css", NULL},
+    {"page", "/x.js", "http://fixture.test/x-9f.js", NULL},
+    {"page", "bare", "http://fixture.test/mapped/bare.js", NULL},
+    {"page", "pre/f.js", "http://fixture.test/mapped/pre/f.js", NULL},
+    {"page", "mailto:a", "mailto:a", NULL},
+    {"page", "unmapped", NULL, RELATIVE_WORDS},
+    {"page", "insub", NULL, RELATIVE_WORDS},
+    {"page", ".tomato", NULL, RELATIVE_WORDS},
+    {"page", "?q", NULL, RELATIVE_WORDS},
+    {"page", "https://", NULL, RELATIVE_WORDS},
+    {"page", "", NULL, BASE_WORDS},
+    {"page", "blocked", NULL, ": Import Map: \"blocked\" matches with \"blocked\" but is blocked by a null value"},
+    {"page", "blocked/x", NULL, ": Import Map: \"blocked/x\" matches with \"blocked/\" but is blocked by a null value"},
+    {"page", "up/../../../out", NULL,
+     ": Import Map: \"up/../../../out\" matches with \"up/\" but is blocked due to backtracking"},
+    {"sub", "./x", "http://fixture.test/sub/x", NULL},
+    {"sub", "bare", "http://fixture.test/scoped/bare.js", NULL},
+    {"sub", "insub", "http://fixture.test/scoped/insub.js", NULL},
+    {"sub", "pre/f.js", "http://fixture.test/mapped/pre/f.js", NULL},
+    {"data", "bare", "http://fixture.test/mapped/bare.js", NULL},
+    {"data", "https://a.test/one.css", "https://a.test/one-9f.css", NULL},
+    {"data", "./x", NULL, BASE_WORDS},
+    {"data", "../x", NULL, BASE_WORDS},
+    {"data", "/x", NULL, BASE_WORDS},
+    {"data", "unmapped", NULL, RELATIVE_WORDS},
+};
+// What surrounds a specifier and what is inside one: a NUL (written ~ here,
+// and in what is said) is a control like the others to a URL's parse, gone
+// from either end and `%00` inside, and a character of a name that is no URL.
+// A refusal's words show it as U+FFFD.
+static const struct { const char *specifier, *url; } kMetaEnds[] = {
+    {"./x~", "http://fixture.test/x"},          {"./a~x", "http://fixture.test/a%00x"},
+    {"./x ~\\n~", "http://fixture.test/x"},     {"~./x", NULL},
+    {"/a/x~", "http://fixture.test/a/x"},       {"~/a/x", NULL},
+    {"~https://b.test/x", "https://b.test/x"},  {"https://b.test/x~", "https://b.test/x"},
+    {" ~\\thttps://b.test/a~x~ ", "https://b.test/a%00x"},
+    {"~https://a.test/one.css~", "https://a.test/one-9f.css"},
+    {"~mailto:a~", "mailto:a"},                 {"mailto:~a", "mailto:%00a"},
+    {"pre/~f.js", "http://fixture.test/mapped/pre/f.js"},
+    {"bare~", NULL}, {"~bare", NULL}, {"ba~re", NULL}, {"unmapped~", NULL}, {"~", NULL}, {"ht~tps://b.test/x", NULL},
+    {"./x ", "http://fixture.test/x"},          {"./x\\t", "http://fixture.test/x"},
+    {"./x\\n", "http://fixture.test/x"},        {"./a x", "http://fixture.test/a%20x"},
+    {"./a\\tx", "http://fixture.test/ax"},      {"./a\\nx", "http://fixture.test/ax"},
+    {"./a\\x01x\\x01", "http://fixture.test/a%01x"},
+    {" ./x", NULL}, {"\\t./x", NULL}, {"\\n/x", NULL}, {" bare", NULL}, {"bare ", NULL},
+    {" https://b.test/x\\n", "https://b.test/x"}, {"\\n\\thttps://a.test/one.css", "https://a.test/one-9f.css"},
+};
+static void module_meta_ends_rows(void) {
+    for (size_t i=0;i<sizeof(kMetaEnds)/sizeof(kMetaEnds[0]);i++) {
+        char script[512],what[256];
+        snprintf(script,sizeof(script),"{const s='%s'.replaceAll('~','\\0');let w;try{w=metas.page.resolve(s)}"
+                 "catch(e){w=e instanceof TypeError&&e.message===\"cannot resolve module specifier '\"+s.replaceAll('\\0','\\ufffd')+\"'\"?'refused':e.message}"
+                 "document.getElementById('out').textContent=w.replaceAll('\\0','~')}",kMetaEnds[i].specifier);
+        snprintf(what,sizeof(what),"import.meta.resolve: what is around and inside '%s'",kMetaEnds[i].specifier);
+        bool is=frames_js(script) && probe_text_is("out",kMetaEnds[i].url!=NULL ? kMetaEnds[i].url : "refused");
+        check(is,what);
+        if (!is) fprintf(stderr,"said %s\n",element_text("out"));
+    }
+}
+static void module_meta_resolve_rows(bool chrome) {
+    for (size_t i=0;i<sizeof(kMeta)/sizeof(kMeta[0]);i++) {
+        char script[512],want[512],what[256];
+        snprintf(script,sizeof(script),"try{said=metas.%s.resolve('%s')}catch(e){said=(e instanceof TypeError)+' '+e.message};"
+                 "document.getElementById('out').textContent=said",kMeta[i].of,kMeta[i].specifier);
+        if (kMeta[i].url!=NULL) snprintf(want,sizeof(want),"%s",kMeta[i].url);
+        else if (chrome) snprintf(want,sizeof(want),"true Failed to resolve module specifier %s%s",kMeta[i].specifier,kMeta[i].says);
+        else snprintf(want,sizeof(want),"true cannot resolve module specifier '%s'",kMeta[i].specifier);
+        snprintf(what,sizeof(what),"import.meta.resolve: '%s' in the %s module, %s",kMeta[i].specifier,kMeta[i].of,
+                 chrome ? "Chrome's agent" : "yonder's");
+        bool is=frames_js(script) && probe_text_is("out",want);
+        check(is,what);
+        if (!is) fprintf(stderr,"said %s\nwant %s\n",element_text("out"),want);
+    }
+}
+static void module_meta_resolve_case(void) {
+    const char *chrome=NULL, *was=g.way.agent;
+    for (size_t i=0;i<yonder_agent_npresets() && chrome==NULL;i++)
+        if (way_chrome_major(yonder_agent_preset(i)->agent)!=0) chrome=yonder_agent_preset(i)->agent;
+    fake_fetch_reset();
+    fake_answer("GET","http://fixture.test/sub/m.js",200,MODULE_JS,"export const meta=import.meta;");
+    module_page("<script type=importmap>{\"imports\":{\"bare\":\"/mapped/bare.js\",\"pre/\":\"/mapped/pre/\","
+        "\"blocked\":null,\"blocked/\":\"/nothing\",\"up/\":\"/a/b/\",\"/x.js\":\"/x-9f.js\","
+        "\"https://a.test/one.css\":\"https://a.test/one-9f.css\",\"https://a.test/dir/\":\"https://a.test/other/\"},"
+        "\"scopes\":{\"/sub/\":{\"bare\":\"/scoped/bare.js\",\"insub\":\"/scoped/insub.js\"}}}</script>"
+        "<script type=module>import {meta as sub} from '/sub/m.js';window.metas={page:import.meta,sub};"
+        "import('data:text/javascript,export const meta=import.meta').then(m=>{metas.data=m.meta;note('in')})</script>");
+    check(loop_settle() && request_land("/sub/m.js") && loop_settle() && g.page.tree!=NULL && script_rebuild() &&
+          probe_text_is("out","in"),"import.meta.resolve: three modules hand out their import.meta");
+    module_meta_resolve_rows(false);
+    module_meta_ends_rows();
+    agent_use(chrome);
+    module_meta_resolve_rows(true);
+    request_drop();
+    g.way.agent=was; g.way.identity=yonder_agent_identity(was);
+
+    /* An import's specifier is read by the same rule: a space, a tab and a
+     * newline go from the end of a relative one and from either end of an
+     * absolute one, and before a relative one make it a bare name. */
+    fake_fetch_reset();
+    fake_answer("GET","http://fixture.test/ends.js",200,MODULE_JS,"export const url=import.meta.url;");
+    module_page("<script type=module>import {url} from '/ends.js\\t\\n ';note(url);"
+        "import(' \\n\\thttp://fixture.test/ends.js ').then(m=>{note(m.url);return import(' ./ends.js')})"
+        ".catch(e=>note(e instanceof TypeError))</script>");
+    check(loop_settle() && request_land("/ends.js") && loop_settle() && g.page.tree!=NULL && script_rebuild() &&
+          probe_text_is("out","http://fixture.test/ends.js|http://fixture.test/ends.js|true"),
+          "an import's specifier: what is around an address goes, and makes a relative one a bare name");
+    request_drop();
+
+    /* The base is the document's when the module was made, a <base> moved
+     * later or not, and a map a later script adds is asked too, save for
+     * what was resolved before it (HTML's resolved module set). What an
+     * import.meta lacks is the census's, read or asked. */
+    fake_fetch_reset();
+    module_page("<base href=/base/><script type=module>"
+        "window.r=import.meta.resolve;document.querySelector('base').href='/elsewhere/';note(r('./x'));"
+        "note(r('https://a.test/before.js'));"
+        "note([import.meta.zzRead,'zzAsked' in import.meta,'resolve' in import.meta,Object.keys(import.meta)]);"
+        "let s=document.createElement('script');s.type='importmap';s.textContent="
+        "'{\"imports\":{\"https://a.test/before.js\":\"/late.js\",\"https://a.test/after.js\":\"/after.js\",\"b\":\"/b.js\"}}';"
+        "document.head.append(s)</script>");
+    check(loop_settle() && g.page.tree!=NULL && script_rebuild() &&
+          probe_text_is("out","http://fixture.test/base/x|https://a.test/before.js|,false,true,url,resolve"),
+          "import.meta.resolve: the base is the one the module was made with");
+    check(frames_js("order=[];note([r('https://a.test/before.js'),r('https://a.test/after.js'),r('b')])") &&
+          probe_text_is("out","https://a.test/before.js,http://fixture.test/after.js,http://fixture.test/b.js"),
+          "import.meta.resolve: a map added later is asked, save for what was resolved before it");
+    const char *record=request_record_text();
+    check(strstr(record,"\nMISSING member import.meta.zzRead (1)\n")!=NULL &&
+          strstr(record,"\nMISSING asked-member import.meta.zzAsked (1)\n")!=NULL &&
+          strstr(record,"import.meta.resolve")==NULL,
+          "diag: what a page reads or asks of import.meta and it lacks is a line, and what it has is none");
+    request_drop();
+}
+#undef RELATIVE_WORDS
+#undef BASE_WORDS
+#endif
+
 /* Where a module failed (scripts.c's yonder_scripts_failure): a module is
  * compiled under its address, so a place in its own source is the line
  * and column alone, whether it threw or did not compile. */
@@ -585,6 +734,9 @@ static void module_cases(void) {
     module_graph_case();
     module_order_case();
     module_dynamic_case();
+#ifndef YONDER_HOST_FAKES_ONLY
+    module_meta_resolve_case();
+#endif
     module_classic_import_case();
     module_failure_case();
     static void (*const await_cases[])(void) = {

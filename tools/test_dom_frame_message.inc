@@ -299,13 +299,15 @@ static void fm_lifecycle_cases(int policy)
              * method whose window lives: a retired poster posts, as Chrome
              * 159's removed and navigated-away frames' code does (kit
              * chrome_f36_retired.txt, `rt_a removed pm t`), its transfer
-             * list going with the message. */
+             * list going with the message. One already retired when it
+             * posts is found as the poster all the same. */
             fm_script(ce_realms[2],
                 "let kept=new ArrayBuffer(2);"
                 "assert(Reflect.apply(D.postMessage,A,[{get v(){retireC();return 1}},'*',[kept]])===undefined);"
-                "assert(kept.byteLength===0,'the transfer list went with it');",
+                "assert(kept.byteLength===0,'the transfer list went with it');"
+                "assert(Reflect.apply(D.postMessage,A,['again','*'])===undefined,'posts once retired');",
                 "frame lifecycle: the poster retires while its message is written");
-            check(b[0]->messages_held == 1, "frame lifecycle: and that was queued");
+            check(b[0]->messages_held == 2, "frame lifecycle: and both were queued");
             fm_drain(b[0]);
         } else if (scene == 7) {
             /* A kept method of a window that has retired: called on a live

@@ -83,7 +83,7 @@ mutants = [
     ('policy-options-lose-run-scripts', TYPES,
      'run ? &options_run_mark : &options_mark', 'false ? &options_run_mark : &options_mark', PAGES),
     ('policy-callback-not-told-run-scripts', TYPES,
-     'JS_NewBool(ctx, run), JS_PROP_C_W_E', 'JS_NewBool(ctx, false), JS_PROP_C_W_E', PAGES),
+     'JS_NewBool(ctx, run), JS_PROP_C_W_E', 'JS_NewBool(ctx, run && false), JS_PROP_C_W_E', PAGES),
     ('policy-answer-not-read', TYPES,
      '    int converted = parser_options_value(ctx, answer, &run);',
      '    bool answered;\n    int converted = parser_options_value(ctx, answer, &answered);', PAGES),

@@ -437,7 +437,7 @@ static flow_style_t initial(const Ctx *c)
     os64_memset(&s, 0, sizeof(s));
     s.display = FLOW_DISPLAY_INLINE;
     s.family = (flow_family_list_t){.generic = c->env->default_generic};
-    s.font_weight = 400;
+    s.font_weight = s.web_weight = 400;
     s.font_style = FLOW_FONT_NORMAL;
     s.font_size = css(c, c->env->viewport_font_px);
     s.color = c->env->ink;
@@ -481,7 +481,13 @@ static flow_style_t inherit(const Ctx *c, const flow_style_t *parent)
     if (parent == NULL)
         return s;
     s.family = parent->family;
+    s.ligatures = parent->ligatures;
+    s.features = parent->features;
+    s.nfeatures = parent->nfeatures;
     s.font_weight = parent->font_weight;
+    s.web_weight = parent->web_weight;
+    s.variations = parent->variations;
+    s.nvariations = parent->nvariations;
     s.font_style = parent->font_style;
     s.font_size = parent->font_size;
     s.box_reverse = parent->box_reverse;
@@ -548,7 +554,7 @@ static flow_unit_t font_size(const Ctx *c, const Spec *sp, const flow_style_t *p
 
 // CSS Fonts' `bolder`, from the parent's weight.
 // CSS Fonts 4 § 2.2's table: a weight at or above 900 stays as it is.
-static uint16_t bolder(uint16_t w)
+static double bolder(double w)
 {
     return w < 350 ? 400 : w < 550 ? 700 : w < 900 ? 900 : w;
 }
@@ -718,7 +724,7 @@ static void field_sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
     }
     sp->fs_kind = FS_PX;
     sp->fs_v = css(c, 40.0 / 3.0);
-    s->font_weight = 400;
+    s->font_weight = s->web_weight = 400;
     s->font_style = FLOW_FONT_NORMAL;
     sp->bolder = false;
     s->line_height = (flow_line_height_t){FLOW_LINE_NORMAL, 0};
@@ -898,7 +904,7 @@ static void sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
         static const int32_t margin[6] = {670, 830, 1000, 1330, 1670, 2330};
         int32_t level = n->tag - OS64_HTML_TAG_H1;
         s->display = FLOW_DISPLAY_BLOCK;
-        s->font_weight = 700;
+        s->font_weight = s->web_weight = 700;
         sp->fs_kind = FS_EM;
         sp->fs_v = size[level];
         margin_block(sp, em(margin[level]));
@@ -957,7 +963,7 @@ static void sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
         s->display = FLOW_DISPLAY_TABLE_CELL;
         padding_all(sp, px(c, 1));
         if (n->tag == OS64_HTML_TAG_TH)
-            s->font_weight = 700;
+            s->font_weight = s->web_weight = 700;
         break;
 
     // §15.3.10 Form controls: laid out as boxes the face's widgets fill.
@@ -1091,7 +1097,7 @@ static void sheet(Ctx *c, const os64_html_node_t *n, Spec *sp)
         if (is(n, OS64_HTML_TAG_FORM) && s->display != FLOW_DISPLAY_NONE)
             sp->margin[FLOW_BOTTOM] = em(1000);
         if (is(n, OS64_HTML_TAG_TABLE)) {
-            s->font_weight = 400;
+            s->font_weight = s->web_weight = 400;
             s->font_style = FLOW_FONT_NORMAL;
             sp->fs_kind = FS_KEYWORD;
             sp->fs_v = 3;
@@ -1974,21 +1980,24 @@ static void author_font_size(Author *a, Spec *sp, const garb_val_t *v)
     }
 }
 
+static double resolve_weight(const garb_val_t *v, double up)
+{
+    if (is_word(v, "bold"))
+        return 700;
+    if (is_word(v, "bolder"))
+        return bolder(up);
+    if (is_word(v, "lighter"))
+        return up < 100 ? up : up < 550 ? 100 : up < 750 ? 400 : 700;
+    if (v->kind == GARB_V_NUMBER)
+        return v->number < 1 ? 1 : v->number > 1000 ? 1000 : v->number;
+    return 400;
+}
+
 static void author_font_weight(Author *a, Spec *sp, const garb_val_t *v)
 {
-    uint16_t up = a->parent != NULL ? a->parent->font_weight : 400;
     sp->bolder = false;
-    if (is_word(v, "normal"))
-        sp->s.font_weight = 400;
-    else if (is_word(v, "bold"))
-        sp->s.font_weight = 700;
-    else if (is_word(v, "bolder"))
-        sp->s.font_weight = bolder(up);
-    else if (is_word(v, "lighter"))    // Fonts 4 § 2.2's table
-        sp->s.font_weight = up < 100 ? up : up < 550 ? 100 : up < 750 ? 400 : 700;
-    else if (v->kind == GARB_V_NUMBER)
-        sp->s.font_weight = (uint16_t)(v->number < 1 ? 1 : v->number > 1000 ? 1000
-                                                             : v->number + 0.5);
+    sp->s.font_weight = resolve_weight(v, a->parent ? a->parent->font_weight : 400);
+    sp->s.web_weight = resolve_weight(v, a->parent ? a->parent->web_weight : 400);
 }
 
 // The counter style a keyword names, or false for one this browser does
@@ -2131,6 +2140,12 @@ static void take(Spec *dst, const Spec *src, garb_prop_t prop)
     case GARB_OVERFLOW_X: d->overflow_x = s->overflow_x; break;
     case GARB_OVERFLOW_Y: d->overflow_y = s->overflow_y; break;
     case GARB_FONT_FAMILY: d->family = s->family; break;
+    case GARB_FONT_VARIANT_LIGATURES: d->ligatures = s->ligatures; break;
+    case GARB_FONT_VARIATION_SETTINGS:
+        d->variations = s->variations;
+        d->nvariations = s->nvariations;
+        break;
+    case GARB_FONT_FEATURE_SETTINGS: d->features = s->features; d->nfeatures = s->nfeatures; break;
     case GARB_FONT_SIZE:
         dst->fs_kind = src->fs_kind;
         dst->fs_v = src->fs_v;
@@ -2138,6 +2153,7 @@ static void take(Spec *dst, const Spec *src, garb_prop_t prop)
         break;
     case GARB_FONT_WEIGHT:
         d->font_weight = s->font_weight;
+        d->web_weight = s->web_weight;
         dst->bolder = src->bolder;
         break;
     case GARB_FONT_STYLE: d->font_style = s->font_style; break;
@@ -3678,6 +3694,55 @@ static bool author_value(Author *a, Spec *sp, const garb_set_t *set)
         s->box_sizing = is_word(v, "border-box") ? FLOW_BORDER_BOX : FLOW_CONTENT_BOX;
         break;
     case GARB_FONT_FAMILY: return author_family(a, v, &s->family);
+    case GARB_FONT_VARIANT_LIGATURES:
+        s->ligatures = is_word(v, "none") ? FLOW_LIGATURES_NONE :
+                       is_word(v, "common-ligatures") ? FLOW_LIGATURES_COMMON :
+                       is_word(v, "no-common-ligatures") ? FLOW_LIGATURES_NO_COMMON : FLOW_LIGATURES_NORMAL;
+        break;
+    case GARB_FONT_VARIATION_SETTINGS: {
+        // Insert in tag order, replacing earlier occurrences in place.
+        garb_variation_t *items = NULL;
+        uint32_t count = 0;
+        if (v->nitems) {
+            bool spent;
+            items = list_alloc(a->c, (size_t)v->nitems * sizeof(*items), &spent);
+            if (!items)
+                return spent;
+            for (int32_t i = 0; i < v->nitems; i++) {
+                const garb_val_t *pair = v->items[i].items;
+                const char *tag = pair[0].text;
+                uint32_t j = 0;
+                while (j < count && os64_memcmp(items[j].tag, tag, 4) < 0)
+                    j++;
+                if (j == count || os64_memcmp(items[j].tag, tag, 4)) {
+                    for (uint32_t k = count++; k > j; k--)
+                        items[k] = items[k - 1];
+                }
+                items[j] = (garb_variation_t){.value = pair[1].number == 0 ? 0 : pair[1].number};
+                os64_memcpy(items[j].tag, tag, 4);
+            }
+        }
+        s->variations = items;
+        s->nvariations = count;
+        break;
+    }
+    case GARB_FONT_FEATURE_SETTINGS: {
+        flow_font_feature_t *items = NULL;
+        if (v->nitems) {
+            bool spent;
+            items = list_alloc(a->c, (size_t)v->nitems * sizeof(*items), &spent);
+            if (!items)
+                return spent;
+            for (int32_t i = 0; i < v->nitems; i++) {
+                const garb_val_t *pair = v->items[i].items;
+                os64_memcpy(items[i].tag, pair[0].text, 4);
+                items[i].value = (uint32_t)pair[1].number;
+            }
+        }
+        s->features = items;
+        s->nfeatures = (uint32_t)v->nitems;
+        break;
+    }
     case GARB_FONT_SIZE: break;         // read first, by author()
     case GARB_FONT_WEIGHT: author_font_weight(a, sp, v); break;
     case GARB_FONT_STYLE:
@@ -4415,8 +4480,10 @@ static void finish(const Ctx *c, Spec *sp, const flow_style_t *parent, bool item
     s->transitions.runs = transitions_run(&s->transitions);
     if (sp->fs_kind != FS_INHERIT)
         s->font_size = font_size(c, sp, parent);
-    if (sp->bolder)
+    if (sp->bolder) {
         s->font_weight = bolder(parent != NULL ? parent->font_weight : 400);
+        s->web_weight = bolder(parent != NULL ? parent->web_weight : 400);
+    }
     const flow_length_t zero = {FLOW_LENGTH_PX, 0, 0};
     const flow_length_t automatic = {FLOW_LENGTH_AUTO, 0, 0};
     for (int i = 0; i < 4; i++) {
@@ -4940,7 +5007,8 @@ static bool may_hold_length(garb_prop_t p)
     case GARB_BORDER_TOP_STYLE: case GARB_BORDER_RIGHT_STYLE: case GARB_BORDER_BOTTOM_STYLE:
     case GARB_BORDER_LEFT_STYLE: case GARB_BORDER_TOP_COLOR: case GARB_BORDER_RIGHT_COLOR:
     case GARB_BORDER_BOTTOM_COLOR: case GARB_BORDER_LEFT_COLOR: case GARB_BOX_SIZING:
-    case GARB_FONT_FAMILY: case GARB_FONT_WEIGHT: case GARB_FONT_STYLE: case GARB_FONT_VARIANT:
+    case GARB_FONT_VARIANT_LIGATURES: case GARB_FONT_FEATURE_SETTINGS: case GARB_FONT_VARIATION_SETTINGS:
+    case GARB_FONT_FAMILY: case GARB_FONT_WEIGHT: case GARB_FONT_STYLE: case GARB_FONT_VARIANT_CAPS:
     case GARB_TEXT_ALIGN: case GARB_WHITE_SPACE: case GARB_TEXT_DECORATION_LINE: case GARB_TEXT_TRANSFORM:
     case GARB_VISIBILITY: case GARB_LIST_STYLE_TYPE: case GARB_LIST_STYLE_POSITION: case GARB_LIST_STYLE_IMAGE:
     case GARB_BORDER_COLLAPSE: case GARB_CAPTION_SIDE: case GARB_TABLE_LAYOUT: case GARB_FLOAT: case GARB_CLEAR:

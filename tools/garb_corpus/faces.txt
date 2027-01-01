@@ -45,7 +45,7 @@ END
 # them) or a system font's keyword unquoted, or a CSS-wide keyword or
 # `default` as any of its words, is no face; `auto` weighs and slants as
 # normal; a src
-# entry written wrong or with tech() is dropped and the rest kept; a
+# entry written wrong or with unsupported technology is dropped and the rest kept; a
 # later declaration of a descriptor wins, an invalid one is dropped.
 VIEWPORT 800x600
 PAGE
@@ -56,7 +56,7 @@ PAGE
 @font-face { src: url(none) }
 @font-face { font-family: D }
 @font-face { font-family: serif; src: url(generic) }
-@font-face { font-family: E; src: url(e1) tech(variations), bogus, url(e2) format(woff) format(woff2), local(L) format(woff), url(e3) }
+@font-face { font-family: E; src: url(e1) tech(variations), url(unused) tech(color-COLRv1), url(bad) tech(variations) format(woff2), bogus, url(e2) format(woff) format(woff2), local(L) format(woff), url(e3) }
 @font-face { font-family: F; src: url(f1); font-weight: 600; font-weight: 9000; font-style: sideways }
 @font-face { font-family: G; src: url(g1); font-weight: 400.9; font-style: oblique -0.25turn 1.5rad }
 @font-face { font-family: H; src: url(h1); font-style: italic; font-style: oblique sideways }
@@ -78,6 +78,7 @@ WANT
 "C" 400 normal sheet 0
   url(c1)
 "E" 400 normal sheet 0
+  url(e1)
   url(e3)
 "F" 600 normal sheet 0
   url(f1)

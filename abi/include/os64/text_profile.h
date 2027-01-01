@@ -21,7 +21,9 @@ static inline bool os64_w1_supported(uint32_t c)
 }
 static inline bool os64_w1_latin(uint32_t c)
 {
-    if ((c>='A' && c<='Z') || (c>='a' && c<='z')) return true;
+    /* The generated list starts outside ASCII. Punctuation and spaces
+     * occur in both the sizing and placement walks, including lookahead. */
+    if (c<128) return (c>='A' && c<='Z') || (c>='a' && c<='z');
     for (size_t i=0;i<sizeof(text_latin_letters)/sizeof(*text_latin_letters);i++)
         if (text_latin_letters[i]==c) return true;
     return false;

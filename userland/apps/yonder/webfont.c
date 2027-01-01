@@ -11,11 +11,47 @@
 
 // The containers read, then anything: a font is often served as
 // application/octet-stream, and the bytes are judged by their signature.
-#define WEBFONT_ACCEPT "font/ttf, font/otf, font/woff, */*;q=0.5"
+#define WEBFONT_ACCEPT "font/ttf, font/otf, font/woff, font/woff2, */*;q=0.5"
 _Static_assert(sizeof(WEBFONT_ACCEPT) <= OS64_FETCH_ACCEPT_MAX,
                "libfetch refuses an Accept longer than OS64_FETCH_ACCEPT_MAX");
 _Static_assert(YONDER_FONT_SFNT_MAX == OS64_FONT_FILE_MAX,
                "an unwrapped font is no larger than a text context opens");
+
+static void *font_alloc(void *context, size_t size)
+{
+    (void)context;
+    return os64_malloc(size);
+}
+
+static void font_free(void *context, void *bytes, size_t size)
+{
+    (void)context;
+    (void)size;
+    os64_free(bytes);
+}
+
+// The worker borrows the operation table, never the page's engine. The
+// returned copy outlives this scratch engine and follows the WOFF release path.
+static os64_font_status_t unwrap_woff2(const uint8_t *bytes, size_t len, yonder_webfont_t *f)
+{
+    const os64_font_backend_t *backend = os64_freetype_backend_v1();
+    if (!backend || backend->revision != OS64_FONT_BACKEND_REVISION ||
+        backend->struct_size < offsetof(os64_font_backend_t, unwrap_woff2) + sizeof(backend->unwrap_woff2) ||
+        !backend->unwrap_woff2)
+        return OS64_FONT_UNSUPPORTED;
+
+    os64_font_engine_options_t options = {
+        .memory = {NULL, font_alloc, font_free},
+        .memory_cap = OS64_FONT_MEMORY_MAX,
+    };
+    os64_font_engine_t *engine = NULL;
+    os64_font_status_t status = backend->engine_create(&options, &engine);
+    if (status == OS64_FONT_OK) {
+        status = backend->unwrap_woff2(engine, bytes, len, &f->sfnt, &f->len);
+        backend->engine_destroy(engine);
+    }
+    return status;
+}
 
 // The bytes as an SFNT, by their signature: kept as they are, unwrapped,
 // or refused with the reason. The caller keeps `bytes`.
@@ -40,7 +76,14 @@ static void make_sfnt(const uint8_t *bytes, size_t len, yonder_webfont_t *f)
         else
             os64_snprintf(f->why, sizeof(f->why), "a broken WOFF (%s)", yonder_font_status_name(st));
     } else if (f->container == YONDER_FONT_WOFF2) {
-        os64_strcopy(f->why, sizeof(f->why), "a WOFF2, not read yet");
+        os64_font_status_t st = unwrap_woff2(bytes, len, f);
+        if (st == OS64_FONT_OK)
+            f->ok = true;
+        else
+            os64_strcopy(f->why, sizeof(f->why),
+                         st == OS64_FONT_NO_MEMORY ? "no memory for WOFF2" :
+                         st == OS64_FONT_LIMIT ? "past the WOFF2 size limit" :
+                         st == OS64_FONT_UNSUPPORTED ? "unsupported WOFF2" : "a broken WOFF2");
     } else {
         os64_strcopy(f->why, sizeof(f->why), "not a font");
     }

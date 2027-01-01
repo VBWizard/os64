@@ -130,10 +130,11 @@ static struct {
 } s_fonts[128];
 static int s_nfonts;
 
-static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *families, bool bold,
+static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *families, flow_font_request_t request,
                                      bool italic, uint32_t px, os64_text_font_t *const **list,
                                      size_t *count, os64_font_face_info_t *primary)
 {
+    bool bold = request.weight >= 600 * 65536;
     (void)ctx;
     (void)bold;
     (void)italic;

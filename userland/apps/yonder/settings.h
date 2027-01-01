@@ -212,8 +212,9 @@ const char *yonder_settings_saved_profile(char *out, size_t cap);
 #define YONDER_DOWNLOADS_DEFAULT "/home/yogi/downloads"
 const char *yonder_settings_saved_downloads(char *out, size_t cap);
 
-// The agent yonder.conf saves, into `out` (YONDER_AGENT_MAX bytes): true
-// when there is one and it is valid.
+// The agent yonder.conf saves, into `out` (YONDER_AGENT_MAX bytes), as the
+// file spells it (yonder_agent_current says what it means): true when there
+// is one and it is valid.
 bool yonder_settings_saved_agent(char *out, size_t cap);
 // The zoom yonder.conf saves (`zoom = 125`, a whole percent), in
 // thousandths; 1000 when there is none or it is not one from 25 to 500.

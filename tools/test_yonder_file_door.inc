@@ -188,15 +188,21 @@ typedef struct {
     const char *said;                   // on the network page's record
     bool never;
 } door_shut_t;
+/* An element's own picture is refused as its source is chosen, and no job
+ * is made; a picture of a style's, or a poster, by the job that would read
+ * it. The record says which. */
+#define DOOR_SOURCE "FAILED picture: file:///doors/p.svg: a file, which this document may not show"
+#define DOOR_CANDIDATE "FAILED picture: : the address was refused"
+#define DOOR_JOB "FAILED picture-fetch: file:///doors/p.svg: " YONDER_LOCAL_REFUSED_WHY
 static const door_shut_t kDoorsShut[]={
-    {"a picture","<img src=file:///doors/p.svg>",NULL,"FAILED picture",false},
-    {"a background picture","<p style=\"background-image:url(file:///doors/p.svg)\">-</p>",NULL,"FAILED picture",false},
-    {"a picture's srcset","<img srcset='file:///doors/p.svg 1x'>",NULL,"FAILED picture",false},
-    {"a <picture>'s source","<picture><source srcset=file:///doors/p.svg><img></picture>",NULL,"FAILED picture",false},
-    {"a background attribute","<table background=file:///doors/p.svg><tr><td>-</table>",NULL,"FAILED picture",false},
-    {"an image button's picture","<input type=image src=file:///doors/p.svg>",NULL,"FAILED picture",false},
-    {"a mask","<p style=\"mask-image:url(file:///doors/p.svg)\">-</p>",NULL,"FAILED picture",false},
-    {"a video's poster","<video poster=file:///doors/p.svg width=90 height=60></video>",NULL,"FAILED picture",false},
+    {"a picture","<img src=file:///doors/p.svg>",NULL,DOOR_SOURCE,false},
+    {"a background picture","<p style=\"background-image:url(file:///doors/p.svg)\">-</p>",NULL,DOOR_JOB,false},
+    {"a picture's srcset","<img srcset='file:///doors/p.svg 1x'>",NULL,DOOR_CANDIDATE,false},
+    {"a <picture>'s source","<picture><source srcset=file:///doors/p.svg><img></picture>",NULL,DOOR_CANDIDATE,false},
+    {"a background attribute","<table background=file:///doors/p.svg><tr><td>-</table>",NULL,DOOR_JOB,false},
+    {"an image button's picture","<input type=image src=file:///doors/p.svg>",NULL,DOOR_SOURCE,false},
+    {"a mask","<p style=\"mask-image:url(file:///doors/p.svg)\">-</p>",NULL,DOOR_JOB,false},
+    {"a video's poster","<video poster=file:///doors/p.svg width=90 height=60></video>",NULL,DOOR_JOB,false},
     {"an SVG's use","<svg width=60 height=60><use href='file:///doors/p.svg#a'/></svg>",NULL,NULL,true},
     {"an SVG's image","<svg width=60 height=60><image href='file:///doors/p.svg' width=60 height=60 /></svg>",NULL,NULL,true},
     {"a style sheet","<link rel=stylesheet href=file:///doors/c.css>",NULL,"a style sheet: " YONDER_LOCAL_REFUSED_WHY ": file:///doors/c.css",false},
@@ -289,6 +295,28 @@ static void door_worker_fetches(void) {
         snprintf(what,sizeof(what),"file door: %s's worker fetches a file, and is refused it",who);
         check(strcmp(said,"refused")==0 && slurps==before,what);
         door_end();
+    }
+}
+
+/* A sheet job for a file its asker may not read. The page refuses one
+ * before it makes a job, so this is the worker's own refusal. */
+static void door_sheet_job(void) {
+    static const char *const pages[]={"https://a.test/page","file:///home/page.html"};
+    fake_put("/doors/c.css","p{width:300px}",14);
+    for (size_t i=0;i<2;i++) {
+        yonder_sheet_job_t *j=os64_calloc(1,sizeof(*j));
+        os64_strcopy(j->url,sizeof(j->url),"file:///doors/c.css");
+        way_origin_of(pages[i],1,&j->hooks.metadata.origin);
+        int before=slurps;
+        void *out=NULL;
+        (void)yonder_sheet_run(j,NULL,NULL,&out);
+        const yonder_sheet_t *s=out;
+        if (i==0)
+            check(s!=NULL && !s->ok && os64_streq(s->why,YONDER_LOCAL_REFUSED_WHY) && slurps==before,
+                  "file door: a network page's sheet job for a file fails, and says it was refused");
+        else
+            check(s!=NULL && s->ok && slurps==before+1,"file door: and a file: page's reads it");
+        yonder_sheet_release(j,out);
     }
 }
 
@@ -477,6 +505,7 @@ static void file_door_cases(void) {
                 DOOR_FONT("p"),"file:///home/page.html",kFile,sizeof(kFile)/sizeof(kFile[0]));
     door_shut();
     door_worker_fetches();
+    door_sheet_job();
     door_redirected();
     door_navigations();
     door_stays();

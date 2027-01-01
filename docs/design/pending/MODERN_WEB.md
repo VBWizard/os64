@@ -1421,7 +1421,8 @@ and a tenth the new cases found) and read for design. Four rows in
   scrollbars, what a media query reads), `outerWidth`/`outerHeight` (the
   window's frame, unzoomed), `scroll`/`scrollTo`/`scrollBy` (two numbers
   or a ScrollToOptions; `smooth` done at once; non-finite is 0; the
-  host clamps), `document.scrollingElement` (CSSOM View's, quirks
+  host clamps; a read of the scroll position has the host make a layout
+  it put off first, `scroll_current`), `document.scrollingElement` (CSSOM View's, quirks
   included), `onscroll`/`onresize`, and window's `focus()` and `blur()`,
   which do nothing (the window is the person's to raise; added when the
   corpus replay showed a site's analytics script reaching
@@ -3508,7 +3509,7 @@ kept records said `MISSING script module`.
   of 269 (99 `[required]`, each failing with the switch off; the two left
   out pass either way). The rest is DEBTS.md § ES modules (a script
   element's load and error events, `async = false` ordering, import maps,
-  import.meta.resolve, JSON and CSS modules), workers and
+  JSON and CSS modules), workers and
   frames, and pages that need a `.py` handler or a server's delay. The
   preloads add two directories to `tools/wpt_fetch.sh` and to the
   expectations: `html/semantics/document-metadata/the-link-element` 1 → 2
@@ -3715,7 +3716,7 @@ Integrity at all (DEBTS.md).
   it, every module the pages logged through `log.js?pipe=sub&name=B` logged
   the template, and the directory said 8 whatever yonder did.
 - **WPT's data-driven cases**, which the directory's own page runs in an
-  iframe through `import.meta.resolve` (yonder has neither), driven
+  iframe through `import.meta.resolve`, driven
   straight into `importmap.c` (`tools/wpt/importmap_cases.py`,
   `tools/test_importmap_host.sh`): 252 checks pass, the 11 that fail are
   the URL grammar's (`tools/wpt/import-maps-data.txt`), and 21 maps whose
@@ -4333,11 +4334,12 @@ the Next button among them, was ever wired. Chris ruled the slice
 - **LinkStyle's `sheet`** on a link and a style, which made the style
   element a kind of its own: HTMLStyleElement (the interfaces row).
 - What a sheet holds was not here: no `cssRules`, no `media` list, and
-  `disabled` cannot be set (DEBTS.md). A sheet's rules came with
+  `disabled` could not be set. A sheet's rules came with
   SHEET_RULES.md's SR.2 (2026-12-10: `cssRules`, `insertRule`,
   `deleteRule`, CSSRule and its kinds, and a sheet made again at each
-  update of its element, which retired "made once and kept"); the `media`
-  list and the `disabled` setter are still owed.
+  update of its element, which retired "made once and kept"), and its
+  `disabled` on 2026-12-29 (SHEET_RULES.md § 8); the `media` list is owed
+  (DEBTS.md).
 
 **Numbers.** WPT: `css/cssom` +34, all `[required]` (StyleSheet's
 properties, StyleSheetList, the document extensions, titles); and
@@ -4590,11 +4592,12 @@ map's `areas`, which are P6b's. The brief is in the opus kit.
   window-reflecting handlers already were. An area's `href` is a row of
   its own, a URL as the anchor's is, so that it exists with the switch
   alone.
-- **Left, and booked** (DEBTS.md § Classic browser scripting): a style's
-  `disabled`, whose sheet is never disabled; a template's declarative
-  shadow DOM members. (Also left here and paid on 2026-11-15: the links'
-  `relList` and HTMLHyperlinkElementUtils on an area and an anchor, with
-  the anchor's own reflections and `text`, in `mixin.c` and `elements.c`.)
+- **Left, and booked** (DEBTS.md § Classic browser scripting): a template's
+  declarative shadow DOM members. (Also left here and paid on 2026-11-15:
+  the links' `relList` and HTMLHyperlinkElementUtils on an area and an
+  anchor, with the anchor's own reflections and `text`, in `mixin.c` and
+  `elements.c`; and on 2026-12-29 a style's `disabled`, SHEET_RULES.md
+  § 8.)
 
 **Numbers.** WPT: `html/dom`'s eight reflection pages for these kinds,
 excluded until the phase that names them, now run: 29,000 passes, 5,038

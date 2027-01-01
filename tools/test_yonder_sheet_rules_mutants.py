@@ -4,8 +4,12 @@ sheet (docs/design/pending/SHEET_RULES.md § 6): the door that asks libdom,
 the pair the entry keeps, the parse shared by the pair or the text, the
 copy of the joined text, `told` carried by the sheet, the imports of a
 changed sheet, a NULL text left out, and sheets_stale at arrival and at a
-frame's first gathering — against the scripted host's sheet_rules_cases
-(tools/test_yonder_sheet_rules.inc), frames off and on. A mutant is CAUGHT
+frame's first gathering; to a sheet turned off and a link enabled (§ 8);
+to a failed sheet's line on the record; and to sheets that arrive together
+or are still out at a rebuild (LOAD_EVENTS.md § 3.2) — against the scripted
+host's sheet_rules_cases, sheet_disabled_cases, sheet_failed_cases,
+sheets_together_cases and sheets_handed_cases (tools/test_yonder_*.inc by
+those names), frames off and on. A mutant is CAUGHT
 when they fail, MISSED when they pass, which means a test is missing and
 gets written. A build failure is neither.
 
@@ -24,6 +28,8 @@ import sys
 
 YONDER = 'userland/apps/yonder/yonder.c'
 SCRIPTS = 'userland/apps/yonder/scripts.c'
+SHEET = 'userland/apps/yonder/sheet.c'
+PRELOAD = 'userland/apps/yonder/style_preload.inc'
 CASES = 'bash tools/test_yonder_scripts_host.sh'
 TIMEOUT = 1800
 
@@ -87,6 +93,113 @@ mutants = [
     ('frame-first-gather-never-restages', YONDER,
      '        bool stale = sheets_stale(c);',
      '        bool stale = false;'),
+    # A failed sheet's line.
+    ('failed-sheet-keeps-its-query', YONDER,
+     "(shown == name || (shown[n] != '?' && shown[n] != '#'))",
+     "(shown == name || shown[n] != '#')"),
+    ('failed-sheet-owes-every-time', YONDER,
+     '    if (diag == g.page.diag && yonder_diag_failed_lines(diag) != lines)\n        g.page.record_owed = true;',
+     '    if (diag == g.page.diag && lines != UINT32_MAX)\n        g.page.record_owed = true;'),
+    ('failed-sheet-owes-on-the-stage', YONDER,
+     '    if (diag == g.page.diag && yonder_diag_failed_lines(diag) != lines)\n        g.page.record_owed = true;',
+     '    if (diag == g.page.diag && yonder_diag_failed_lines(diag) != lines)\n        page_root(p)->record_owed = true;'),
+    ('failed-preload-said-twice', YONDER,
+     '(preload->failure_said || !preload_consumer_valid(preload))', '(!preload_consumer_valid(preload))'),
+    ('changed-link-said-as-failed', YONDER,
+     '(preload->failure_said || !preload_consumer_valid(preload))', '(preload->failure_said)'),
+    ('older-request-said-as-failed', YONDER,
+     '    if (!link_asked_again(p, link))\n        sheet_failed_note(p, url, why);', '    sheet_failed_note(p, url, why);'),
+    ('older-requests-import-said-as-failed', YONDER,
+     '    while (link->importer >= 0)\n        link = p->sheets[link->importer];\n', ''),
+    ('changed-preload-said-as-failed', PRELOAD,
+     'if (!entry->failure_said && preload_event_valid(entry)) {', 'if (!entry->failure_said) {'),
+    ('changed-preloads-failure-is-lost', PRELOAD,
+     ' : "no memory to fetch it");\n            entry->failure_said = true;\n        }\n',
+     ' : "no memory to fetch it");\n        }\n        entry->failure_said = true;\n'),
+    ('refused-file-said-as-a-sheet', YONDER,
+     '        if (!way_file_refused(&job->hooks.metadata.origin, job->url))\n            sheet_failed_said(',
+     '        if (true)\n            sheet_failed_said('),
+    ('a-status-is-no-reason', SHEET, '        if (!answered)\n', '        if (false)\n'),
+    ('a-preloads-reason-is-lost', PRELOAD,
+     '        os64_strcopy(job->input_why, sizeof(job->input_why), response->why);\n', ''),
+    ('a-preload-that-came-is-said', PRELOAD,
+     '    if (!entry->fetched) {\n        entry->failure_said', '    if (true) {\n        entry->failure_said'),
+    # A sheet turned off (§ 8; tools/test_yonder_sheet_disabled.inc).
+    ('off-still-applies', YONDER,
+     '        if (yonder_scripts_sheet_disabled(scripts, one->node)) {', '        if (false) {'),
+    # Which binding of a page's cluster is asked has no mutant: they look the
+    # node up in one table (libdom's d_find), so each gives the same answer.
+    ('off-adoption-still-applies', YONDER, '            if (adopted[i].disabled) {', '            if (false) {'),
+    ('off-adoption-turns-off-its-twin', YONDER,
+     '                if (input_of[e] < 0)\n                    input_of[e] = INPUT_OFF;\n                continue;\n            }\n            if (input_of[e] < 0)',
+     '                if (input_of[e] < 0)\n                    input_of[e] = INPUT_OFF;\n                continue;\n            }\n            if (input_of[e] == INPUT_NONE)'),
+    ('off-is-not-recorded', YONDER, '        p->sheets_off = next.sheets_off;\n', ''),
+    # A link disabled and enabled is asked for again.
+    ('enabled-link-shares-its-old-parse', YONDER,
+     '            if (source->node == sh->node && link_asked_again(p, source))\n                continue;\n', ''),
+    ('enabled-link-is-not-told', YONDER,
+     '    if (was >= 0 && link_asked_again(p, p->reuse_sheets->sheets[was]))\n        was = -1;\n', ''),
+    ('arrival-misses-an-enabled-link', YONDER,
+     '            if (link_asked_again(p, sh))\n                return true;\n', ''),
+    ('enabled-link-is-asked-for-at-every-table', YONDER,
+     '    sh->asked_at = os64_html_version(page_doc(p));\n', ''),
+    ('older-request-is-told', YONDER,
+     '    if (sh->node == NULL || sh->told || p->measuring || link_asked_again(p, sh))',
+     '    if (sh->node == NULL || sh->told || p->measuring)'),
+    ('stream-keeps-an-enabled-links-entry', YONDER,
+     '    sheets_let_go_asked_again(p);\n    int32_t listed', '    int32_t listed'),
+    ('arrival-does-not-wait-for-an-enabled-link', YONDER,
+     '    sheets_let_go_asked_again(fresh);\n    sheets_start(fresh);', '    sheets_start(fresh);'),
+    ('let-go-keeps-the-imports', YONDER,
+     '(sh->importer >= 0 ? sheet_gone(p->sheets[sh->importer]) : link_asked_again(p, sh))',
+     '(sh->importer >= 0 ? false : link_asked_again(p, sh))'),
+    ('let-go-keeps-the-measurement', YONDER,
+     '    // same number comes back when the link\'s lands.\n    measured_forget(page_doc(p));\n',
+     '    // same number comes back when the link\'s lands.\n'),
+    ('let-go-is-counted', YONDER, '        nsheets -= sheet_gone(p->sheets[e]);\n', '        nsheets -= 0;\n'),
+    # Sheets that arrive together are laid out once a pass.
+    ('a-sheet-is-laid-out-as-it-arrives', YONDER,
+     '        g.sheets_owed = true;\n    } else if', '        g.sheets_owed = true;\n        sheets_settle();\n    } else if'),
+    ('the-pass-lays-out-with-nothing-owed', YONDER,
+     '    if (!g.page.sheets_changed)\n        return;\n    yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);',
+     '    yonder_lt_why_t why_was = lt_why_begin(YONDER_LT_WHY_SHEET);'),
+    ('a-refused-layout-is-tried-at-every-pass', YONDER,
+     '    g.sheets_owed = false;\n    if (!g.page.sheets_changed)', '    if (!g.page.sheets_changed)'),
+    ('a-fragment-does-not-settle', YONDER,
+     '    // Where the target is once every sheet that has come is laid in.\n    sheets_settle();\n', ''),
+    ('a-step-back-does-not-settle', YONDER,
+     "    // Both entries' places are on the page with every sheet that has come.\n    sheets_settle();\n", ''),
+    ('a-focus-does-not-settle', YONDER, '    if (shown && g.nasks > 0)\n        sheets_settle();\n', ''),
+    ('a-reading-does-not-settle', YONDER,
+     '    // The reading is of the page with the sheets that have come.\n    sheets_settle();\n', ''),
+    ('the-record-does-not-wait-for-the-sheets', YONDER,
+     'g.pictures_moved || g.sheets_owed || s_web.moved', 'g.pictures_moved || s_web.moved'),
+    ('the-scroll-is-read-as-it-stands', YONDER,
+     '!g.sheets_owed || !g.page.sheets_changed)\n        return;', '!g.sheets_owed || g.page.sheets_changed)\n        return;'),
+    # A sheet still on its way when its page's table is replaced.
+    ('a-sheet-out-is-asked-for-again', YONDER,
+     '    if (old == NULL || p->measuring || g.pool == NULL)', '    if (old == NULL || p->measuring || g.pool != NULL)'),
+    ('one-job-is-claimed-twice', YONDER, '        was->claimed_by = p->serial;\n', ''),
+    ('a-claim-takes-another-links-job', YONDER,
+     'was->node != sh->node || asked == NULL || !os64_streq(asked, url) ||', 'asked == NULL || !os64_streq(asked, url) ||'),
+    ('a-claim-forgets-the-address', YONDER,
+     'was->node != sh->node || asked == NULL || !os64_streq(asked, url) ||', 'was->node != sh->node || asked == NULL || url == NULL ||'),
+    ('a-claim-forgets-the-policy', YONDER,
+     '            !style_request_same(&was->request, &sh->request) || link_asked_again(p, was))',
+     '            link_asked_again(p, was))'),
+    ('an-older-request-is-claimed', YONDER,
+     '            !style_request_same(&was->request, &sh->request) || link_asked_again(p, was))',
+     '            !style_request_same(&was->request, &sh->request))'),
+    ('a-claim-waits-anew', YONDER, '        sh->lapsed = was->lapsed;\n', ''),
+    ('a-claim-is-not-counted', YONDER,
+     '            p->sheets_waiting++;\n        return true;', '            (void)0;\n        return true;'),
+    ('a-claimed-job-is-cancelled', YONDER, '        was->id = 0;\n        was->waiting = false;\n', ''),
+    ('a-restage-takes-nothing-over', YONDER,
+     '    sheets_take_over(p, &next);\n    sheets_leave(p);\n    SheetTable', '    sheets_leave(p);\n    SheetTable'),
+    ('a-rebuild-takes-nothing-over', YONDER,
+     '        sheets_take_over(p, &next);\n        sheets_leave(p);\n', '        sheets_leave(p);\n'),
+    ('any-job-is-the-first-entrys', YONDER,
+     'p->sheets[e]->waiting && p->sheets[e]->id == id', 'p->sheets[e]->waiting'),
 ]
 
 

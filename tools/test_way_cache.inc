@@ -5,6 +5,7 @@
 // Wed, 30 Sep 2026 08:55:09 GMT; 1790195818 its pictures' Last-Modified,
 // Wed, 23 Sep 2026 20:36:58 GMT.
 
+#include <errno.h>
 #include <utime.h>
 
 #include "os64/date.h"
@@ -320,6 +321,16 @@ static void key_path(const char *dir, const char *partition, bool credentials, c
     snprintf(out, cap, "%s/%02llx/%016llx.%c", dir, (unsigned long long)(h >> 56), (unsigned long long)h, kind);
 }
 
+// A kept file put under another key's name, whose bucket is made first if
+// the store has kept nothing in it: a collision of two keys' hashes.
+static bool collide(const char *from, const char *to)
+{
+    char bucket[1200];
+    snprintf(bucket, sizeof(bucket), "%s", to);
+    *strrchr(bucket, '/') = '\0';
+    return (mkdir(bucket, 0700) == 0 || errno == EEXIST) && rename(from, to) == 0;
+}
+
 static void entry_path(const char *dir, const char *url, char *out, size_t cap)
 {
     key_path(dir, kPartition, true, url, 'e', out, cap);
@@ -413,10 +424,9 @@ static void store_cases(void)
     char from[1200], to[1200];
     entry_path(dir, url, from, sizeof(from));
     entry_path(dir, "https://example.com/x.png", to, sizeof(to));
-    rename(from, to);
-    expect("store: the address inside is checked",
+    expect("store: the address inside is checked", collide(from, to) &&
            !way_cache_find(c, KEY("https://example.com/x.png"), &got, &bytes, &len, NULL, 1 << 20), NULL);
-    rename(to, from);
+    expect("store: and the file is still there", rename(to, from) == 0, NULL);
     // A file cut short, or with more than it says, is no entry.
     expect("store: an entry cut short", truncate(from, 900) == 0, NULL);
     expect("store: a torn entry is a miss", !way_cache_find(c, KEY(url), &got, &bytes, &len, NULL, 1 << 20),
@@ -604,10 +614,9 @@ static void companion_cases(void)
     char from[1200], to[1200];
     companion_path(dir, url, from, sizeof(from));
     companion_path(dir, "https://x.test/collides.js", to, sizeof(to));
-    rename(from, to);
-    expect("companion: the address inside is checked",
+    expect("companion: the address inside is checked", collide(from, to) &&
            !way_cache_companion_get(c, KEY("https://x.test/collides.js"), tag, &bytes, &len, 1 << 20), NULL);
-    rename(to, from);
+    expect("companion: and the file is still there", rename(to, from) == 0, NULL);
     struct stat whole;
     stat(from, &whole);
     expect("companion: cut short", truncate(from, whole.st_size - 1) == 0, NULL);

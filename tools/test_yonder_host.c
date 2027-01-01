@@ -183,10 +183,11 @@ static struct {
 } s_fonts[64];
 static int s_nfonts;
 
-static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *families, bool bold,
+static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *families, flow_font_request_t request,
                                      bool italic, uint32_t px, os64_text_font_t *const **list,
                                      size_t *count, os64_font_face_info_t *primary)
 {
+    bool bold = request.weight >= 600 * 65536;
     (void)ctx;
     (void)bold;
     (void)italic;
@@ -2837,6 +2838,19 @@ static void agent_identity_cases(void)
     expect("identity: a saved Firefox 156 preset is Firefox's preset now",
            yonder_agent_current("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0") ==
                firefox->agent, NULL);
+    // Each preset is its name too, in the file and in the Settings window.
+    for (size_t i = 0; i < yonder_agent_npresets(); i++) {
+        const yonder_agent_preset_t *p = yonder_agent_preset(i);
+        expect("identity: a preset's name is that preset",
+               yonder_agent_named(p->name) == p->agent && yonder_agent_current(p->name) == p->agent &&
+                   yonder_agent_identity(yonder_agent_current(p->name)) == &p->identity, p->name);
+    }
+    static const char *const kNearly[] = {"chrome on windows", "Chrome on Windows 11", "Chrome", "Lynx ", " Lynx", ""};
+    for (size_t i = 0; i < sizeof(kNearly) / sizeof(kNearly[0]); i++)
+        expect("identity: a name spelled any other way is an agent typed out",
+               yonder_agent_named(kNearly[i]) == kNearly[i] && yonder_agent_current(kNearly[i]) == kNearly[i] &&
+                   yonder_agent_identity(kNearly[i]) == NULL, kNearly[i]);
+    expect("identity: no text names no preset", yonder_agent_named(NULL) == NULL, NULL);
     const char *typed = "Mozilla/3.0 (compatible)";
     expect("identity: anything else comes back as it is",
            yonder_agent_current(typed) == typed && yonder_agent_current(chrome->agent) == chrome->agent &&

@@ -21,5 +21,6 @@ extern void (*host_bell_slept)(uint64_t ms);    // and tells this, when set, how
 extern bool host_bell_refuse_make;      // os64_bell_make fails
 unsigned host_bell_alive(void);         // bells made and not closed
 unsigned long host_bell_waits(void);    // waits that found the bell unrung and parked
+unsigned long host_bell_lapses(void);   // of those, the ones their own timeout ended
 void host_bell_interrupt(os64_bell_t *bell);   // a parked waiter answers OS64_INTERRUPTED
 #endif

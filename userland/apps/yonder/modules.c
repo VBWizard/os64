@@ -646,6 +646,41 @@ static bool engine_baseless(void *opaque, const char *base)
            m->net.script(m->net.opaque, base, &options, &address) == OS64_DOM_IMPORT_NONE;
 }
 
+// What import.meta.resolve answers in the module named `base`
+// (os64_js_module_loader_t's meta): the specifier resolved as an import
+// written there would be. A map that has ended still answers, as nothing is
+// fetched, until yonder_modules_drop takes the loader away.
+static char *engine_meta(void *opaque, const char *base, const char *specifier, char **why)
+{
+    yonder_modules_t *m = opaque;
+    int32_t i = find(m, base);
+    os64_js_outcome_t out;
+    JSContext *context = os64_js_realm_context(m->realm, OS64_JS_ABI_ID, &out);
+    if (i < 0 || context == NULL)
+        return NULL;
+    char *url;
+    yonder_specifier_block_t block;
+    if (yonder_import_map_resolve_by(m->imports, m->mods[i].base, specifier, &url, &block) == YONDER_SPECIFIER_OK)
+        return url;
+    // An empty specifier is worded as a relative one, as Chrome words it.
+    const char *s = specifier;
+    bool relative = s[0] == '\0' || s[0] == '/' ||
+                    (s[0] == '.' && (s[1] == '/' || (s[1] == '.' && s[2] == '/')));
+    const char *words = os64_js_words(context, block.asked != NULL
+                                          ? block.null ? OS64_JS_WORDS_META_NULL : OS64_JS_WORDS_META_BACKTRACK
+                                          : relative ? OS64_JS_WORDS_META_BASE : OS64_JS_WORDS_META_SPECIFIER);
+    size_t room = os64_strlen(words) + os64_strlen(specifier) + 1;
+    if (block.asked != NULL)
+        room += os64_strlen(block.asked) + os64_strlen(block.key);
+    *why = os64_malloc(room);
+    if (*why != NULL && block.asked != NULL)
+        os64_snprintf(*why, room, words, specifier, block.asked, block.key);
+    else if (*why != NULL)
+        os64_snprintf(*why, room, words, specifier);
+    os64_free(block.asked);
+    return NULL;
+}
+
 // The engine stops at an import of `from`'s that could not be had: `from`
 // and every module it is loading `from` for are known in part. Each of
 // those named the next among its imports before asking for it, and none is
@@ -788,7 +823,7 @@ yonder_modules_t *yonder_modules_new(os64_js_realm_t *realm, yonder_modules_page
     m->reading = -1;
     m->imports = yonder_import_map_new();
     os64_js_outcome_t out;
-    const os64_js_module_loader_t loader = {m, engine_resolve, engine_source, engine_baseless};
+    const os64_js_module_loader_t loader = {m, engine_resolve, engine_source, engine_baseless, engine_meta};
     if (m->imports == NULL || os64_js_realm_set_module_loader(realm, OS64_JS_ABI_ID, &loader, &out) != OS64_JS_OK) {
         yonder_import_map_free(m->imports);
         os64_free(m);

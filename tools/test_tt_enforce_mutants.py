@@ -6,7 +6,7 @@ policies a document is born with and hands on (yonder.c, load.c, libdom
 browsing_context.inc), and the settings scope a policy's callback runs in
 (libjs patch 0073). The judges are the replay of Chrome 159's enforcement
 captures (tools/test_yonder_tt_enforce.sh, the pages a mutant names), the
-DOM host's `tt` and `frames-door` parts, and the JS runtime host. A mutant
+DOM host's parts the mutants name, and the JS runtime host. A mutant
 is CAUGHT when a judge fails, MISSED when all pass, which means a test is
 missing and gets written. A build failure is neither.
 
@@ -37,6 +37,7 @@ args.logs.mkdir(parents=True, exist_ok=True)
 
 TT = 'tools/test_dom_host.sh --part tt'
 DOOR = 'tools/test_dom_host.sh --part frames-door'
+REPORTS = 'tools/test_dom_host.sh --part report-retirement'
 JS = 'tools/test_js_runtime_host.sh'
 REPLAY = 'tools/test_yonder_tt_enforce.sh'
 SINKS = (REPLAY, 'enforce/req')
@@ -229,7 +230,7 @@ mutants = [
      "if (name != NULL && *line != 0 && name[0] != '\\0')", (WHERE,)),
     ('source-keeps-its-query', CHECK_C, 'report_address(source, true)', 'report_address(source, false)', (WHERE,)),
     ('source-error-names-the-page', REPORT_C, '    if (its == dom) return script;\n', '    if (dom != NULL) return its == dom ? script : D_SCRIPT_PAGE;\n',
-     (WHERE,)),
+     (REPORTS,)),
     # The Modern Web switch.
     ('asks-with-modern-off', 'userland/libdom/internal.h', 'return judge->trusted_asks && judge->eval_error_ctor != NULL;',
      'return judge->trusted_asks;', (TT,)),

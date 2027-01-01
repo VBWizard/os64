@@ -18,6 +18,8 @@ typedef struct {
     unsigned reads, scrolls;
     double asked_x, asked_y;
     bool refuse;
+    unsigned currents;          // asked where it is scrolled to (scroll_current)
+    bool owes;                  // a layout put off, which brings it back to y 100
 } ViewFake;
 
 static void fake_view_read(void *opaque, os64_dom_view_t *out)
@@ -40,6 +42,18 @@ static bool fake_view_scroll(void *opaque, double x, double y, os64_dom_geometry
     f->view.scroll_x = x < 0 ? 0 : x > 1000 ? 1000 : x;
     f->view.scroll_y = y < 0 ? 0 : y > 2000 ? 2000 : y;
     return true;
+}
+
+/* A layout put off is made, and the page is shorter with it. */
+static void fake_view_scroll_current(void *opaque, os64_dom_geometry_stats_t *cost)
+{
+    ViewFake *f = opaque;
+    f->currents++;
+    if (!f->owes) return;
+    f->owes = false;
+    f->view.scroll_y = 100;
+    cost->layouts = 1;
+    cost->elapsed_us = 5;
 }
 
 typedef struct {
@@ -173,7 +187,7 @@ static void dom_view_scroll_cases(void)
         "view: without a provider");
     ViewFake v = {.view = {.width = 800, .height = 600, .outer_width = 820, .outer_height = 700,
                            .scroll_x = 3, .scroll_y = 40.5}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     dom_script(&f, VIEW_ASSERT
         "assert(scrollX===3&&pageXOffset===3&&scrollY===40.5&&pageYOffset===40.5,'the scroll');"
@@ -208,6 +222,32 @@ static void dom_view_scroll_cases(void)
     v.refuse = true;
     dom_script(&f, VIEW_ASSERT "throws('InvalidStateError',()=>scrollTo(1,1));", "view: a refused scroll");
     v.refuse = false;
+    // A layout the host put off is made before the scroll position is read,
+    // or counted from, and for no other member; its cost is the script's.
+    static const struct { const char *source; unsigned layouts; } kCurrent[] = {
+        {"assert(pageYOffset===100)", 1}, {"scrollX;assert(document.defaultView.pageYOffset===100)", 1},
+        {"pageXOffset", 1}, {"scrollBy(0,5);assert(pageYOffset===105)", 2},
+        {"scrollTo({left:1});assert(pageYOffset===100)", 2},
+        {"document.documentElement.scrollBy(0,-5);assert(pageYOffset===95)", 2}};
+    provider.scroll_current = fake_view_scroll_current;
+    os64_dom_set_view(f.binding, &provider);
+    dom_script(&f, "innerWidth;innerHeight;outerWidth;outerHeight;screenX;screenTop;matchMedia('(min-width:1px)').matches;",
+               "view: the members that ask for no layout");
+    check(v.currents == 0, "view: no other member asks for the scroll's layout");
+    for (size_t i = 0; i < sizeof(kCurrent) / sizeof(kCurrent[0]); i++) {
+        char code[512];
+        snprintf(code, sizeof(code), VIEW_ASSERT "%s", kCurrent[i].source);
+        v.view.scroll_y = 900;
+        v.owes = true;
+        v.currents = 0;
+        (void)os64_dom_geometry_stats(f.binding, true);
+        dom_script(&f, code, "view: a layout put off");
+        cost = os64_dom_geometry_stats(f.binding, false);
+        check(v.currents > 0 && !v.owes && cost.layouts == kCurrent[i].layouts,
+              "view: a layout put off is made for the scroll position, and counted");
+    }
+    provider.scroll_current = NULL;
+    os64_dom_set_view(f.binding, &provider);
     // A scroll whose layout runs out the task's time stops the script, as
     // a geometry read does.
     dom_clock_step = 600000;
@@ -288,7 +328,7 @@ static void dom_view_event_cases(void)
     os64_js_outcome_t outcome;
     check(!os64_dom_view_step(f.binding, &outcome), "view step: nothing owed without a view");
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     check(!view_step(&f, "view step: unmoved"), "view step: a view that has not moved owes nothing");
     v.view.scroll_y = 10;
@@ -519,6 +559,30 @@ static void dom_view_computed_cases(void)
     dom_script(&f, VIEW_ASSERT "var cs=getComputedStyle(document.body);"
         "assert(cs.borderRadius==='','four equal ellipses are not one value: '+cs.borderRadius);",
         "computed: four equal elliptical corners");
+    // The supported caps and ligature pairs, as serialized by Chrome 159.
+    // A nonempty shorthand must reconstruct both longhands when copied.
+    static const struct { const char *caps, *ligatures, *want; } kVariant[] = {
+        {"normal", "normal", "normal"},
+        {"normal", "none", "none"},
+        {"normal", "common-ligatures", "common-ligatures"},
+        {"normal", "no-common-ligatures", "no-common-ligatures"},
+        {"small-caps", "normal", "small-caps"},
+        {"small-caps", "none", ""},
+        {"small-caps", "common-ligatures", "common-ligatures small-caps"},
+        {"small-caps", "no-common-ligatures", "no-common-ligatures small-caps"},
+    };
+    for (size_t i = 0; i < sizeof(kVariant) / sizeof(kVariant[0]); i++) {
+        c.body_value[GARB_FONT_VARIANT_CAPS] = kVariant[i].caps;
+        c.body_value[GARB_FONT_VARIANT_LIGATURES] = kVariant[i].ligatures;
+        char script[768];
+        snprintf(script, sizeof(script), VIEW_ASSERT
+                 "var cs=getComputedStyle(document.body),v=cs.fontVariant;"
+                 "assert(v==='%s'&&cs.getPropertyValue('font-variant')===v,'font-variant: '+v);"
+                 "if(v){var copy=document.createElement('span').style;copy.fontVariant=v;"
+                 "assert(copy.fontVariantCaps==='%s'&&copy.fontVariantLigatures==='%s','copy: '+v)}",
+                 kVariant[i].want, kVariant[i].caps, kVariant[i].ligatures);
+        dom_script(&f, script, "computed: font-variant round trip");
+    }
     /* `transition` an item at a time, as Chrome 159 writes it
      * (TRANSITIONS.md § 9): the initial parts left out, the duration kept
      * where a delay is written, `all` kept only when nothing else is. */
@@ -729,7 +793,7 @@ static void dom_view_off_cases(void)
     DomFixture f = view_fixture(false, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     HistoryFake h = {.length = 3};
     os64_dom_history_t host = {fake_history_update, fake_history_fragment, fake_history_length, &h};
@@ -902,7 +966,7 @@ static DomFixture host_op_fixture(int op, ViewFake *v, os64_dom_view_provider_t 
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return f;
     *v = (ViewFake){.view = {.width = 400, .height = 300}};
-    *provider = (os64_dom_view_provider_t){fake_view_read, fake_view_scroll, v, NULL, false, NULL, NULL, NULL};
+    *provider = (os64_dom_view_provider_t){fake_view_read, fake_view_scroll, v, NULL, false, NULL, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, provider);
     dom_script(&f, "globalThis.heard=[];"
         "addEventListener('popstate',e=>heard.push('pop:'+JSON.stringify(e.state)));"
@@ -1010,7 +1074,7 @@ static void dom_view_edge_cases(void)
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 800, .height = 600}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     ComputedFake c = {.document = f.document};
     os64_dom_set_computed(f.binding, fake_computed, &c);
@@ -1048,7 +1112,7 @@ static void dom_view_told_cases(void)
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 200, .height = 100}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, true, NULL, NULL, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, true, NULL, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     dom_script(&f, "var heard=[];addEventListener('resize',()=>heard.push(innerWidth));var w0=innerWidth;",
                "told: a read before the first step");
@@ -1081,7 +1145,7 @@ static void dom_view_position_cases(void)
     DomFixture f = view_fixture(true, "http://view.test/page.html");
     if (!fixture_ready(&f)) return;
     ViewFake v = {.view = {.width = 800, .height = 600, .outer_width = 820, .outer_height = 700}};
-    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL};
+    os64_dom_view_provider_t provider = {fake_view_read, fake_view_scroll, &v, NULL, false, NULL, NULL, NULL, NULL};
     os64_dom_set_view(f.binding, &provider);
     dom_script(&f, VIEW_ASSERT "assert(screenX===0&&screenY===0&&screenLeft===0&&screenTop===0,'no door reads 0');",
                "view: the window's place without a door");

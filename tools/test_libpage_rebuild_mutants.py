@@ -47,7 +47,7 @@ MUTANTS = [
         "c->checked != p_has_attr(c->node, \"checked\")) &&", "true) &&"),
         ("state.c", "c->options[o].selected != p_has_attr(c->options[o].node, \"selected\")) &&", "true) &&")]),
     ("equal-assignment-stale-version", [("state.c",
-        "edit->text_clean = false;\n            edit->text_version = os64_html_version(state->doc);",
+        "edit->text_clean = false;\n            edit->text_version = p_version(state->doc);",
         "edit->text_clean = false;")]),
     ("options-descend-into-option", [("core.c", "p_is(node, OS64_HTML_TAG_OPTION) ||", "false ||")]),
     ("options-descend-into-select", [("core.c", "p_is(node, OS64_HTML_TAG_SELECT) ||", "false ||")]),

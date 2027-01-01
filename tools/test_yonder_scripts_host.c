@@ -465,6 +465,24 @@ static bool geometry_refuse_layout;
  * cannot be measured beside a frame that can), and how many were tried. */
 static const os64_html_document_t *geometry_refuse_doc;
 static uint64_t geometry_refused_doc_tries;
+/* The next layout of this one document answered as one that stopped partway
+ * (flow_incomplete), once, and the document's layouts refused from then on,
+ * until the case puts geometry_refuse_doc back: the retry of a page whose
+ * old tree was let go for the room. The tree so answered is named until the
+ * next layout begins. */
+static const os64_html_document_t *geometry_partial_doc;
+static const flow_tree_t *geometry_partial_tree;
+static void geometry_partial_over(void) { geometry_partial_tree=NULL; }
+static void geometry_partial_take(const os64_html_document_t *doc, const flow_tree_t *tree) {
+    if(geometry_partial_doc==NULL || doc!=geometry_partial_doc || tree==NULL) return;
+    geometry_partial_tree=tree;
+    geometry_partial_doc=NULL;
+    geometry_refuse_doc=doc;
+}
+bool __real_flow_incomplete(const flow_tree_t *);
+bool __wrap_flow_incomplete(const flow_tree_t *tree) {
+    return (tree!=NULL && tree==geometry_partial_tree) || __real_flow_incomplete(tree);
+}
 /* A case's hook at every read of the clock: what script cannot do itself
  * (frames_turns_cases frees a frame between two callbacks). */
 static void (*micros_hook)(void);
@@ -697,6 +715,13 @@ os64_font_status_t __wrap_os64_text_font_open(os64_text_context_t *c, const uint
                                               const os64_font_face_options_t *o, os64_text_font_t **out) {
     if(font_open_refusals>0) { font_open_refusals--; *out=NULL; return OS64_FONT_LIMIT; }
     return __real_os64_text_font_open(c,bytes,len,o,out);
+}
+os64_font_status_t __real_os64_text_font_open_base(os64_text_context_t *, const uint8_t *, size_t,
+                                              const os64_font_face_options_t *, os64_text_font_t **);
+os64_font_status_t __wrap_os64_text_font_open_base(os64_text_context_t *c, const uint8_t *bytes, size_t len,
+                                              const os64_font_face_options_t *o, os64_text_font_t **out) {
+    if(font_open_refusals>0) { font_open_refusals--; *out=NULL; return OS64_FONT_LIMIT; }
+    return __real_os64_text_font_open_base(c,bytes,len,o,out);
 }
 /* A program that includes this file to drive pages of its own (the replay
  * runner, tools/test_yonder_replay_host.c) may run the pool itself: when
@@ -1125,6 +1150,8 @@ static char saved_scripts[8], saved_zoom[8], saved_seconds[8], saved_diagnostics
     saved_page_memory[16], saved_script_memory[16], saved_diagnostics_network[16], settings_report[256];
 /* yonder.conf's saved agent, "" for none. */
 static char saved_agent[300];
+/* yonder.conf holds `agent =` with nothing after it. */
+static bool saved_agent_blank;
 /* What reading yonder.conf's profile answers instead, when not 0. */
 static int64_t profile_conf_failure;
 int64_t os64_conf_get(const char *file, const char *key, char *out, size_t cap) {
@@ -1139,6 +1166,7 @@ int64_t os64_conf_get(const char *file, const char *key, char *out, size_t cap) 
         os64_streq(key,"script_memory_mb") ? saved_script_memory :
         os64_streq(key,"diagnostics_network") ? saved_diagnostics_network : "";
     if(os64_streq(key,"profile") && profile_conf_failure!=0) return profile_conf_failure;
+    if(os64_streq(key,"agent") && saved_agent_blank) { out[0]=0; return 0; }
     if(!value[0]) return OS64_CONF_NO_KEY;
     /* A value too long for `out` is TRUNCATED, as the real reader says. */
     return os64_strcopy(out,cap,value)<cap ? 0 : OS64_CONF_TRUNCATED;
@@ -1356,6 +1384,7 @@ static void retire_sample(const os64_html_document_t *doc) {
 flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_t *model,
     int32_t width,const flow_env_t *env) {
     retire_sample(doc);
+    geometry_partial_over();
     // A refusal after reclaiming the old geometry exercises the retry's
     // teardown and recovery, rather than the usual preserve-old-tree path.
     if(budget_active && budget_refuse_retry && g.page.tree==NULL) {
@@ -1365,6 +1394,7 @@ flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_
     if(geometry_refuse_layout) return NULL;
     if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout(doc,model,width,env);
+    geometry_partial_take(doc,tree);
     if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
     layout_delay_spend();
@@ -1378,6 +1408,7 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
     int32_t width,const flow_env_t *env,const flow_tree_t *previous,const flow_reuse_inputs_t *inputs,flow_profile_t *profile,
     int64_t (*clock)(void *),void *clock_ctx) {
     retire_sample(doc);
+    geometry_partial_over();
     // A refusal after reclaiming the old geometry exercises the retry's
     // teardown and recovery, rather than the usual preserve-old-tree path.
     if(budget_active && budget_refuse_retry && g.page.tree==NULL) {
@@ -1388,6 +1419,7 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
     if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout_incremental(doc,model,width,env,previous,inputs,profile,clock,clock_ctx);
     if(profile) last_graft_profile=*profile;
+    geometry_partial_take(doc,tree);
     if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
     layout_delay_spend();
@@ -1399,9 +1431,10 @@ static void probe_free(void *ctx, void *p, size_t n) { (void)ctx; (void)n; os64_
 /* Whether a case's layouts go through yonder's own resolver (page_fonts). */
 static bool probe_web;
 static os64_font_status_t probe_fonts(void *ctx, const flow_family_list_t *family,
-    bool bold, bool italic, uint32_t px, os64_text_font_t *const **fonts, size_t *n,
+    flow_font_request_t request, bool italic, uint32_t px, os64_text_font_t *const **fonts, size_t *n,
     os64_font_face_info_t *info) {
-    if(probe_web) return page_fonts(ctx,family,bold,italic,px,fonts,n,info);
+    bool bold = request.weight >= 600 * 65536;
+    if(probe_web) return page_fonts_request(ctx,family,request,italic,px,fonts,n,info);
     (void)ctx; (void)family; (void)bold; (void)italic; (void)px;
     if(probe_family!=NULL) {
         os64_font_family_list_t list={.generic=OS64_FONT_FAMILY_SERIF};
@@ -1498,6 +1531,13 @@ static void probe_file_page(const char *html, bool scripts) {
     probe_address="file:///page.html";
     probe_page(html,scripts);
     probe_address=PROBE_ADDRESS;
+}
+/* The unseen canvases' list (unseen_canvas_keep) is the program's and
+ * lives as long as it does: freed at the end for the heap's count. */
+static void unseen_canvases_release(void) {
+    os64_free(s_unseen_canvases);
+    s_unseen_canvases=NULL;
+    s_nunseen_canvases=s_unseen_cap=0;
 }
 static void probe_drop(void) {
     inputs_drop();
@@ -1974,7 +2014,26 @@ static void switch_cases(void) {
     started=starting_agent();
     check(started!=NULL && os64_streq(started,"Mozilla/3.0 (compatible)") && yonder_agent_identity(started)==NULL,
           "agent: a typed one starts as typed");
+    /* A preset's name in yonder.conf is that preset; one spelled another way
+     * is the agent itself, and an empty value is none. */
+    for(size_t i=0;i<yonder_agent_npresets();i++) {
+        const yonder_agent_preset_t *p=yonder_agent_preset(i);
+        strcpy(saved_agent,p->name);
+        started=starting_agent();
+        check(started==p->agent && yonder_agent_identity(started)==&p->identity,
+              "agent: a preset's name saved starts as that preset, its lines with it");
+    }
+    static const char *const kNearly[]={"chrome on windows","Chrome on Windows 11"};
+    for(size_t i=0;i<sizeof(kNearly)/sizeof(kNearly[0]);i++) {
+        strcpy(saved_agent,kNearly[i]);
+        started=starting_agent();
+        check(started!=NULL && os64_streq(started,kNearly[i]) && yonder_agent_identity(started)==NULL,
+              "agent: a name spelled another way starts as typed");
+    }
     saved_agent[0]=0;
+    saved_agent_blank=true;
+    check(os64_streq(starting_agent(),YONDER_AGENT),"agent: an empty value starts as yonder's own");
+    saved_agent_blank=false;
     settings_fixture.scripts.checked=true;
     settings_fixture.limit.value=12;
     check(yonder_settings_saved_script_seconds()==5,"a missing script time limit is the 5 s lean");
@@ -2005,6 +2064,11 @@ static void switch_cases(void) {
     check(settings_seconds==12 && saved_seconds[0]==0,"Apply hands this window the slider's limit without saving it");
     check(settings_applied && os64_streq(saved_scripts,"bogus"),"Apply enables this window without saving default");
     check(settings_zoom==1250 && saved_zoom[0]==0,"Apply keeps zoom independent of saved default");
+    /* The name of yonder's own preset, typed: settings_capture's check says
+     * which agent the window was handed. */
+    strcpy(settings_fixture.field_buf,yonder_agent_preset(0)->name);
+    apply(&settings_fixture.d,false);
+    strcpy(settings_fixture.field_buf,YONDER_AGENT);
     apply(&settings_fixture.d,true);
     check(settings_applied && yonder_settings_saved_scripts(),"Save as default persists on for new windows");
     check(yonder_settings_saved_zoom()==1250,"Save persists zoom alongside script switch");
@@ -4292,34 +4356,41 @@ static void player_cases(void) {
         pv->p.w.focused = false;
         strips_turn(false);
         /* Keys queued together reach the window in one turn: the stop a Tab
-         * moves to is settled before the next key, not at the turn. */
-        bool was_running = g.running;
+         * moves to is settled before the next key, not at the turn. With
+         * the page's scripts running, the focus's own events may lay the
+         * page out and so settle every player on the way; with them off
+         * the window's settling after the Tab is all there is. */
+        bool was_running = g.running, were_scripts = g.scripts_on;
         g.running = true;
         os64_gui_event_t tab = {.type = OS64_GUI_EVENT_KEY_DOWN, .key = {.ascii = '\t'}};
         os64_gui_event_t back = tab, space = tab;
         back.key.modifiers = OS64_GUI_MOD_SHIFT;
         space.key.ascii = ' ';
-        os64_ui_set_focus(&g.ui, &pa->p.w);
-        strips_turn(false);
-        pd->full_asked = false;
-        window_event(NULL, &tab);               // the audio's player to the second video's strip
-        window_event(NULL, &tab);               // to its button
-        window_event(NULL, &space);
-        strips_turn(false);
-        check(g.ui.focus == &pd->p.w && pd->full_asked && pd->p.on_full,
-              "player: two Tabs and a Space in one turn reach the button, and the turn keeps the stop");
-        pd->full_asked = false;
-        os64_ui_set_focus(&g.ui, &pa->p.w);
-        strips_turn(false);
-        pv->full_asked = false;
-        pv->nasks = 0;
-        window_event(NULL, &back);              // from the audio's player back into the first video
-        window_event(NULL, &space);
-        check(g.ui.focus == &pv->p.w && pv->full_asked && pv->nasks == 0,
-              "player: Shift+Tab and a Space in one turn: the Space is the button's");
-        pv->full_asked = false;
-        os64_ui_set_focus(&g.ui, NULL);
-        strips_turn(false);
+        for (int off = 0; off < 2; off++) {
+            g.scripts_on = off == 0 && were_scripts;
+            os64_ui_set_focus(&g.ui, &pa->p.w);
+            strips_turn(false);
+            pd->full_asked = false;
+            window_event(NULL, &tab);               // the audio's player to the second video's strip
+            window_event(NULL, &tab);               // to its button
+            window_event(NULL, &space);
+            strips_turn(false);
+            check(g.ui.focus == &pd->p.w && pd->full_asked && pd->p.on_full,
+                  "player: two Tabs and a Space in one turn reach the button, and the turn keeps the stop");
+            pd->full_asked = false;
+            os64_ui_set_focus(&g.ui, &pa->p.w);
+            strips_turn(false);
+            pv->full_asked = false;
+            pv->nasks = 0;
+            window_event(NULL, &back);              // from the audio's player back into the first video
+            window_event(NULL, &space);
+            check(g.ui.focus == &pv->p.w && pv->full_asked && pv->nasks == 0,
+                  "player: Shift+Tab and a Space in one turn: the Space is the button's");
+            pv->full_asked = false;
+            os64_ui_set_focus(&g.ui, NULL);
+            strips_turn(false);
+        }
+        g.scripts_on = were_scripts;
         g.running = was_running;
         s_tab_back = false;
         pv->nasks = 0;
@@ -5983,7 +6054,9 @@ static bool loop_scripts_off;   /* the next loop_page's window: scripts off */
 /* The next loop_page's address as asked for, and as its head says it ended
  * after redirects: NULL for the usual pair. */
 static const char *loop_asked, *loop_final;
-static void loop_page(const char *rest) {
+/* The page `rest` begins, its body's end still to come: more may be posted,
+ * and then the verdict. */
+static void loop_page_begin(const char *rest) {
     stream_window();
     g.scripts_on=!loop_scripts_off; g.script_ms=5000; now_ms=100;
     g.modern=!loop_modern_off;
@@ -5994,13 +6067,21 @@ static void loop_page(const char *rest) {
     h.encrypted=loop_encrypted;
     yonder_mail_post_head(g.stream.mail,&h);
     stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
-    stream_post_verdict(true,OS64_FETCH_OK,"");
     free(html);
 }
-/* Turns until one says there is nothing more to do now; false if the
- * stream never said so (a loop that rings itself for ever). */
+static void loop_page(const char *rest) {
+    loop_page_begin(rest);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
+}
+/* Turns until one says there is nothing more to do now, the page on screen
+ * laid out in each with the sheets that came to it; false if the stream
+ * never said so (a loop that rings itself for ever). */
 static bool loop_settle(void) {
-    for(int i=0;i<200;i++) if(!stream_turn() && !coming_turn() && !bodies_turn()) return true;
+    for(int i=0;i<200;i++) {
+        bool more=stream_turn() || coming_turn();
+        sheets_settle();
+        if(!more && !bodies_turn()) return true;
+    }
     return false;
 }
 /* The page arrived, and the shown page's turns until its `load` has run:
@@ -11176,8 +11257,9 @@ static void no_sheet_cases(void) {
     g.page.sheets_waiting=1;
     css_pictures(&g.page);
     check(g.page.npics==0,"no sheet: nothing is asked for while one is waited for");
-    yonder_sheet_job_t failed={.page=g.page.serial,.index=late->at};
-    sheet_arrived(&failed,NULL);
+    late->id=++pool_ids;
+    yonder_sheet_job_t failed={.kind=YONDER_JOB_SHEET};
+    sheet_arrived(late->id,&failed,NULL);
     check(g.page.sheets_waiting==0 && g.page.npics==1,
           "no sheet: the one waited for failed, and the picture is asked for");
     probe_drop();
@@ -12517,7 +12599,7 @@ static void diag_keep_cases(void) {
 
 /* The font job whose address ends with `tail` answered: an SFNT of
  * `bytes`, or no file and `why`. False when no such job is out. */
-static bool font_land(const char *tail, const char *bytes, const char *why) {
+static bool font_land_bytes(const char *tail, const void *bytes, size_t length, const char *why) {
     for(int i=0;i<nfont_jobs;i++) {
         yonder_webfont_job_t *job=font_jobs[i].job;
         size_t a=strlen(job->url),b=strlen(tail);
@@ -12526,7 +12608,7 @@ static bool font_land(const char *tail, const char *bytes, const char *why) {
         font_jobs[i]=font_jobs[--nfont_jobs];
         yonder_webfont_t *got=os64_calloc(1,sizeof(*got));
         if(bytes!=NULL) {
-            got->ok=true; got->len=got->got=strlen(bytes); got->sfnt=os64_malloc(got->len);
+            got->ok=true; got->len=got->got=length; got->sfnt=os64_malloc(got->len);
             memcpy(got->sfnt,bytes,got->len); got->container=YONDER_FONT_SFNT; got->fetched=true;
         } else {
             os64_strcopy(got->why,sizeof(got->why),why);
@@ -12535,6 +12617,9 @@ static bool font_land(const char *tail, const char *bytes, const char *why) {
         return true;
     }
     return false;
+}
+static bool font_land(const char *tail, const char *bytes, const char *why) {
+    return font_land_bytes(tail,bytes,bytes?strlen(bytes):0,why);
 }
 /* The font a page's first text box was drawn in: the identity of its
  * first glyph's face, 0 for none. */
@@ -13077,6 +13162,116 @@ static void cascade_swap_case(void) {
     s_animations=was_run; s_reduce_motion=was_reduce;
 }
 
+static bool fi_run(const char *id, size_t glyphs, int width) {
+    const flow_box_t *box=flow_box_for(g.page.tree,probe_id(id));
+    while(box && box->kind!=FLOW_BOX_TEXT) box=box->first;
+    os64_text_run_view_t v;
+    return box && box->run && os64_text_run_view(box->run,&v)==OS64_FONT_OK &&
+           v.byte_count==2 && !memcmp(v.bytes,"fi",2) && v.glyph_count==glyphs &&
+           v.caret_count==glyphs+1 && v.glyphs[0].glyph_index==(glyphs==1?'W':'f') &&
+           box->rect.w==width;
+}
+static const flow_box_t *web_axis_box(const char *id) {
+    const flow_box_t *box=flow_box_for(g.page.tree,probe_id(id));
+    while(box && box->kind!=FLOW_BOX_TEXT) box=box->first;
+    return box;
+}
+
+static bool web_axes(const os64_text_run_t *run,double weight,double lift) {
+    os64_font_instance_t axes;
+    return os64_text_glyph_instance(run,0,&axes)==OS64_FONT_OK && axes.count==2 &&
+           axes.axes[0].tag==0x77676874 && axes.axes[0].value==weight*65536 &&
+           axes.axes[1].tag==0x4c494654 && axes.axes[1].value==lift*65536;
+}
+
+static void web_axis_cases(void) {
+    web_page_scripted("<style>"
+        "@font-face{font-family:Range;src:url(skip) tech(variations,color-COLRv1),url(axis.woff2) format(woff2) tech(variations),url(next);font-weight:300 600}"
+        "@font-face{font-family:Auto;src:url(axis.woff2) tech(variations);font-weight:auto}"
+        "@font-face{font-family:Explicit;src:url(axis.woff2);font-weight:normal}"
+        "@font-face{font-family:Override;src:url(axis.woff2);font-weight:300 600;font-variation-settings:'wght' 440,'wght' 450,'LIFT' -0.5}"
+        "@font-face{font-family:Pick;src:url(axis.woff2);font-weight:410.5}"
+        "@font-face{font-family:Pick;src:url(axis.woff2);font-weight:410.75}"
+        "div{font:700 16px Range}#auto{font-family:Auto}#normal{font-family:Explicit}"
+        "#face,#element,#clamp{font-family:Override}#element{font-variation-settings:'wght' 720.5,'LIFT' 0.25}"
+        "#clamp{font-variation-settings:'wght' 1100,'LIFT' -5}"
+        "#low{font:410.49 16px Pick}#high{font:410.51 16px Pick}"
+        "#measure{font:410.5 16px Range;width:20px;word-break:break-all}</style>"
+        "<div id=range>A</div><div id=auto>A</div><div id=normal>A</div><div id=face>A</div>"
+        "<div id=element>A</div><div id=clamp>A</div><div id=low>A</div><div id=high>A</div>"
+        "<div id=measure>AA</div>"
+        "<script>var e=document.getElementById('measure'),r=document.createRange();"
+        "r.setStart(e.firstChild,0);r.setEnd(e.firstChild,1);"
+        "if(r.getBoundingClientRect().width!==8)throw Error('before');"
+        "e.style.fontVariationSettings=\"'wght' 200,'LIFT' .25,'wght' 720.5\";"
+        "if(getComputedStyle(e).fontVariationSettings!=='\"LIFT\" 0.25, \"wght\" 720.5')throw Error('axes');"
+        "if(r.getBoundingClientRect().width!==12)throw Error('after');</script>",true);
+    check(nfont_jobs==1 && font_land("axis.woff2","V",NULL),"axes: shared source skips unsupported technology");
+    pictures_settle();
+    static const struct {const char *id; double w,lift;} cases[]={
+        {"range",600,0},{"auto",700,0},{"normal",400,0},{"face",450,-.5},
+        {"element",720.5,.25},{"clamp",900,-1},{"low",410.5,0},{"high",410.75,0},{"measure",410.5,0}
+    };
+    for(size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
+        const flow_box_t *box=web_axis_box(cases[i].id);
+        check(box && web_axes(box->run,cases[i].w,cases[i].lift),cases[i].id);
+    }
+    const flow_box_t *old=web_axis_box("measure");
+    os64_text_run_t *held=old ? (os64_text_run_t *)old->run : NULL;
+    if(held && os64_text_run_retain(held)==OS64_FONT_OK) {
+        const garb_font_face_t *faces=NULL;
+        int n=garb_cascade_font_faces(g.page.cascade,&faces,NULL);
+        bool room=false;
+        if(n && s_web.nfiles && s_web.files[0].base) {
+            flow_font_request_t r=flow_legacy_request(false);
+            for(int attempt=0;attempt<2;attempt++) {
+                fail_size=sizeof(WebFontKey);
+                os64_text_font_t *font=webfonts_handle(&g.page,&s_web,0,faces,27,OS64_FONT_HINT_NORMAL,r,&room);
+                fail_size=0;
+                check(!font && room && s_web.key_refused,"axes: the key itself can be refused");
+                s_web.moved=false;
+                webfonts_feed(&g.page,&s_web,true);
+                check(s_web.moved==(attempt==0),"axes: key storage retries once");
+            }
+            webfonts_feed(&g.page,&s_web,true);
+            check(!s_web.key_retried,"axes: clear the retry after a layout without refusals");
+            int32_t before=s_web.nhandles;
+            bool endpoints=true;
+            for(int ms=0;ms<=300;ms++) {
+                r.weight=(400+ms)*65536;
+                r.web_weight=(ms<150 ? 400 : 700)*65536;
+                os64_text_font_t *font=webfonts_handle(&g.page,&s_web,0,faces,27,OS64_FONT_HINT_NORMAL,r,&room);
+                os64_font_instance_t axes;
+                endpoints &= font && os64_text_font_instance(font,&axes)==OS64_FONT_OK &&
+                    axes.count==2 && axes.axes[0].value==(ms<150 ? 400 : 600)*65536;
+            }
+            check(endpoints && s_web.nhandles==before+2,"axes: a ranged face uses two handles across 301 samples");
+            garb_font_face_t f=faces[0];
+            garb_unicode_range_t range={65,66};
+            f.ranges=&range; f.nranges=1;
+            os64_text_font_t *one=webfonts_handle(&g.page,&s_web,0,&f,27,OS64_FONT_HINT_NORMAL,r,&room);
+            range.last=67;
+            os64_text_font_t *two=webfonts_handle(&g.page,&s_web,0,&f,27,OS64_FONT_HINT_NORMAL,r,&room);
+            range.last=66;
+            check(one && two && one!=two &&
+                  webfonts_handle(&g.page,&s_web,0,&f,27,OS64_FONT_HINT_NORMAL,r,&room)==one &&
+                  webfonts_handle(&g.page,&s_web,0,&f,27,OS64_FONT_HINT_NONE,r,&room)!=one,
+                  "axes: cached ranges survive replacement, hinting stays distinct");
+            for(int i=0;i<WEBFONT_HANDLES_MAX;i++)
+                (void)webfonts_handle(&g.page,&s_web,0,faces,32+i,OS64_FONT_HINT_NORMAL,r,&room);
+        }
+        check(old->rect.w==16 && s_web.nhandles==WEBFONT_HANDLES_MAX,"axes: initial width before eviction");
+        os64_js_outcome_t out;
+        check(yonder_scripts_step(g.page.scripts,&out) && out.status==OS64_JS_OK && script_rebuild(),
+              "axes: range measurement follows variation-only restyle");
+        const flow_box_t *now=web_axis_box("measure");
+        check(now && now->rect.w==12 && web_axes(now->run,720.5,.25) && web_axes(held,410.5,0),
+              "axes: wider instance wraps, old run survives eviction and cascade replacement");
+        os64_text_run_release(held);
+    } else check(false,"axes: retain the original run");
+    web_drop();
+}
+
 static void webfont_cases(void) {
     /* Serif and mono are Test Serif; sans is Test Sans, a system family a
      * page can name apart from the generic. */
@@ -13089,6 +13284,39 @@ static void webfont_cases(void) {
     check(os64_font_family_cache_create(probe_text,specs,&s_faces.families,NULL,NULL)==OS64_FONT_OK,
           "web fonts: the system's families");
     s_faces.text=probe_text;
+    bool had_ranges=s_ranges;
+    s_ranges=true;
+    web_axis_cases();
+    web_page_scripted("<style>@font-face{font-family:Joined;src:url(join.woff2) format('woff2')}"
+             "body{font:16px Joined}#off{font-feature-settings:'liga' off}"
+             "#variant{font-variant:no-common-ligatures}#space{letter-spacing:1px}"
+             "#on{font-variant-ligatures:none;font-feature-settings:'liga' 0,'liga' on}"
+             "#wrap{width:10px;word-break:break-all}</style>"
+             "<div id=plain>fi</div><div id=off>fi</div><div id=variant>fi</div>"
+             "<div id=on>fi</div><div id=space>fi</div><div id=wrap>fi</div>"
+             "<script>var el=document.getElementById('plain'),r=document.createRange();"
+             "r.setStart(el.firstChild,0);r.setEnd(el.firstChild,1);"
+             "function width(w){var got=r.getBoundingClientRect().width;"
+             "if(got!==w)throw Error('range width '+got+' expected '+w)}"
+             "width(12);el.style.fontVariant=getComputedStyle(document.getElementById('on')).fontVariant;"
+             "width(4);el.style.fontVariant='normal';width(12);"
+             "el.style.fontVariantLigatures='none';width(4);"
+             "el.style.fontFeatureSettings='\"liga\" on';width(12);"
+             "if(el.textContent!=='fi')throw Error('source changed');</script>",true);
+    check(fi_run("plain",2,8),"ligatures: fallback before font arrival");
+    check(font_land_bytes("join.woff2",flow_test_ligatures,sizeof(flow_test_ligatures),NULL),
+          "ligatures: the page face lands");
+    pictures_settle();
+    check(fi_run("plain",1,12) && fi_run("wrap",1,12),"ligatures: replacement survives emergency wrap");
+    check(fi_run("off",2,8) && fi_run("variant",2,8),"ligatures: low and high level opt-out");
+    check(fi_run("on",1,12) && fi_run("space",2,9),"ligatures: last tag overrides, tracking suppresses");
+    {
+        os64_js_outcome_t out;
+        check(yonder_scripts_step(g.page.scripts,&out) && out.status==OS64_JS_OK && script_rebuild() &&
+              fi_run("plain",1,12),"ligatures: DOM range follows copied font-variant and feature changes and the text survives");
+    }
+    web_drop();
+    s_ranges=had_ranges;
     char record[4096];
     /* A face wanted, fetched, opened and drawn: its address against the
      * page's base, the text laid out first in the system's face. */
@@ -13653,9 +13881,9 @@ static void webfont_cases(void) {
     {
         const garb_font_face_t *faces; bool room;
         check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1,"web fonts: lru: one face");
-        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&s_web,0,&faces[0],px,OS64_FONT_HINT_NORMAL,&room);
+        for(uint32_t px=100;s_web.nhandles<WEBFONT_HANDLES_MAX;px++) (void)webfonts_handle(&g.page,&s_web,0,&faces[0],px,OS64_FONT_HINT_NORMAL,flow_legacy_request(false),&room);
         font_like_refuse_full=true;
-        check(webfonts_handle(&s_web,0,&faces[0],999,OS64_FONT_HINT_NORMAL,&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
+        check(webfonts_handle(&g.page,&s_web,0,&faces[0],999,OS64_FONT_HINT_NORMAL,flow_legacy_request(false),&room)!=NULL && s_web.nhandles==WEBFONT_HANDLES_MAX,
               "web fonts: a full table lets its least lately used go before the open");
         font_like_refuse_full=false;
     }
@@ -13967,7 +14195,7 @@ static void webfont_cases(void) {
         for(int i=0;i<30;i++) {
             at+=(size_t)snprintf(page+at,sizeof(page)-at,"url(");
             for(int k=0;k<120;k++) page[at++]='a';
-            at+=(size_t)snprintf(page+at,sizeof(page)-at,"%d.woff2) format('woff2'),",i);
+            at+=(size_t)snprintf(page+at,sizeof(page)-at,"%d.woff2) format('woff2-unsupported'),",i);
         }
         snprintf(page+at,sizeof(page)-at,"url(last.ttf)}p{font-family:Web}</style><p>hello");
         web_page(page);
@@ -14054,14 +14282,14 @@ static void webfont_cases(void) {
     web_drop();
     /* A format() yonder does not read is passed over; a failed file sends
      * the next layout to the next source. */
-    web_page("<style>@font-face{font-family:Web;src:url(a.woff2) format('woff2'),url(b.ttf),url(c.ttf)}"
+    web_page("<style>@font-face{font-family:Web;src:url(a.woff2) format('woff2-unsupported'),url(b.woff2) format('woff2'),url(c.ttf)}"
              "p{font-family:Web}</style><p>hello");
-    check(s_web.nfiles==1 && web_file("https://fixture.test/b.ttf")==0,
+    check(s_web.nfiles==1 && web_file("https://fixture.test/b.woff2")==0,
           "web fonts: an unread format is passed over unfetched");
-    check(font_land("b.ttf",NULL,"HTTP 404") && s_web.files[0].state==WF_FAILED && s_web.moved,
+    check(font_land("b.woff2",NULL,"HTTP 404") && s_web.files[0].state==WF_FAILED && s_web.moved,
           "web fonts: a failed file");
     yonder_diag_render(g.page.diag,record,sizeof(record));
-    check(strstr(record,"FAILED font-fetch: https://fixture.test/b.ttf: HTTP 404")!=NULL,
+    check(strstr(record,"FAILED font-fetch: https://fixture.test/b.woff2: HTTP 404")!=NULL,
           "web fonts: the failure is on the record");
     pictures_settle();
     check(web_file("https://fixture.test/c.ttf")==1 && s_web.files[1].state==WF_WAITING,
@@ -14070,7 +14298,7 @@ static void webfont_cases(void) {
           "web fonts: bytes the engine will not open fail too");
     diag_fonts(&g.page);
     yonder_diag_render(g.page.diag,record,sizeof(record));
-    check(strstr(record,"\nfont face 1: Web 400 normal: format(woff2) not read: a.woff2; https://fixture.test/b.ttf failed; "
+    check(strstr(record,"\nfont face 1: Web 400 normal: format(woff2-unsupported) not read: a.woff2; https://fixture.test/b.woff2 failed; "
                         "https://fixture.test/c.ttf failed\n")!=NULL,
           "web fonts: the record walks a face's sources to where it stands");
     web_drop();
@@ -14283,8 +14511,7 @@ static void webfont_cases(void) {
         pictures_settle();
         check(first_text_font()!=fallback,"web fonts: the retry draws the face");
         /* The sizes the page holds let go, so the next layout opens them. */
-        for(int32_t i=0;i<s_web.nhandles;i++) os64_text_font_release(s_web.handles[i].font);
-        s_web.nhandles=0;
+        webfonts_drop_handles(NULL,&s_web);
         font_like_refusals=1000;
         s_web.moved=true;
         pictures_settle();
@@ -14297,7 +14524,7 @@ static void webfont_cases(void) {
         {
             const garb_font_face_t *faces; bool room;
             check(garb_cascade_font_faces(g.page.cascade,&faces,NULL)==1 &&
-                  webfonts_handle(&s_web,0,&faces[0],77,OS64_FONT_HINT_NORMAL,&room)==NULL && room,"web fonts: a second size is refused for room");
+                  webfonts_handle(&g.page,&s_web,0,&faces[0],77,OS64_FONT_HINT_NORMAL,flow_legacy_request(false),&room)==NULL && room,"web fonts: a second size is refused for room");
             s_web.moved=false;
             webfonts_feed(&g.page,&s_web,true);
             check(s_web.moved,"web fonts: a second size refused in one geometry gets its own retry");
@@ -14311,7 +14538,8 @@ static void webfont_cases(void) {
         check(!s_web.moved,"web fonts: and refused again, its fallback stands");
         /* The retries spent fill the table: another geometry still gets
          * its own. */
-        for(int32_t r=s_web.nretried;r<WEBFONT_REFUSED_MAX;r++) s_web.retried[r]=0x5eed0000u+(uint64_t)r;
+        for(int32_t r=s_web.nretried;r<WEBFONT_REFUSED_MAX;r++)
+            s_web.retried[r]=webfonts_keep_key(NULL,&(WebFontKey){.px=0x5eed0000u+(uint32_t)r});
         s_web.nretried=WEBFONT_REFUSED_MAX;
         g.zoom=1500;
         s_web.moved=true;
@@ -14408,7 +14636,7 @@ static void webfont_cases(void) {
     /* Rules that differ only by where an address ends and its format()
      * begins are different rules: one is readable, the other not. */
     {
-        garb_face_src_t cut={GARB_FACE_URL,"font.",5,"woff2",5}, whole={GARB_FACE_URL,"font.woff2",10,NULL,0};
+        garb_face_src_t cut={GARB_FACE_URL,"font.",5,"woff2-unsupported",17}, whole={GARB_FACE_URL,"font.woff2-unsupported",22,NULL,0};
         garb_font_face_t a={.family="F",.family_len=1,.src=&cut,.nsrc=1,.weight_min=400,.weight_max=400};
         garb_font_face_t b=a;
         b.src=&whole;
@@ -14436,7 +14664,7 @@ static void webfont_cases(void) {
      * yonder cannot read moves nothing when met. */
     web_page("<!doctype html><style>"
         "@font-face{font-family:Web;src:url(cjk.ttf);unicode-range:U+4E00-9FFF}"
-        "@font-face{font-family:Web;src:url(cyr.woff2) format(\"woff2\");unicode-range:U+0400-04FF}"
+        "@font-face{font-family:Web;src:url(cyr.woff2) format(\"woff2-unsupported\");unicode-range:U+0400-04FF}"
         "p{font-family:Web}</style>"
         "<p id=late>latin only</p><p id=still>still here</p><p>padding</p><p>padding</p>");
     check(web_file("https://fixture.test/cjk.ttf")<0 && nfont_jobs==0,
@@ -16420,6 +16648,7 @@ static void style_preload_cases(void)
               "style preload: onload activation queues parsing without another fetch");
         check(style_worker_land("/s.css", false), "style preload: activation worker consumes retained bytes");
         script_turn();
+        sheets_settle();
         box = g.page.tree ? flow_box_for(g.page.tree, probe_id("box")) : NULL;
         check(box && box->rect.w == 160 && g.page.preloads->bytes == 0 && nfake_requests == 1,
               "style preload: image fits after activation and retained response storage is released");
@@ -16607,6 +16836,7 @@ static void style_preload_limits(void)
           "style preload: dropped body still delivers load and activation requests cache bytes");
     check(style_worker_land("/overflow.css",false),"style preload: overflow activation completes");
     script_turn();
+    sheets_settle();
     const flow_box_t *box=g.page.tree?flow_box_for(g.page.tree,probe_id("box")):NULL;
     check(box && box->rect.w==160 && nfake_requests==1,
           "style preload: activation after retention refusal applies cached CSS without another network fetch");
@@ -18912,13 +19142,6 @@ static void document_all_frame_cases(void) {
     frames_load_drop();
 }
 
-/* The unseen canvases' list (unseen_canvas_keep) is the program's and
- * lives as long as it does: freed at the end for the heap's count. */
-static void unseen_canvases_release(void) {
-    os64_free(s_unseen_canvases);
-    s_unseen_canvases=NULL;
-    s_nunseen_canvases=s_unseen_cap=0;
-}
 static bool frames_requested(const char *url) {
     for (int i=0;i<nfake_requests && i<FAKE_REQUESTS;i++) if (os64_streq(fake_requests[i].url,url)) return true;
     return false;
@@ -19469,6 +19692,7 @@ static void frames_scripts_settle(void) {
         }
         bool stepped=frames_load_turn();
         bool ran=script_turn();
+        sheets_settle();
         bool more=script_followup(false,false);
         if (!stepped && !ran && !more && nframe_jobs==0 && s_frame_queued==0) {
             uint64_t due=frames_view_waits();
@@ -19932,6 +20156,20 @@ static void frames_script_cases(void) {
     check(a!=NULL && !(a->frame_events_owed&FRAME_OWES_DOM_LOADED),"frame scripts: a frame admitted after its parse is owed no DOMContentLoaded");
     frames_load_drop();
 
+    /* Between the two, the parse over and the load waiting for a sheet, a
+     * window made then reads "interactive". */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><link rel=stylesheet href=held.css>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && !a->load_begun && (a->frame_host==NULL || yonder_frame_member(a->frame_host)==NULL),
+          "frame scripts: a parsed frame with no window waits for its sheet");
+    check(frames_js("out.textContent=document.getElementById('a').contentDocument.readyState") &&
+          probe_text_is("out","interactive"),
+          "frame scripts: a frame admitted between its parse's end and its load reads interactive");
+    (void)sheet_land("held.css","p{color:#123456}");
+    frames_load_drop();
+
     /* A frame navigated to a text body, its head in and none of its bytes,
      * still shows its parsed document, whose load waited for the sheet it
      * asked for when the navigation's start aborted it: a window made for
@@ -20063,6 +20301,31 @@ static void frames_script_cases(void) {
           frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
           probe_text_is("out","loading,rinteractive,rcomplete,"),
           "frame scripts: a document a navigation aborts hears no DOMContentLoaded it was owed, one readystatechange more");
+    }
+    frames_scripts_settle();
+    frames_load_drop();
+    /* Past its DOMContentLoaded, its load held by a sheet alone: the sheet
+     * lands while the new document is still awaited, and the aborted one's
+     * window hears no load. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var heard='';document.addEventListener('readystatechange',"
+                "function(){heard+='r'+document.readyState+','});addEventListener('load',function(){heard+='load,'})</script>"
+                "<link rel=stylesheet href=held.css>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    {
+    bool owed=a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && !a->load_begun;
+    bool set=frames_js("document.getElementById('a').src='g.html'");
+    frames_turn();
+    for (int i=0;i<10;i++) (void)script_turn();
+    bool landed=sheet_land("held.css","p{color:#123456}");
+    for (int i=0;i<10;i++) { sheets_settle(); (void)script_turn(); }
+    a=frames_of(&g.page,"a");
+    check(owed && set && landed && a!=NULL && a->load!=NULL &&
+          frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
+          probe_text_is("out","rinteractive,rcomplete,"),
+          "frame scripts: a document a navigation aborts hears no load when the sheet that held it is in");
     }
     frames_scripts_settle();
     frames_load_drop();
@@ -21659,7 +21922,7 @@ static void frames_load_event_cases(void) {
      * hears two loads. */
     fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
                 "<script>addEventListener('load',function(){parent.note('f');"
-                "parent.document.getElementById('a').src='data:text/html,x'})</script>");
+                "parent.document.getElementById('a').src='mailto:a@example.test'})</script>");
     load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
     fload_settle();
     check((os64_streq(load_log(),"f,a,page,a") || os64_streq(load_log(),"f,a,a,page")) && load_count_true(load_root()),
@@ -22341,6 +22604,8 @@ static void frames_navigation_asker_cases(void) {
     g.page.loaded=true;
     check(frames_js("frames[0].postMessage('replace','*')"),"frame navigation asker: the frame replaces it back");
     frames_scripts_settle();
+    check(os64_streq(g.page.way.url,"https://fixture.test/page#x") && g.way.depth==depth,
+          "frame navigation asker: a frame's replace() of a loaded page's fragment pushes no entry");
     check(frames_js("frames[0].postMessage('assign','*')"),"frame navigation asker: the frame assigns it again");
     frames_scripts_settle();
     check(os64_streq(g.page.way.url,"https://fixture.test/page#y") && g.way.depth==depth+1,
@@ -22525,13 +22790,13 @@ static void frames_resource_cases(void) {
         frames_resources();
         const yonder_sheet_job_t *sj=frames_sheet_job("s.css");
         check(a!=NULL && a->load!=NULL && a->load->parser!=NULL && sj!=NULL && sheet_submits==submits+1 &&
-              os64_streq(sj->url,"https://fixture.test/s.css") && sj->page==a->serial &&
+              os64_streq(sj->url,"https://fixture.test/s.css") && a->nsheets==1 && a->sheets[0]->waiting &&
               frames_origin_is(&sj->request.origin,"https","fixture.test") &&
               frames_origin_is(&sj->hooks.metadata.origin,"https","fixture.test") &&
               os64_streq(sj->hooks.referrer,"https://fixture.test/f.html") &&
               a->way.model==NULL && frames_picture_out()==NULL && g.page.nsheets==0,
-              "frames resources: mid-parse, the sheet the parse has revealed is asked for under the frame's serial, "
-              "from its document; no model yet");
+              "frames resources: mid-parse, the sheet the parse has revealed is asked for from the frame's document "
+              "and waited for in its table; no model yet");
         a->frame_owed=false;
         check(sheet_land("s.css","p{color:red}") && a->nsheets==1 && a->sheets[0]->source!=NULL && a->frame_owed &&
               g.page.nsheets==0,
@@ -24833,7 +25098,11 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_forms_cost.inc"
 #include "test_yonder_frames_motion.inc"
 #include "test_yonder_stopped.inc"
+#include "test_yonder_sheet_failed.inc"
 #include "test_yonder_sheet_rules.inc"
+#include "test_yonder_sheet_disabled.inc"
+#include "test_yonder_sheets_together.inc"
+#include "test_yonder_sheets_handed.inc"
 #include "test_yonder_workers_page.inc"
 #include "test_yonder_workers_secure.inc"
 
@@ -25166,9 +25435,17 @@ int main(void)
         return failures ? 1 : 0;
     }
     if (getenv("YONDER_SHEET_RULES_ONLY")) {
-        /* A `style`'s sheet following its rules alone
-         * (test_yonder_sheet_rules.inc). */
+        /* The page's sheets alone: one that failed, on the record
+         * (test_yonder_sheet_failed.inc), a `style`'s sheet following its
+         * rules (test_yonder_sheet_rules.inc), a sheet turned off
+         * (test_yonder_sheet_disabled.inc), sheets that arrive together
+         * (test_yonder_sheets_together.inc), and sheets still on their way
+         * at a rebuild (test_yonder_sheets_handed.inc). */
+        sheet_failed_cases();
         sheet_rules_cases();
+        sheet_disabled_cases();
+        sheets_together_cases();
+        sheets_handed_cases();
         os64_text_font_release(probe_font);
         check(os64_text_destroy(probe_text)==OS64_FONT_OK,"sheet rules: text released");
         check(live==0,"sheet rules: host heap empty");
@@ -25482,7 +25759,11 @@ int main(void)
     shadow_style_cases();
     adopted_style_cases();
     adopted_refused_join_cases();
+    sheet_failed_cases();
     sheet_rules_cases();
+    sheet_disabled_cases();
+    sheets_together_cases();
+    sheets_handed_cases();
     worker_page_cases();
     workers_secure_cases();
     geometry_publish_cases();

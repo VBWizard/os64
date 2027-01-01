@@ -271,6 +271,17 @@ static void percent_height_cases(void)
         "  block body 0 0 400 100\n"
         "    block div 0 0 400 100\n"
         "      block div 0 0 400 50\n");
+    // ...and what an item's own ratio takes its width from, where the limit
+    // is a percentage of the container's height.
+    cascade_layout_case("percent height: a ratio item's width is of its used height, its percentage limit applied",
+        "<!doctype html><style>body{margin:0}.f{display:flex;height:100px}"
+        ".r{aspect-ratio:2/1;height:100px;max-height:50%}</style>"
+        "<div class=f><div class=r></div></div>", 400,
+        "page 400 100\n"
+        "block html 0 0 400 100\n"
+        "  block body 0 0 400 100\n"
+        "    block div 0 0 400 100\n"
+        "      block div 0 0 100 50\n");
     cascade_layout_case("percent height: a chain resolves link by link",
         "<!doctype html><style>html,body{height:100%;margin:0}.a{height:50%}.b{height:50%}</style>"
         "<div class=a><div class=b></div></div>", 400,

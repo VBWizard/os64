@@ -138,6 +138,31 @@ static void fmod_inline_case(void) {
     frames_load_drop();
 }
 
+/* import.meta.resolve of a frame's module, called by the parent: the frame's
+ * base and map, and the frame window's function and TypeError. */
+static void fmod_meta_resolve_case(void) {
+    fake_answer(NULL,"https://fixture.test/f/f.html",200,FMOD_HTML,
+                "<script type=importmap>{\"imports\":{\"engine\":\"/f/engine.js\"}}</script>"
+                "<script type=module>parent.meta=import.meta</script>");
+    frames_load_page("<p id=out>-</p><script type=importmap>{\"imports\":{\"engine\":\"/decoy.js\",\"mine\":\"/m.js\"}}</script>"
+                     "<iframe id=a src=f/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fmod_settle();
+    check(frames_js("var w=document.getElementById('a').contentWindow,said;try{meta.resolve('mine')}catch(e){said=e}"
+                    "out.textContent=[meta.resolve('./x'),meta.resolve('engine'),said instanceof w.TypeError,"
+                    "said instanceof TypeError,Object.getPrototypeOf(meta.resolve)===w.Function.prototype].join()") &&
+          probe_text_is("out","https://fixture.test/f/x,https://fixture.test/f/engine.js,true,false,true"),
+          "frame modules: import.meta.resolve answers by the frame's base and map, in the frame's realm");
+    /* The function outlives the frame, and its map does not (DEBTS.md § ES
+     * modules): it throws, where other browsers still answer. */
+    check(frames_js("meta=meta.resolve;document.getElementById('a').remove()"),"frame modules: the frame is removed");
+    frames_scripts_settle();
+    check(frames_js("try{out.textContent=meta('./x')}catch(e){out.textContent=e.name+': '+e.message}") &&
+          probe_text_is("out","TypeError: cannot resolve module specifier './x'"),
+          "frame modules: import.meta.resolve kept from a removed frame is a TypeError");
+    frames_load_drop();
+}
+
 /* A frame with no src shows an about:blank of its parent's origin, whose
  * fallback base is its creator's document base: a classic script's src, a
  * module script's src, an inline module's import, an import() and an
@@ -310,6 +335,24 @@ static void fmod_import_map_case(void) {
           (frames_scripts_settle(),probe_text_is("out","late")),
           "frame modules: the parent's map loads on once the frame's is dropped");
     check(strstr(fmod_record(),"importmap in a frame")==NULL,"frame modules: no MISSING line for a frame's import map");
+    frames_load_drop();
+}
+
+/* An import map the script a frame's parse is stopped at connects is
+ * registered before the parse goes on, so the next script's import reads
+ * it. */
+static void fmod_connected_map_case(void) {
+    fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,
+                "<p id=x>-</p><script>var s=document.createElement('script');s.type='importmap';"
+                "s.textContent='{\"imports\":{\"engine\":\"/f/engine.js\"}}';document.body.append(s)</script>"
+                "<script>import('engine').then(function(m){x.textContent=m.e},function(e){x.textContent=e.name})</script>");
+    fake_answer(NULL,"https://fixture.test/f/engine.js",200,FMOD_JS,"export const e='real'");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fmod_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"real"),
+          "frame modules: an import map a frame's script connects is in force for the next script of its parse");
     frames_load_drop();
 }
 
@@ -829,11 +872,13 @@ static void frames_module_cases(void) {
     }
     fmod_request_case();
     fmod_inline_case();
+    fmod_meta_resolve_case();
     fmod_blank_base_case();
     fmod_pending_case();
     fmod_instances_case();
     fmod_dynamic_case();
     fmod_import_map_case();
+    fmod_connected_map_case();
     fmod_departure_case();
     fmod_self_removal_case();
     fmod_await_case();

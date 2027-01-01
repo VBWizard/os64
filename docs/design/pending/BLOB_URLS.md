@@ -29,7 +29,8 @@ What the 69 do with the address, from the 250 bytes either side of each
 call (a host counts once for each it does): give it to a `.src` (24 — a
 picture, a sound, a script), a `Worker` (15, which waits for W1), a
 download link (15), an `.href` (13), `fetch` or `XMLHttpRequest` (13),
-media objects (12 — `MediaSource`, which yonder does not have), CSS
+media objects (12 — `MediaSource`, which yonder had none of at this
+slice and has since MSE_DOM.md's), CSS
 `url()` (5), `import()` (4).
 
 **The game that started it**, measured: its archive unpacks to 56 MiB in
@@ -41,7 +42,8 @@ and backgrounds drawn.
 
 **Out of this design**, each a DEBTS row written with the code: workers
 (W1, where 15 of the 69 go next); `createObjectURL(MediaSource)` (a
-TypeError here, as in a browser without MSE); opening a blob URL as a page
+TypeError in this slice, as in a browser without MSE; since MS.3.1 it
+names the MediaSource in `mse.c`'s registry, MSE_DOM.md); opening a blob URL as a page
 (`<a href=blob:>` followed without `download`, `window.open(url)`,
 `location = url`: refused by name, decision 8); a ranged blob fetch; a
 second window of the same origin fetching the first one's blob URLs
@@ -70,8 +72,9 @@ task (decision 3); and `FileReaderSync` (a worker's).
    for an opaque one
    (a `file:` page, a sandboxed document): `blob:null/<uuid>`. The uuid is
    `crypto.c`'s `randomUUID` over the host's entropy. `createObjectURL`
-   takes a `Blob` or `File`; anything else is a TypeError (a
-   `MediaSource` included). A Blob of any size is accepted, within
+   takes a `Blob` or `File`; anything else is a TypeError (but a
+   `MediaSource`, which `mse.c` names in its own registry since
+   MS.3.1). A Blob of any size is accepted, within
    decision 6.
 
 3. **A blob URL is taken where the standard parses it.** The URL Standard

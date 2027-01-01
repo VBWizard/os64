@@ -1178,7 +1178,8 @@ void os64_dom_set_global_miss(os64_dom_t *dom, void (*heard)(void *opaque, const
  * prototype, with the name of the interface (`Navigator`, the constructor's
  * name on window) and whether the object was the constructor itself
  * (`statics`). The objects are those there when it is installed, which is
- * before a page's scripts. An instance of a platform interface (an object
+ * before a page's scripts, and each module's import.meta, made whenever its
+ * module is compiled and heard as `import.meta`. An instance of a platform interface (an object
  * whose immediate prototype is such a constructor's) is heard as that
  * interface, except a node, an event, a style declaration, an instance of
  * an interface with named properties, and the language's own. A page's own
@@ -1216,8 +1217,8 @@ void os64_dom_set_global_asked(os64_dom_t *dom, void (*heard)(void *opaque, cons
  * `statics` named as the member-miss hook names them, an instance it hears
  * as its interface among them. A page's own object (a Proxy over a watched
  * one among them), and any other object whose chain merely passes through
- * a watched one, is not heard. It names the objects from the
- * member census's table, so it hears them only while that hook is
+ * a watched one, is not heard. It names the objects as the
+ * member census does, so it hears them only while that hook is
  * installed, and only while a global-miss hook is set. NULL stops it.
  * Install outside callbacks. */
 void os64_dom_set_member_asked(os64_dom_t *dom,
@@ -1240,7 +1241,7 @@ void os64_dom_set_member_asked(os64_dom_t *dom,
  * a page gave a promise or a timer as its callback), which the engine
  * cannot tell from libdom's own call. Who asks is judged the same way for
  * the questions the two ask hooks hear. It names the
- * watched objects from the member census's table, so it hears them only
+ * watched objects as the member census does, so it hears them only
  * while that hook is installed, and window only while a global-miss hook
  * is set. The name is borrowed for the call, and `heard` must not enter
  * JS. NULL stops it. Install outside callbacks, after the global-miss
@@ -1370,6 +1371,13 @@ typedef struct {
      * for this binding after it, and does not enter JS here. NULL: the
      * host asks os64_dom_view_owed. */
     void (*step_owed)(void *opaque);
+    /* Asked before `read` when a script asks where the page is scrolled to
+     * (scrollX, scrollY and their old names) or calls a scroll method, which
+     * may count from there. A layout that makes the page shorter scrolls it
+     * back, so a host that owes one it has put off lays the page out here;
+     * what it cost goes in `cost`, as scroll's does. The view's other
+     * members ask for no layout. NULL: `read` answers as the page stands. */
+    void (*scroll_current)(void *opaque, os64_dom_geometry_stats_t *cost);
 } os64_dom_view_provider_t;
 /* Copied; NULL removes it, after which the view reads as zeros and a
  * scroll moves nothing. The callbacks are owner-thread and must not enter
@@ -2068,11 +2076,15 @@ bool os64_dom_disables_shadow(os64_dom_t *dom, const os64_html_node_t *host);
  * rules a script changed and whose joined text could not be made for want
  * of memory: the host leaves the sheet out, as one it has no memory for,
  * and asks again at its next rebuild. No version moves for it; a sheet
- * left out waits for whatever next makes the host rebuild. */
+ * left out waits for whatever next makes the host rebuild. `disabled` is the
+ * sheet's disabled flag (CSSOM § 6.1): set, the sheet applies nowhere,
+ * whatever another sheet with the same text does. An element's sheet no
+ * script changed the rules of has os64_dom_sheet_disabled for it. */
 typedef struct {
     uint64_t key, generation;
     const char *text;
     size_t length;
+    bool disabled;
 } os64_dom_adopted_sheet_t;
 /* The sheets `root` — the document node or a shadow root — has adopted, in
  * the order its adoptedStyleSheets holds them: writes at most `cap` and
@@ -2100,6 +2112,18 @@ size_t os64_dom_adopted(const os64_dom_t *dom, const os64_html_node_t *root, os6
  * the answer costs one load of the node, so the host may ask for every
  * `style` at every rebuild. */
 bool os64_dom_sheet_text(const os64_dom_t *dom, const os64_html_node_t *node, os64_dom_adopted_sheet_t *out);
+/* Whether a `style` or `link` element's sheet has its disabled flag set
+ * (CSSOM § 6.1): the host leaves the sheet, and every sheet it imports, out
+ * of the cascade, and keeps what it fetched and parsed. Setting or clearing
+ * the flag of a sheet a host reads moves the document's version, which is
+ * when to ask again. A link's `disabled` ATTRIBUTE is another thing: a link
+ * with it names no sheet. It costs what os64_dom_sheet_text costs. */
+bool os64_dom_sheet_disabled(const os64_dom_t *dom, const os64_html_node_t *node);
+/* The document's version when `link`'s `disabled` attribute was last taken
+ * off, 0 if it never was: a host that asked for the link's sheet before
+ * that version asks for it again, as HTML does, and tells the link again.
+ * With no memory to keep it the link reads as never enabled. */
+uint64_t os64_dom_link_enabled(const os64_dom_t *dom, const os64_html_node_t *link);
 /* How many nodes define's searches for elements to upgrade have visited,
  * so the page's record says what defining cost. */
 uint64_t os64_dom_custom_visits(const os64_dom_t *dom);

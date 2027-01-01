@@ -131,8 +131,8 @@ mutants = [
      '    return JS_DupValue(ctx, event->detail[member == S_NAME ? 0 : 1]);\n',
      '    return JS_DupValue(ctx, event->detail[0]);\n'),
     ('css-event-made-a-transition', WA,
-     '                    d_css_event_set(dom, ctx, event, D_CSS_EVENT_ANIMATION, e->name, e->name_len, e->elapsed,\n',
-     '                    d_css_event_set(dom, ctx, event, D_CSS_EVENT_TRANSITION, e->name, e->name_len, e->elapsed,\n'),
+     'd_css_event_set(dom, ctx, event, e->transition ? D_CSS_EVENT_TRANSITION : D_CSS_EVENT_ANIMATION,\n',
+     'd_css_event_set(dom, ctx, event, D_CSS_EVENT_TRANSITION,\n'),
     ('transition-init-in-animation-order', WA,
      '    bool ok = transition ? css_init_elapsed(ctx, init, &elapsed) == 0 &&\n'
      '                           css_init_string(ctx, init, "propertyName", &name, &name_len) == 0\n',

@@ -127,6 +127,44 @@ dispatched on the spot, so that it runs as a task of its own in the loop's
 order, beside the image events, and never from inside `sheet_arrived`
 while the sheet table is being changed.
 
+**Sheets that arrive together are laid out once.** `sheet_arrived` lays
+nothing out for the page on screen: the page owes the layout
+(`sheets_changed`) and the pass owes one try at it (`g.sheets_owed`), which
+`sheets_settle` makes after the pass's task and its frame callbacks and
+before the animations, the observers and the paint. A layout made at each
+arrival gives the workers the time to finish another sheet, so a hundred
+sheets were a hundred layouts in one turn that heard no input. A pass is
+the bound: there is no timer and no waiting for more, so sheets that
+trickle in show as they come. What needs the layout before the settle pays
+for it: a script's read, a listener's of the `load` among them, by
+`script_current` (`focus()` makes one, to know whether its element can take
+the focus), and of where the window is scrolled to by `view_scroll_current`,
+since a sheet that makes the page shorter scrolls it back; a script's change
+by its rebuild; what a task asked of the window's controls at the turn's
+end, a scroll to a fragment, a step to another entry of the same page and
+the reading chord by asking `sheets_settle` first. A try there is no memory
+for is not made again at every pass; the next geometry read, rebuild or
+arrival makes it. A frame's sheet marks its frame (`frame_owes`), which the
+frames' layout step lays out once a pass.
+
+**A rebuild does not ask again for a sheet still on its way.** A table
+made to replace another (`script_rebuild`, `sheets_restage`) shares the
+parses that are in and takes over the jobs still out. An entry that finds
+its sheet on the way in the older table claims it (`sheet_claim`: the same
+link, or an `@import`, with the same address and request policy, not asked
+for again since) and waits; when the new table replaces the old one,
+`sheets_take_over` gives it the job, and `sheets_leave` cancels what nobody
+claimed. Until then the older table is as it was, so a rebuild refused for
+memory loses nothing. An arrival finds its entry by the job's work ID
+(`sheet_of_work`) and the job itself says nothing of a table: it is the
+pool's until it is reaped, and a pool that breaks frees its jobs from its
+own threads, so the window could not safely write a new owner in it. Two
+links to one address have a job each and each keeps its own. So a page that
+changes itself at every sheet's `load` still ends: N sheets that come are N
+requests, N loads and at most N rebuilds. (One that failed is asked for
+again at each rebuild, § 3.3.) A sheet that a preload feeds has its bytes
+read again by the new table's own job, which asks the network for nothing.
+
 - **Where the ring lives:** `yonder_scripts_t`, as `owed[]` of
   `{node, load|error}`, growable like the item table. The host already
   holds nodes against its document (`os64_html_hold`) and is what moves
@@ -198,10 +236,10 @@ while the sheet table is being changed.
 `sheets_restage` and the script rebuild throw the sheet table away and
 build a new one from the refreshed model, and their reuse paths call
 `sheet_ready` again for the same elements: `sheet_inline`'s reuse branch
-by node (and by the text it parses), `sheet_fetch`'s by URL. A sheet whose fetch failed is not reused;
-it is fetched again and fails again. Owing at every `sheet_ready` would
-fire `load` once per rebuild on any page that rebuilds, which a
-script-heavy page does constantly.
+by node (and by the text it parses), `sheet_fetch`'s by URL. A sheet whose
+fetch failed is not reused; it is fetched again and fails again. Owing at
+every `sheet_ready` would fire `load` once per rebuild on any page that
+rebuilds, which a script-heavy page does constantly.
 
 So each Sheet carries **`told`**: its element has had its event for the
 address it asked for. `sheet_add` copies `told` from the reuse table's
@@ -222,6 +260,10 @@ sites owe only when `told` is false, and set it.
 Keying on the address is also the standard's answer for a changed `href`:
 a new fetch is a new event. Keying on the element keeps two links with one
 href (which share a parse through `sheet_fetch`'s reuse) each told.
+
+One thing makes the same address a new fetch: a link whose `disabled`
+attribute was put on and taken off. Its new entry copies no `told`, and a
+verdict that comes for the older request is not told (SHEET_RULES.md § 8.4).
 
 ### 3.4 A page that has no runtime yet
 

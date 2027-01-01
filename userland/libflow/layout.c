@@ -408,7 +408,25 @@ typedef struct {
     os64_text_font_t *const *list;
     size_t count;
     os64_font_face_info_t info;
+    uint32_t features;
 } Fonts;
+
+// CSS Fonts 4 § 7. Explicit feature tags override both font-variant
+// and the suppression of optional ligatures by letter spacing.
+static uint32_t text_features(const flow_style_t *s)
+{
+    uint32_t mask = OS64_TEXT_RLIG | OS64_TEXT_RCLT;
+    if (!s->letter_spacing && s->ligatures != FLOW_LIGATURES_NONE &&
+        s->ligatures != FLOW_LIGATURES_NO_COMMON)
+        mask |= OS64_TEXT_LIGA;
+    for (uint32_t i = 0; i < s->nfeatures; i++) {
+        const flow_font_feature_t *f = &s->features[i];
+        uint32_t bit = !os64_memcmp(f->tag, "liga", 4) ? OS64_TEXT_LIGA :
+                       !os64_memcmp(f->tag, "rlig", 4) ? OS64_TEXT_RLIG : 0;
+        mask = f->value ? mask | bit : mask & ~bit;
+    }
+    return mask;
+}
 
 static bool fonts_for(L *l, const flow_style_t *s, Fonts *f)
 {
@@ -421,7 +439,8 @@ static bool fonts_for(L *l, const flow_style_t *s, Fonts *f)
         px = 1;
     if (px > OS64_FONT_PIXEL_MAX)
         px = OS64_FONT_PIXEL_MAX;
-    os64_font_status_t st = l->env->fonts(l->env->ctx, &s->family, s->font_weight >= 600,
+    f->features = text_features(s);
+    os64_font_status_t st = l->env->fonts(l->env->ctx, &s->family, flow_font_request(s),
                                           s->font_style == FLOW_FONT_ITALIC, (uint32_t)px,
                                           &f->list, &f->count, &f->info);
     if (st != OS64_FONT_OK || f->list == NULL || f->count == 0) {
@@ -470,7 +489,8 @@ static os64_text_run_t *run_of(L *l, const Fonts *f, const char *text, uint32_t 
         .letter_spacing = spacing,
     };
     os64_text_run_t *run = NULL;
-    if (os64_text_layout(l->env->text, (const uint8_t *)text, n, &opt, &run) != OS64_FONT_OK) {
+    if (os64_text_layout_features(l->env->text, (const uint8_t *)text, n, &opt,
+                                  f->features, &run) != OS64_FONT_OK) {
         fail(l);
         return NULL;
     }
@@ -496,7 +516,7 @@ static os64_text_run_t *run_try(L *l, const Fonts *f, const char *text, uint32_t
         .letter_spacing = spacing,
     };
     os64_text_run_t *run = NULL;
-    *why = os64_text_layout(l->env->text, (const uint8_t *)text, n, &opt, &run);
+    *why = os64_text_layout_features(l->env->text, (const uint8_t *)text, n, &opt, f->features, &run);
     return *why == OS64_FONT_OK ? run : NULL;
 }
 
@@ -1065,10 +1085,11 @@ typedef struct {
     // WORD: the tracking after its last letter (letter-spacing), counted in
     // `w`, which a line that ends there leaves out (trailing_spacing).
     int64_t trail;
+    bool window_end;        // the measuring run ended here, so shaping must stop here too
     bool wrap_after;        // a soft wrap opportunity follows
     // WORD: an opportunity follows that a line takes only when it holds no
     // other before what does not fit (`overflow-wrap`, CSS Text 3 § 5.4):
-    // the end of a piece of a word cut at its characters.
+    // the end of a word fragment cut at a display cluster boundary.
     bool emergency;
     bool collapsible;       // WORD: its spaces vanish at a line's end
     bool hang;              // WORD: its spaces stay but do not count (pre-wrap)
@@ -1150,16 +1171,12 @@ static int64_t space_advance(L *l, const Fonts *f)
     return w;
 }
 
-// Where a word may be cut between its characters (CSS Text 3 § 5.1, §
-// 5.4): every boundary is an opportunity under `word-break: break-all`;
-// under `overflow-wrap: anywhere` or `break-word` (and `word-break:
-// break-word`, which is `anywhere`) each is an EMERGENCY one, taken only
-// where the line holds no other — so only a word wider than the line `cw`
-// is cut, or, measuring (Segs.measuring), one whose breaks count toward
-// min-content, which `break-word`'s do not. Each piece but the last is a segment of its
-// own, cut at the boundaries the run's carets give, which are its
-// clusters; the start of the last piece is returned for the caller to make
-// it, with the spaces after it, as any word.
+// CSS Text 3 §§ 5.1, 5.4. Break at the measuring run's display cluster
+// boundaries. In particular, a ligature wider than the line stays intact.
+// break-all offers ordinary opportunities. anywhere and break-word offer
+// emergency breaks when a word cannot fit. For min-content, overflow-wrap:
+// break-word excludes those breaks and word-break: break-word acts like
+// anywhere. Leave the last piece for the caller to attach trailing spaces.
 static uint32_t word_pieces(L *l, Segs *s, const FItem *it, const char *text,
                             const flow_style_t *style, const os64_text_run_t *run, uint32_t w0,
                             uint32_t b0, uint32_t b1, int64_t cw)
@@ -1209,16 +1226,11 @@ static uint32_t word_pieces(L *l, Segs *s, const FItem *it, const char *text,
     return b0;
 }
 
-// A text's words: measured ONCE, then cut at its spaces, and at its
-// characters where word-break or overflow-wrap say (word_pieces). A text
-// longer than
-// the engine takes in one run (OS64_TEXT_BYTES_MAX) is measured in WINDOWS
-// cut after a space, so a word never straddles two; a window with no space
-// in it is cut at a character boundary, and the word it splits stays one
-// word — two segments with no opportunity between them. Never a refusal.
-// Spaces holding a tab are the exception to "once": a tab is as wide as
-// the way to the line's next stop, so the breaker walks them where the
-// line puts them (spaces_width).
+// Measure in windows and split at spaces or the cluster boundaries
+// chosen by word_pieces. Prefer a space or tab before the byte limit.
+// If a word spans windows, the cut between them adds no wrap opportunity
+// but must stop shaping during placement too. The breaker remeasures
+// tabs against the current line's stops (spaces_width).
 static void text_segments(L *l, Segs *s, const FItem *it, const char *text, uint32_t n,
                           const flow_style_t *style, int64_t tab_interval, int64_t cw)
 {
@@ -1249,8 +1261,8 @@ static void text_segments(L *l, Segs *s, const FItem *it, const char *text, uint
         }
         // A measuring run lives only as long as it takes to read its carets:
         // a million-byte window costs tens of megabytes of the budget. One
-        // too WIDE for the engine's coordinates is halved at a character
-        // boundary until it fits, so long text is still never refused.
+        // exceeding the engine's limits is retried in smaller windows
+        // split at UTF-8 boundaries while a smaller window is possible.
         os64_text_run_t *run = NULL;
         for (;;) {
             os64_font_status_t why;
@@ -1295,7 +1307,7 @@ static void text_segments(L *l, Segs *s, const FItem *it, const char *text, uint
                 uint32_t b1 = at;
                 while (at < w1 && (text[at] == ' ' || text[at] == '\t'))
                     at++;
-                // A word cut at its characters (word_pieces) leaves its last
+                // A word split by cluster (word_pieces) leaves its last
                 // piece, with the spaces after it, to be made here.
                 b0 = word_pieces(l, s, it, text, style, run, w0, b0, b1, cw);
                 Seg *g = seg_add(l, s, SG_WORD);
@@ -1321,6 +1333,8 @@ static void text_segments(L *l, Segs *s, const FItem *it, const char *text, uint
                     g->space_w = space_advance(l, &f);
             }
         }
+        if (w1 < n && s->n && s->v[s->n - 1].item == it)
+            s->v[s->n - 1].window_end = true;
         os64_text_run_release(run);
         w0 = w1;
     }
@@ -2134,7 +2148,7 @@ static void lines(L *l, const FStyles *styles, FBox *ifc, int64_t cx, int64_t cw
                 // engine's coordinates hold.
                 int64_t wide = g->w + g->sw;
                 if (!spread)
-                    while (k + 1 < end && s.v[k + 1].kind == SG_WORD &&
+                    while (k + 1 < end && !s.v[k].window_end && s.v[k + 1].kind == SG_WORD &&
                            s.v[k + 1].item == g->item && s.v[k + 1].text == g->text &&
                            s.v[k + 1].s1 - g->b0 <= OS64_TEXT_BYTES_MAX &&
                            wide + s.v[k + 1].w + s.v[k + 1].sw <= RUN_ADVANCE_MAX) {
@@ -2181,7 +2195,7 @@ static void lines(L *l, const FStyles *styles, FBox *ifc, int64_t cx, int64_t cw
                     fr->begin = b0;
                     fr->end = b1;
                     // The line's last fragment leaves out the tracking
-                    // after its last character (CSS Text 3 § 7.2).
+                    // after its last cluster (CSS Text 3 § 7.2).
                     int64_t width = v.advance_x;
                     if (at_tail && g->style->letter_spacing != 0)
                         width -= trailing_spacing(run, b1 - b0);
@@ -6514,8 +6528,8 @@ static Intr ifc_intrinsic(L *l, FBox *ifc)
         default:
             break;
         }
-        // A word cut at its characters was cut here only where those
-        // breaks count toward min-content (word_pieces).
+        // During measurement word_pieces emits cluster breaks that
+        // count toward min-content.
         if (g->wrap_after || g->emergency || g->kind == SG_BREAK) {
             r.min = max64(r.min, word - (g->kind == SG_WORD ? g->trail : 0));
             word = 0;

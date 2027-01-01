@@ -112,11 +112,14 @@ static const Prop kProps[GARB_NPROPS] = {
     [GARB_MIN_HEIGHT] = {"min-height", false, false},
     [GARB_MAX_HEIGHT] = {"max-height", false, false},
     [GARB_BOX_SIZING] = {"box-sizing", false, false},
+    [GARB_FONT_VARIANT_LIGATURES] = {"font-variant-ligatures", true, true},
+    [GARB_FONT_VARIATION_SETTINGS] = {"font-variation-settings", true, true},
+    [GARB_FONT_FEATURE_SETTINGS] = {"font-feature-settings", true, true},
     [GARB_FONT_FAMILY] = {"font-family", true, false},
     [GARB_FONT_SIZE] = {"font-size", true, false},
     [GARB_FONT_WEIGHT] = {"font-weight", true, false},
     [GARB_FONT_STYLE] = {"font-style", true, false},
-    [GARB_FONT_VARIANT] = {"font-variant", true, false},
+    [GARB_FONT_VARIANT_CAPS] = {"font-variant-caps", true, false},
     [GARB_LINE_HEIGHT] = {"line-height", true, false},
     [GARB_TEXT_ALIGN] = {"text-align", true, false},
     [GARB_VERTICAL_ALIGN] = {"vertical-align", false, false},
@@ -518,6 +521,8 @@ static const char *const kFontSize[] = {"xx-small", "x-small", "small", "medium"
                                         NULL};
 static const char *const kFontWeight[] = {"normal", "bold", "bolder", "lighter", NULL};
 static const char *const kFontStyle[] = {"normal", "italic", "oblique", NULL};
+static const char *const kLigatures[] = {"normal", "none", "common-ligatures", "no-common-ligatures", NULL};
+static const char *const kVariant[] = {"normal", "small-caps", "none", "common-ligatures", "no-common-ligatures", NULL};
 static const char *const kFontVariant[] = {"normal", "small-caps", NULL};
 static const char *const kFontStretch[] = {"normal", "ultra-condensed", "extra-condensed",
                                            "condensed", "semi-condensed", "semi-expanded",
@@ -1130,6 +1135,62 @@ static bool families(Sets *s, VCur *c, garb_val_t *out)
     return true;
 }
 
+// Preserve order, case and unfamiliar tags in specified values.
+// Feature switches allow an implicit one. A variation requires a number.
+static bool font_settings(Sets *s, VCur *c, garb_val_t *out, bool variations)
+{
+    if (vc_keyword(c, kNormal)) {
+        *out = kw("normal");
+        return true;
+    }
+    static const char *const toggle[] = {"on", "off", NULL};
+    garb_val_t items[64];
+    int32_t n = 0;
+    for (;;) {
+        const garb_value_t *tag = vc_peek(c);
+        if (!tag || tag->kind != GARB_STRING || tag->len != 4 || n == (variations ? GARB_VARIATIONS_MAX : 64))
+            return false;
+        for (int i = 0; i < 4; i++)
+            if ((unsigned char)tag->text[i] < 32 || (unsigned char)tag->text[i] > 126)
+                return false;
+        c->i++;
+        garb_val_t pair[2] = {{.kind = GARB_V_STRING, .text = tag->text, .len = 4},
+                              {.kind = GARB_V_NUMBER, .number = 1}};
+        const char *word = variations ? NULL : vc_keyword(c, toggle);
+        const garb_value_t *t = vc_peek(c);
+        if (variations) {
+            garb_val_t value;
+            bool number;
+            if (!vc_dim(c, ACCEPT_NUMBER, true, false, &s->a, &value))
+                return false;
+            if (value.kind == GARB_V_NUMBER)
+                pair[1].number = value.number;
+            else if (!calc_settled(value.calc, &pair[1].number, &number) || !number)
+                return false;
+            if (!__builtin_isfinite(pair[1].number))
+                return false;
+        } else if (word)
+            pair[1].number = os64_streq(word, "on");
+        else if (t && t->kind == GARB_NUMBER) {
+            if (!t->integer || t->number < 0)
+                return false;
+            pair[1].number = t->number > INT32_MAX ? INT32_MAX : t->number;
+            c->i++;
+        }
+        items[n] = (garb_val_t){.kind = GARB_V_STRING, .items = keep(s, pair, 2), .nitems = 2};
+        if (!items[n++].items)
+            return false;
+        t = vc_peek(c);
+        if (!t)
+            break;
+        if (t->kind != GARB_COMMA)
+            return false;
+        c->i++;
+    }
+    *out = (garb_val_t){.kind = GARB_V_STRING, .items = keep(s, items, n), .nitems = n, .comma = true};
+    return out->items != NULL;
+}
+
 static bool font_size(Sets *s, VCur *c, garb_val_t *out)
 {
     return kw_or_dim(s, c, kFontSize, ACCEPT_LENGTH | ACCEPT_PERCENT, false, true, out);
@@ -1145,6 +1206,13 @@ static bool font_weight(Sets *s, VCur *c, garb_val_t *out)
     VCur look = *c;
     if (!vc_dim(&look, ACCEPT_NUMBER, false, false, &s->a, out))
         return false;
+    if (out->kind == GARB_V_CALC) {
+        double value;
+        bool number;
+        if (!calc_settled(out->calc, &value, &number) || !number || !__builtin_isfinite(value))
+            return false;
+        *out = (garb_val_t){.kind = GARB_V_NUMBER, .number = value < 1 ? 1 : value > 1000 ? 1000 : value};
+    }
     if (out->kind == GARB_V_NUMBER && (out->number < 1 || out->number > 1000))
         return false;
     *c = look;
@@ -1194,8 +1262,11 @@ static bool font_shorthand(Sets *s, VCur *c)
         set(s, GARB_FONT_SIZE, &size);
         set(s, GARB_FONT_WEIGHT, &normal);
         set(s, GARB_FONT_STYLE, &normal);
-        set(s, GARB_FONT_VARIANT, &normal);
+        set(s, GARB_FONT_VARIANT_CAPS, &normal);
         set(s, GARB_LINE_HEIGHT, &normal);
+        set(s, GARB_FONT_VARIANT_LIGATURES, &normal);
+        set(s, GARB_FONT_FEATURE_SETTINGS, &normal);
+        set(s, GARB_FONT_VARIATION_SETTINGS, &normal);
         return fam.items != NULL;
     }
     garb_val_t style = kw("normal"), variant = kw("normal"), weight = kw("normal");
@@ -1213,7 +1284,7 @@ static bool font_shorthand(Sets *s, VCur *c)
         if (!have_style && knows(s, GARB_FONT_STYLE) && font_style(s, c, &v)) {
             style = v;
             have_style = true;
-        } else if (!have_variant && knows(s, GARB_FONT_VARIANT) &&
+        } else if (!have_variant && knows(s, GARB_FONT_VARIANT_CAPS) &&
                    vc_keyword(&look, kFontVariant) != NULL) {
             *c = look;
             variant = kw("small-caps");
@@ -1240,11 +1311,15 @@ static bool font_shorthand(Sets *s, VCur *c)
     if (!knows(s, GARB_FONT_FAMILY) || !families(s, c, &fam) || !vc_done(c))
         return false;
     set(s, GARB_FONT_STYLE, &style);
-    set(s, GARB_FONT_VARIANT, &variant);
+    set(s, GARB_FONT_VARIANT_CAPS, &variant);
     set(s, GARB_FONT_WEIGHT, &weight);
     set(s, GARB_FONT_SIZE, &size);
     set(s, GARB_LINE_HEIGHT, &lh);
     set(s, GARB_FONT_FAMILY, &fam);
+    garb_val_t reset = kw("normal");
+    set(s, GARB_FONT_VARIANT_LIGATURES, &reset);
+    set(s, GARB_FONT_FEATURE_SETTINGS, &reset);
+    set(s, GARB_FONT_VARIATION_SETTINGS, &reset);
     return true;
 }
 
@@ -2387,7 +2462,7 @@ typedef enum {
     G_MARGIN, G_PADDING, G_BWIDTH, G_BSTYLE, G_BCOLOR,
     G_SIZE,                 // width, height, min-*: auto | lp >= 0 | the content words
     G_MAX,                  // max-*: none | lp >= 0 | the content words
-    G_FAMILY, G_FONT_SIZE, G_FONT_WEIGHT, G_FONT_STYLE, G_LINE_HEIGHT,
+    G_FAMILY, G_FONT_FEATURES, G_FONT_VARIATIONS, G_FONT_SIZE, G_FONT_WEIGHT, G_FONT_STYLE, G_LINE_HEIGHT,
     G_VALIGN, G_DECORATION_LINE, G_INDENT, G_LIST_TYPE, G_LIST_IMAGE, G_BG_IMAGE,
     G_BG_REPEAT, G_BG_POS_X, G_BG_POS_Y, G_BG_SIZE,
     G_BG_BOX,               // background-origin, -clip, and a mask's: a box from `words`
@@ -2531,7 +2606,10 @@ static const Longhand kLonghands[] = {
     {GARB_MAX_HEIGHT, G_MAX, NULL}, {GARB_BOX_SIZING, G_KEYWORDS, kBoxSizing},
     {GARB_FONT_FAMILY, G_FAMILY, NULL}, {GARB_FONT_SIZE, G_FONT_SIZE, NULL},
     {GARB_FONT_WEIGHT, G_FONT_WEIGHT, NULL}, {GARB_FONT_STYLE, G_FONT_STYLE, NULL},
-    {GARB_FONT_VARIANT, G_KEYWORDS, kFontVariant}, {GARB_LINE_HEIGHT, G_LINE_HEIGHT, NULL},
+    {GARB_FONT_FEATURE_SETTINGS, G_FONT_FEATURES, NULL},
+    {GARB_FONT_VARIATION_SETTINGS, G_FONT_VARIATIONS, NULL},
+    {GARB_FONT_VARIANT_LIGATURES, G_KEYWORDS, kLigatures},
+    {GARB_FONT_VARIANT_CAPS, G_KEYWORDS, kFontVariant}, {GARB_LINE_HEIGHT, G_LINE_HEIGHT, NULL},
     {GARB_TEXT_ALIGN, G_KEYWORDS, kTextAlign}, {GARB_VERTICAL_ALIGN, G_VALIGN, NULL},
     {GARB_WHITE_SPACE, G_KEYWORDS, kWhiteSpace},
     {GARB_TEXT_DECORATION_LINE, G_DECORATION_LINE, NULL}, {GARB_TEXT_INDENT, G_INDENT, NULL},
@@ -3928,6 +4006,8 @@ static bool longhand_one(Sets *s, VCur *c, const Longhand *l, garb_val_t *out)
             return true;
         }
         return vc_dim(c, ACCEPT_LENGTH | ACCEPT_PERCENT, false, s->quirks, &s->a, out);
+    case G_FONT_FEATURES: return font_settings(s, c, out, false);
+    case G_FONT_VARIATIONS: return font_settings(s, c, out, true);
     case G_FAMILY: return families(s, c, out);
     case G_FONT_SIZE: return font_size(s, c, out);
     case G_FONT_WEIGHT: return font_weight(s, c, out);
@@ -4203,7 +4283,7 @@ static bool longhand_one(Sets *s, VCur *c, const Longhand *l, garb_val_t *out)
 typedef enum {
     SH_MARGIN, SH_PADDING, SH_BORDER, SH_BORDER_TOP, SH_BORDER_RIGHT, SH_BORDER_BOTTOM,
     SH_BORDER_LEFT, SH_BORDER_WIDTH, SH_BORDER_STYLE, SH_BORDER_COLOR, SH_BACKGROUND,
-    SH_BACKGROUND_POSITION, SH_FONT, SH_LIST_STYLE, SH_TEXT_DECORATION, SH_OVERFLOW, SH_INSET,
+    SH_BACKGROUND_POSITION, SH_FONT, SH_FONT_VARIANT, SH_LIST_STYLE, SH_TEXT_DECORATION, SH_OVERFLOW, SH_INSET,
     SH_FLEX, SH_FLEX_FLOW, SH_GAP,
     SH_GRID_COLUMN, SH_GRID_ROW, SH_GRID_AREA, SH_PLACE_ITEMS, SH_PLACE_SELF, SH_PLACE_CONTENT,
     SH_BORDER_RADIUS, SH_ANIMATION, SH_TRANSITION, SH_OUTLINE, SH_MASK, SH_MASK_POSITION,
@@ -4222,6 +4302,7 @@ static const struct { const char *name; Shorthand sh; bool modern; } kShorthands
     {"border-width", SH_BORDER_WIDTH, false}, {"border-style", SH_BORDER_STYLE, false},
     {"border-color", SH_BORDER_COLOR, false}, {"background", SH_BACKGROUND, false},
     {"background-position", SH_BACKGROUND_POSITION, false}, {"font", SH_FONT, false},
+    {"font-variant", SH_FONT_VARIANT, false},
     {"list-style", SH_LIST_STYLE, false}, {"text-decoration", SH_TEXT_DECORATION, false},
     {"overflow", SH_OVERFLOW, false}, {"inset", SH_INSET, false},
     {"flex", SH_FLEX, false}, {"flex-flow", SH_FLEX_FLOW, false}, {"gap", SH_GAP, false},
@@ -4304,8 +4385,10 @@ static int shorthand_longhands(Shorthand sh, garb_prop_t *out)
                                       GARB_BACKGROUND_POSITION_Y, GARB_BACKGROUND_SIZE,
                                       GARB_BACKGROUND_ATTACHMENT, GARB_BACKGROUND_ORIGIN,
                                       GARB_BACKGROUND_CLIP};
-    static const garb_prop_t kFont[] = {GARB_FONT_STYLE, GARB_FONT_VARIANT, GARB_FONT_WEIGHT,
-                                        GARB_FONT_SIZE, GARB_LINE_HEIGHT, GARB_FONT_FAMILY};
+    static const garb_prop_t kFont[] = {GARB_FONT_STYLE, GARB_FONT_VARIANT_CAPS, GARB_FONT_WEIGHT,
+                                        GARB_FONT_SIZE, GARB_LINE_HEIGHT, GARB_FONT_FAMILY,
+                                        GARB_FONT_VARIANT_LIGATURES, GARB_FONT_FEATURE_SETTINGS,
+                                        GARB_FONT_VARIATION_SETTINGS};
     static const garb_prop_t kList[] = {GARB_LIST_STYLE_TYPE, GARB_LIST_STYLE_POSITION,
                                         GARB_LIST_STYLE_IMAGE};
     int n = 0;
@@ -4329,7 +4412,11 @@ static int shorthand_longhands(Shorthand sh, garb_prop_t *out)
     case SH_BACKGROUND_POSITION: out[n++] = GARB_BACKGROUND_POSITION_X; out[n++] = GARB_BACKGROUND_POSITION_Y; break;
     case SH_MASK: for (int k = 0; k < M_N; k++) out[n++] = kMaskProps[k]; break;
     case SH_MASK_POSITION: out[n++] = GARB_MASK_POSITION_X; out[n++] = GARB_MASK_POSITION_Y; break;
-    case SH_FONT: for (int k = 0; k < 6; k++) out[n++] = kFont[k]; break;
+    case SH_FONT_VARIANT:
+        out[n++] = GARB_FONT_VARIANT_CAPS;
+        out[n++] = GARB_FONT_VARIANT_LIGATURES;
+        break;
+    case SH_FONT: for (size_t k = 0; k < sizeof(kFont)/sizeof(kFont[0]); k++) out[n++] = kFont[k]; break;
     case SH_LIST_STYLE: for (int k = 0; k < 3; k++) out[n++] = kList[k]; break;
     case SH_TEXT_DECORATION: out[n++] = GARB_TEXT_DECORATION_LINE; break;
     case SH_OVERFLOW: out[n++] = GARB_OVERFLOW_X; out[n++] = GARB_OVERFLOW_Y; break;
@@ -4765,6 +4852,36 @@ static bool shorthand(Sets *s, VCur *c, Shorthand sh)
         return true;
     }
     case SH_FONT: return font_shorthand(s, c);
+    case SH_FONT_VARIANT: {
+        garb_val_t caps = kw("normal"), ligatures = kw("normal");
+        const char *value = vc_keyword(c, kVariant);
+        if (!value)
+            return false;
+        if (!os64_streq(value, "normal")) {
+            bool small = os64_streq(value, "small-caps");
+            if (small)
+                caps = kw(value);
+            else
+                ligatures = kw(value);
+            if (!vc_done(c)) {
+                const char *other = vc_keyword(c, kVariant);
+                if (!other || !vc_done(c) || os64_streq(value, "none") ||
+                    os64_streq(other, "none") || os64_streq(other, "normal") ||
+                    small == os64_streq(other, "small-caps"))
+                    return false;
+                if (small)
+                    ligatures = kw(other);
+                else
+                    caps = kw(other);
+            }
+        }
+        if (!vc_done(c) || (!knows(s, GARB_FONT_VARIANT_LIGATURES) &&
+                            !os64_streq(ligatures.keyword, "normal")))
+            return false;
+        set(s, GARB_FONT_VARIANT_CAPS, &caps);
+        set(s, GARB_FONT_VARIANT_LIGATURES, &ligatures);
+        return true;
+    }
     case SH_BORDER_RADIUS: return radius_shorthand(s, c);
     case SH_LIST_STYLE: return list_style(s, c);
     case SH_TEXT_DECORATION: return text_decoration(s, c);
@@ -4954,6 +5071,7 @@ static const struct {
     {"grid-column-gap", "column-gap", true},
     {"grid-row-gap", "row-gap", true},
     {"-webkit-column-gap", "column-gap", true},
+    {"-webkit-font-feature-settings", "font-feature-settings", true},
     {"-webkit-opacity", "opacity", true},
     {"-webkit-border-after", "border-block-end", true},
     {"-webkit-border-after-color", "border-block-end-color", true},
@@ -5598,6 +5716,9 @@ static bool word_in(const char *s, size_t n, const char *const *table)
 static void string_val(Out *o, const garb_val_t *v)
 {
     switch (o->prop) {
+    case GARB_FONT_VARIATION_SETTINGS:
+        garb_out_string(&o->o, v->text, v->len);
+        return;
     case GARB_GRID_ROW_START: case GARB_GRID_ROW_END:
     case GARB_GRID_COLUMN_START: case GARB_GRID_COLUMN_END:
         if (v->len == 0 || ieq(v->text, v->len, "span") || ieq(v->text, v->len, "auto") ||
@@ -5791,6 +5912,9 @@ static bool shorthand_drops(Shorthand sh, bool modern_off)
 // drops more is refused before the writer is asked (garb_decl_splits).
 static bool written_longhand(garb_prop_t prop)
 {
+    // CSSOM serializes the ordered tag/value pairs even on a direct read.
+    if (prop == GARB_FONT_VARIATION_SETTINGS)
+        return true;
     garb_prop_t props[GARB_SETS_MAX];
     for (size_t k = 0; k < sizeof(kShorthands) / sizeof(kShorthands[0]); k++) {
         if (shorthand_drops(kShorthands[k].sh, false))

@@ -617,6 +617,13 @@ static void transition_life_cases(void)
     t.m.p.env.transitions_finish = false;
     expect_int("transitions: a zoom finishes it", trans_opacity(&t, "b"), 0);
     expect_int("transitions: a zoom leaves none live", trans_counts(&t).live, 0);
+    // Its end is the layout's time: a clock the page reads off its start is
+    // then at its duration.
+    flow_css_transition_t ended;
+    expect("transitions: one finished at once ends at the layout that finished it",
+           flow_timeline_transitions(t.m.tl) == 1 && flow_timeline_transition_at(t.m.tl, 0, &ended) &&
+               ended.state == FLOW_TRANSITION_FINISHED && ended.start_ms == 100 - 1000,
+           NULL);
     close_trans(&t);
     trans_ticks_stopped_cases();
 

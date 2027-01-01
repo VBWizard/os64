@@ -1368,7 +1368,8 @@ did not find on one of the platform's own objects: `navigator`, `screen`,
 `performance`, `history`, `location` and the document, and every
 constructor on `window` and its `prototype`, the objects there when the
 hook is installed (before a page runs, so the platform's and the
-language's, and none of the page's). The hook hears the interface's name
+language's, and none of the page's); and on a module's `import.meta`,
+heard as `import.meta`, whenever its module was compiled. The hook hears the interface's name
 (`Navigator`, the constructor's name on window), the member's, and
 whether the object was the constructor itself. An instance of a platform
 interface (an object whose immediate prototype is a watched prototype, a
@@ -1391,7 +1392,10 @@ The answer is unchanged, the hook must
 not enter JS, and it is heard only while the global-miss hook is set.
 libdom marks each watched object for the engine (libjs patch 0052) and
 keeps a table, sorted by address, of what each is heard as (`DCensus`,
-classic.c), holding only objects its own realm made; installing the hook
+classic.c), holding only objects its own realm made. An `import.meta` is
+in no table: libjs marks each, and libdom knows it as the one marked
+object of its realm with no entry and no prototype (`census_named`).
+Installing the hook
 again makes a new table, a departure's finish clears every hook and the
 table (`d_member_census_detach`), and the binding's end frees it. A framed
 window's `location` forwards its lookups to the object behind it, where
@@ -1442,7 +1446,7 @@ set, must not enter JS, and are cleared when the binding ends.
 
 `os64_dom_set_member_listed` tells an owner-thread hook each time a page's
 script lists the own names of `window` (heard as `Window`) or of an object
-the member census watches (named as its table names it, and whether it
+the member census watches (named as that census names it, and whether it
 is the constructor itself): `Object.keys` and its kin, `for-in`, a spread,
 `Object.assign`, `JSON.stringify`, and a serialization libdom makes with
 the language's JSON for a page's call (`Response.json(navigator)`), which
@@ -2962,12 +2966,16 @@ texts joined (`os64_dom_sheet_text` for an element's,
 cannot be made, never the text it had before, and each change touches
 the sheet's tree when a host reads it (a made document's is not
 touched). A `style`'s sheet is made again (the old object Detached:
-no `ownerNode`, its rules kept) when its text, `media`, `title` or `type`
-changes or it leaves its tree; a link's only when it leaves. The
+no `ownerNode`, its rules and disabled flag kept) when its text or `type`
+changes or it leaves its tree; a link's when its `disabled` is put on, its
+`href` or `type` takes another value, or it stops naming a sheet. The
 document's mutation listener does it, registered at the binding's first
 sheet object, so a page that never reads `sheet` pays nothing; it moves
 pointers alone. A linked sheet's rules throw SecurityError (libdom has
-none of its text).
+none of its text). A sheet's `disabled` is a flag beside its rules, which
+a `style`'s `disabled` reads and writes and the host asks for at each
+layout (`os64_dom_sheet_disabled`; SHEET_RULES.md § 8);
+`os64_dom_link_enabled` tells the host when to fetch a link's sheet again.
 
 **The validity row** (`validity.c`, naming ValidityState and oninvalid on
 window; MODERN_WEB.md § 0f's P4a). libpage judges a control

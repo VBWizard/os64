@@ -14,14 +14,16 @@ the property from an intention into a build failure.
 | | |
 |---|---|
 | `upstream/` | the pinned FreeType sources, imported whole per module |
-| `patches/` | upstream fixes backported onto the pin, applied in order |
+| `patches/` | upstream backports and local WOFF2 integration patches, applied in order |
 | `manifest.json` | provenance plus a digest for every imported file |
+| `brotli/` | pinned decoder, headers, licence and independent manifest |
+| `port/woff2.c` | worker bridge to the FreeType WOFF2 reader |
 | `port/backend.c` | the font operation table |
 | `port/geometry.c` | the geometry operation table, with opaque context/outline lifetimes |
 | `port/os64_ft*.h`, `port/ft2build.h` | which FreeType this is — options, modules, and the C library it may call |
 | `port/runtime.c`, `port/nonlocal.S` | the freestanding C runtime a leaf has to bring |
 | `port/ftsystem.c` | the refusal that replaces upstream's platform layer |
-| `fixtures/` | four licensed faces the tests measure against |
+| `fixtures/` | licensed faces and their WOFF2 derivatives |
 | `UPSTREAM_REVIEW.md` | the source audit: the pin, the fixes taken and left, the configuration's consequences |
 
 The interface is F0's, declared in
@@ -32,7 +34,10 @@ The interface is F0's, declared in
 its header is `userland/libos64/include/os64/geometry_backend.h` and its
 [contract and verification](../../docs/design/pending/SVG_GEOMETRY_BACKEND.md)
 cover caller-owned allocation, work limits, precision and cancellation.
-These two getters are the library's exports. The font table is unchanged.
+These two getters are the library's exports. The optional `unwrap_woff2` tail member takes a worker-owned engine.
+The caller's independent SFNT copy survives destruction of that engine.
+The optional `face_open_instance` operation opens a static or variable SFNT
+at immutable coordinates. Ordinary `face_open` accepts static faces.
 
 ## Building and checking it
 
@@ -108,6 +113,9 @@ set was chosen.
 ## Re-deriving the import
 
 ```sh
+python3 -I tools/import_brotli.py --verify
+# Download the release archive named by brotli/manifest.json, then run
+python3 -I tools/import_brotli.py --import /path/to/brotli-1.2.1.tar.gz
 tools/import_freetype.py --verify      # does upstream/ still match manifest.json?
 tools/import_freetype.py --import      # rebuild it from the pinned release archive
 ```
@@ -124,6 +132,9 @@ tools/import_freetype.py --import      # rebuild it from the pinned release arch
 - **A genuine upstream fix goes in `patches/`**, as upstream's own `.patch`
   with its commit SHA in the header, and gets a row in UPSTREAM_REVIEW.md
   saying why it is there.
+- **The local WOFF2 patch** has an os64 subject and an empty upstream
+  commit field. Keep it separate from upstream backports. Recheck allocator
+  routing, directory policy and stream lengths when updating FreeType.
 - **Adding a module means adding its whole source directory** to
   `tools/import_freetype.py` as well as its amalgamation to `sources.mk`. The
   two lists answer to each other; a mismatch is a link error rather than a

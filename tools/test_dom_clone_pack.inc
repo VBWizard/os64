@@ -1083,7 +1083,29 @@ static void dom_clone_pack_lane_cases(void)
               "clone pack lanes: an unpack from a link opens each lane");
         DClone *twice = d_clone_unpack(f.binding, ctx, two, sizeof(two) - 1, &source, &refusal);
         check(twice == NULL && refusal.rule == PR_LANE && refusal.at == 6 && os64_dom_lanes_live(f.binding, 1) == 2,
-              "clone pack lanes: a lane live already is refused, and the lanes before it end unsaid");
+              "clone pack lanes: a lane live already is refused");
+        static const uint8_t later[] = "OCP1\x02\x01" "\x02\x06\x00\x00\x00" "\x02\x02\x00\x00\x00" "\x00";
+        twice = d_clone_unpack(f.binding, ctx, later, sizeof(later) - 1, &source, &refusal);
+        check(twice == NULL && refusal.rule == PR_LANE && refusal.at == 11 && os64_dom_lanes_live(f.binding, 1) == 2 &&
+              os64_dom_lanes_owed(f.binding) == 0,
+              "clone pack lanes: one live already past a new one, the new one's lane ended unsaid");
+        /* A port is no buffer, so no view is over its slot. */
+        static const uint8_t over[] = "OCP1\x01\x02" "\x02\x06\x00\x00\x00" "\x17\x02\x00\x00" "\x10\x00";
+        DClone *viewed = d_clone_unpack(f.binding, ctx, over, sizeof(over) - 1, &source, &refusal);
+        check(viewed == NULL && refusal.rule == PR_CHILD && refusal.at == 15,
+              "clone pack lanes: a view over a port's slot is refused");
+        if (viewed != NULL) d_clone_free(JS_GetRuntime(ctx), viewed);
+        /* The lanes written are the ones reserved, whichever side's bit
+         * they have. */
+        const uint32_t reserved[2] = {3, 0x01020305};
+        size_t length = 0;
+        uint8_t *bytes = clone != NULL ? d_clone_pack(ctx, clone, reserved, &length) : NULL;
+        scanned = (PackLanes){0};
+        check(bytes != NULL &&
+              d_clone_pack_lanes(bytes, length, 1, pack_lane_keep, &scanned) == OS64_DOM_PACK_LANES_OK &&
+              scanned.count == 2 && scanned.lanes[0] == reserved[0] && scanned.lanes[1] == reserved[1],
+              "clone pack lanes: each port's slot holds the lane reserved for it");
+        if (bytes != NULL) d_clone_pack_free(bytes);
         if (clone != NULL) d_clone_free(JS_GetRuntime(ctx), clone);
         check(os64_dom_lanes_live(f.binding, 1) == 0 && os64_dom_lanes_owed(f.binding) == 2,
               "clone pack lanes: a record freed unread gives its ports up, each lane's close owed");

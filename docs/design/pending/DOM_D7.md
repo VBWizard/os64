@@ -578,9 +578,9 @@ record:
    from its first stop: at every stop and at `end`, the `link
    rel=stylesheet` and `style` elements the tree holds that the table does
    not are added in document order — a `style` parsed at once as
-   `sheets_start` parses it, a `link` sent as `sheet_fetch` sends it, with
-   the stream's serial, so `sheet_arrived` finds the stream's page as a
-   third home beside the coming page and the page on screen. Whether the
+   `sheets_start` parses it, a `link` sent as `sheet_fetch` sends it, its
+   entry one `sheet_arrived` finds in the stream's page as a third home
+   beside the coming page and the page on screen. Whether the
    new elements come from a model built on the partial tree or a walk of
    the tree since the last look is the builder's, measured on the saved
    Wikipedia page as item 3 says. At `stream_finish` the table MOVES to the

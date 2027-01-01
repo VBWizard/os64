@@ -18,7 +18,7 @@
 // inverted question mark (U+00BF) inks 8 pixels left of its origin, an
 // italic's bearing, so a case can see ink past an advance; its coverage
 // is all 0, since nothing here rasterises. Every scalar from U+0020 up is
-// present. A face is named by its one byte of "font file": S serif,
+// present. The single-byte fixture names are S serif,
 // A sans, M mono; bold and italic change nothing but the label.
 
 #include <stdbool.h>
@@ -37,6 +37,7 @@ struct os64_font_engine {
 struct os64_font_face {
     os64_font_engine_t *engine;
     uint8_t kind;
+    bool wide;
     uint32_t px;
 };
 
@@ -93,21 +94,56 @@ static os64_font_status_t engine_stats(os64_font_engine_t *e, os64_font_engine_s
     return OS64_FONT_OK;
 }
 
+// Synthetic static SFNT, latn default, liga: fi -> W. At 16px this
+// changes two 4px glyphs into a single 12px glyph.
+const uint8_t flow_test_ligatures[108] = {
+    0,1,0,0, 0,1,0,16,0,0,0,0, 'G','S','U','B',0,0,0,0, 0,0,0,28, 0,0,0,80,
+    0,1,0,0, 0,10,0,30,0,44,
+    0,1,'l','a','t','n',0,8, 0,4,0,0, 0,0,255,255,0,1,0,0,
+    0,1,'l','i','g','a',0,8, 0,0,0,1,0,0,
+    0,1,0,4, 0,4,0,0,0,1,0,8, 0,1,0,8,0,1,0,14,
+    0,1,0,1,0,'f', 0,1,0,4, 0,'W',0,2,0,'i'
+};
+
 static os64_font_status_t face_open(os64_font_engine_t *e, const uint8_t *bytes, size_t length,
                                     const os64_font_face_options_t *o, os64_font_face_t **out)
 {
     *out = NULL;
-    if (length != 1 || (bytes[0] != 'S' && bytes[0] != 'A' && bytes[0] != 'M'))
+    bool ligatures = length == sizeof(flow_test_ligatures) && !memcmp(bytes, flow_test_ligatures, length);
+    if (!ligatures && (length != 1 || (bytes[0] != 'S' && bytes[0] != 'A' && bytes[0] != 'M')))
         return OS64_FONT_UNSUPPORTED;
     os64_font_face_t *f = mem_alloc(e, sizeof(*f));
     if (f == NULL)
         return OS64_FONT_NO_MEMORY;
     f->engine = e;
-    f->kind = bytes[0];
+    f->wide = false;
+    f->kind = ligatures ? 'A' : bytes[0];
     f->px = o->pixel_height;
     e->faces++;
     *out = f;
     return OS64_FONT_OK;
+}
+
+// V is the layout fixture's two-axis web font. Its uppercase A grows
+// with weight. The other fixtures keep the static opener's metrics.
+static os64_font_status_t face_open_instance(os64_font_engine_t *e, const uint8_t *bytes, size_t length,
+    const os64_font_face_options_t *o, const os64_font_setting_t *settings, size_t n,
+    os64_font_instance_t *instance, os64_font_face_t **out)
+{
+    *instance = (os64_font_instance_t){0};
+    if (length != 1 || bytes[0] != 'V')
+        return face_open(e, bytes, length, o, out);
+    instance->count = 2;
+    instance->axes[0] = (os64_font_axis_t){0x77676874,100<<16,400<<16,900<<16,400<<16,0};
+    instance->axes[1] = (os64_font_axis_t){0x4c494654,-65536,0,65536,0,0};
+    for (size_t i = 0; i < n; i++)
+        for (uint32_t j = 0; j < instance->count; j++)
+            if (settings[i].tag == instance->axes[j].tag)
+                instance->axes[j].value = settings[i].value;
+    os64_font_status_t st = face_open(e, (const uint8_t *)"A", 1, o, out);
+    if (st == OS64_FONT_OK)
+        (*out)->wide = instance->axes[0].value >= 600 * 65536;
+    return st;
 }
 
 static void face_close(os64_font_face_t *f)
@@ -174,7 +210,7 @@ static os64_font_status_t render(os64_font_face_t *f, uint32_t index, os64_font_
     if (g == NULL)
         return OS64_FONT_NO_MEMORY;
     g->engine = f->engine;
-    g->advance = advance(f, index);
+    g->advance = advance(f, f->wide && index == 'A' ? 'W' : index);
     g->px = f->px;
     g->overhangs = index == 0xBF;
     f->engine->glyphs++;
@@ -215,6 +251,7 @@ static const os64_font_backend_t s_backend = {
     .engine_destroy = engine_destroy,
     .engine_stats = engine_stats,
     .face_open = face_open,
+    .face_open_instance = face_open_instance,
     .face_close = face_close,
     .face_info = face_info,
     .lookup = lookup,

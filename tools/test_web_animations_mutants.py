@@ -193,8 +193,14 @@ mutants = [
      '                if (garb_decl_is_custom(&p->items[j].decl)) {\n                    accepted[this_piece] = true;',
      '                if (garb_decl_is_custom(&p->items[j].decl)) {', [DOM]),
     ('update-timing-not-atomic', WA_C,
-     '        JS_FreeValue(ctx, v);\n        if (r < 0) {\n            js_free(ctx, ns.id);\n            return -1;\n        }',
-     '        JS_FreeValue(ctx, v);\n        if (r == 0) *t = nt;\n        if (r < 0) {\n            js_free(ctx, ns.id);\n            return -1;\n        }', [DOM]),
+     '        if (timing_of(ctx, arg, &timing, &spec, WA_TIMING_UPDATE) < 0) return JS_EXCEPTION;\n',
+     '        int refused = timing_of(ctx, arg, &timing, &spec, WA_TIMING_UPDATE);\n'
+     '        if (refused < 0) {\n'
+     '            JSValue delay = JS_GetPropertyStr(ctx, arg, "delay");\n'
+     '            if (e->data != NULL) (void)JS_ToFloat64(ctx, &e->data->fx.timing.delay_ms, delay);\n'
+     '            JS_FreeValue(ctx, delay);\n'
+     '            return JS_EXCEPTION;\n'
+     '        }\n', [DOM]),
     ('fill-auto-forgotten', WA_C, '                    ns.fill_auto = w == 4;', '                    ns.fill_auto = false;', [DOM]),
     ('number-duration-still-auto', WA_C,
      '        t->duration_ms = d;\n        spec->duration_auto = false;', '        t->duration_ms = d;', [DOM]),

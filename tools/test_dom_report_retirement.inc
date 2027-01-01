@@ -151,7 +151,7 @@ static void dom_report_retirement_cases(void)
             } else if (mode == RR_MODULE_RESOLVE || mode == RR_MODULE_SOURCE) {
                 realm_script(realms[1], "globalThis.sideEffect=0;globalThis.loaded=0;",
                              "report retirement: module effects ledger");
-                os64_js_module_loader_t loader = {&p[1], retiring_module_resolve, retiring_module_source, NULL};
+                os64_js_module_loader_t loader = {&p[1], retiring_module_resolve, retiring_module_source, NULL, NULL};
                 check(os64_js_realm_set_module_loader(realms[1], OS64_JS_ABI_ID, &loader, &out) == OS64_JS_OK,
                       "report retirement: native module provider installed");
                 os64_js_module_t *dep = NULL, *entry = NULL;
@@ -219,6 +219,15 @@ static void dom_report_retirement_cases(void)
                 check(os64_dom_take_report(p[0].binding, &out) && out.status == OS64_JS_EXCEPTION &&
                       !os64_dom_take_report(p[1].binding, &out),
                       "report retirement: report debt belongs to callable binding");
+                /* Code a script evals has no name, so an error made in it is
+                 * the script's: another window asked to report one says that
+                 * script's address, in its own numbers, and not its page's. */
+                if (mode == RR_CALLBACK_LIVE)
+                    realm_script(realms[0],
+                        "B.errors=[];(0,eval)(\"B.reportError(new Error('evalled'))\");"
+                        "assert(B.errors.length===1&&B.errors[0][0]==='evalled');"
+                        "assert(B.errors[0][1]==='https://reports.example/live.js');",
+                        own_name);
             }
             realm_script(realms[0], "errors=[];reportError(new Error('sibling'));assert(errors.length===1);",
                          "report retirement: sibling reporting remains live");

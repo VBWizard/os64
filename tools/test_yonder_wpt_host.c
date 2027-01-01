@@ -1090,6 +1090,7 @@ static bool wpt_turns(void) {
         more=coming_turn() || more;
         if (s_web_audio) more=media_turn() || more;
         more=script_turn() || more;
+        sheets_settle();
         more=bodies_turn() || more;
         motion_tick();
         /* The rendering step's intersection observations, where the window

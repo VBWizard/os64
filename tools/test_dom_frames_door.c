@@ -6245,7 +6245,7 @@ static void door_sandbox_door_cases(door_settled_fn settled, door_cut_fn cut, do
     /* A script a verb connects: started, never offered. */
     const char *insert =
         "const d=document.getElementById('%s').contentDocument;"
-        "const s=d.createElement('script');s.textContent='globalThis.inserted=1';d.body.appendChild(s);";
+        "const s=d.createElement('script');s.id='put';s.textContent='globalThis.inserted=1';d.body.appendChild(s);";
     char script[512];
     snprintf(script, sizeof(script), insert, "one");
     door_run(page.realm, script, "frames door sandbox doors: the parent inserts a script in the sandboxed child");
@@ -6255,6 +6255,13 @@ static void door_sandbox_door_cases(door_settled_fn settled, door_cut_fn cut, do
     door_run(sandboxed.realm, "assert(typeof inserted==='undefined','not run');",
         "frames door sandbox doors: the sandboxed child ran nothing");
     door_run(free_child.realm, "assert(inserted===1,'run');", "frames door sandbox doors: the free child ran it");
+    /* The refused one is started all the same: moved into the free child it
+     * is not offered there either. */
+    door_run(page.realm,
+        "const s=document.getElementById('one').contentDocument.getElementById('put');assert(s!==null,'found');"
+        "document.getElementById('two').contentDocument.head.appendChild(s);",
+        "frames door sandbox doors: the refused script is moved into the free child");
+    door_check(open.offered == 1, "frames door sandbox doors: ... and is not offered there, being started");
 
     /* Handler attributes read as none and never run; a function the parent
      * sets runs. */
@@ -6614,8 +6621,12 @@ static void door_birth_cases(door_settled_fn settled, door_cut_fn cut, door_cut_
     if (door_birth_open(&page, &r, true, parsed, "frames door births, parsed then addressed: the page")) {
         door_run(page.realm, "globalThis.heard=[];document.getElementById('p2').src='https://a.test/y';",
             "frames door births, parsed then addressed: p2 given an address");
+        const os64_html_node_t *p2 = door_find(page.document->document, "p2");
+        door_check(p2 != NULL && os64_html_iframe_born(p2), "frames door births, parsed then addressed: p2 is born still");
         door_check(os64_dom_births(page.binding, &out) && out.status == OS64_JS_OK,
             "frames door births, parsed then addressed: the host's turn dispatched");
+        door_check(p2 != NULL && !os64_html_iframe_born(p2) && !os64_html_iframe_birth_loaded(p2),
+            "frames door births, parsed then addressed: the turn judges p2 as it stands, born no more");
         door_run(page.realm, "assert(log.join()==='p1','heard '+log);document.getElementById('p2').removeAttribute('src');",
             "frames door births, parsed then addressed: p2 unheard, then its address removed");
         door_check(!os64_dom_births(page.binding, &out), "frames door births, parsed then addressed: no later turn finds p2");

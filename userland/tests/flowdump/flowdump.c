@@ -54,10 +54,11 @@ static os64_font_family_cache_t *s_families;
 // yonder's callback, the same way: the list is borrowed until the next
 // call, the metrics are the primary face's with a line at least its ascent
 // and descent tall.
-static os64_font_status_t fonts(void *ctx, const flow_family_list_t *families, bool bold,
+static os64_font_status_t fonts(void *ctx, const flow_family_list_t *families, flow_font_request_t request,
                                 bool italic, uint32_t px, os64_text_font_t *const **list,
                                 size_t *count, os64_font_face_info_t *primary)
 {
+    bool bold = request.weight >= 600 * 65536;
     (void)ctx;
     os64_font_family_list_t asked = {
         .names = (const os64_font_family_name_t *)families->names,

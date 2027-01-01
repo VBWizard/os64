@@ -86,7 +86,7 @@ typedef struct {
 typedef enum {
     YONDER_LT_WAIT,         // asleep, waiting for the next event
     YONDER_LT_INPUT,        // the dispatcher's turn: input and window events, the handlers they run
-    YONDER_LT_RELAYOUT,     // a layout the window owed (a resize, a zoom)
+    YONDER_LT_RELAYOUT,     // a layout the window owed (a resize, a zoom), or the page owed the sheets that came
     YONDER_LT_STREAM,       // stream_turn: a slice of the arriving page's parse, or one of its scripts
     YONDER_LT_COMING,       // coming_turn: a page waiting for its sheets, its scripts and timers
     YONDER_LT_SCRIPTS,      // script_turn: the shown page's tasks, timers and frames

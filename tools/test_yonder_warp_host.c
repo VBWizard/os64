@@ -622,8 +622,13 @@ int main(void)
         group_make(&g, 5, 4, 0);
         uint32_t *d = backdrop(12, 10), *was = malloc(12 * 10 * 4), *mask = malloc(5 * 4 * 4);
         memcpy(was, d, 12 * 10 * 4);
-        for (int32_t k = 0; k < 5 * 4; k++)
+        // Opaque all over, so a pixel laid past any side of the clip shows.
+        for (int32_t k = 0; k < 5 * 4; k++) {
             mask[k] = 0xffffffffu;
+            g.content[k] |= 0xff000000u;
+            g.black[k] = over(g.content[k], 0);
+            g.white[k] = over(g.content[k], 0xffffffu);
+        }
         yonder_sheets_t s = {g.black, g.white, 5, 4};
         int ok = yonder_warp_masked(d, 12, (os64_gui_rect_t){4, 3, 3, 2}, &s, mask, 3, 2);
         for (int32_t y = 0; y < 10; y++)

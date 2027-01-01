@@ -2156,8 +2156,14 @@ static void copy_prop(garb_prop_t p, flow_style_t *d, const flow_style_t *s)
     case GARB_OVERFLOW_X: d->overflow_x = s->overflow_x; break;
     case GARB_OVERFLOW_Y: d->overflow_y = s->overflow_y; break;
     case GARB_FONT_FAMILY: d->family = s->family; break;
+    case GARB_FONT_VARIANT_LIGATURES: d->ligatures = s->ligatures; break;
+    case GARB_FONT_VARIATION_SETTINGS:
+        d->variations = s->variations;
+        d->nvariations = s->nvariations;
+        break;
+    case GARB_FONT_FEATURE_SETTINGS: d->features = s->features; d->nfeatures = s->nfeatures; break;
     case GARB_FONT_SIZE: d->font_size = s->font_size; break;
-    case GARB_FONT_WEIGHT: d->font_weight = s->font_weight; break;
+    case GARB_FONT_WEIGHT: d->font_weight = s->font_weight; d->web_weight = s->web_weight; break;
     case GARB_FONT_STYLE: d->font_style = s->font_style; break;
     case GARB_TEXT_ALIGN: d->text_align = s->text_align; break;
     case GARB_VERTICAL_ALIGN: d->vertical_align = s->vertical_align; break;
@@ -2455,6 +2461,12 @@ static bool same_value(garb_prop_t p, const flow_style_t *a, const flow_style_t 
 {
     switch (p) {
     case GARB_FONT_FAMILY: return families_same(&a->family, &b->family);
+    case GARB_FONT_VARIATION_SETTINGS:
+        return a->nvariations == b->nvariations &&
+               (!a->nvariations || !os64_memcmp(a->variations, b->variations, a->nvariations * sizeof(*a->variations)));
+    case GARB_FONT_FEATURE_SETTINGS:
+        return a->nfeatures == b->nfeatures &&
+               (!a->nfeatures || !os64_memcmp(a->features, b->features, a->nfeatures * sizeof(*a->features)));
     case GARB_TRANSFORM:
         if (a->ntransform != b->ntransform)
             return false;
@@ -2610,8 +2622,8 @@ static bool mix_prop(garb_prop_t p, const flow_style_t *a, const flow_style_t *b
         return true;
     case GARB_FONT_WEIGHT:
         // A number from 1 to 1000 (Fonts 4 § 2.2).
-        d->font_weight = (uint16_t)round_i32(fmin(fmax(lerp(a->font_weight, b->font_weight,
-                                                            t), 1), 1000));
+        d->font_weight = fmin(fmax(lerp(a->font_weight, b->font_weight, t), 1), 1000);
+        d->web_weight = fmin(fmax((t < 0.5 ? a : b)->web_weight, 1), 1000);
         return true;
     case GARB_LINE_HEIGHT:
         if (a->line_height.kind != b->line_height.kind ||
@@ -3006,7 +3018,8 @@ static bool add_prop(garb_prop_t p, const flow_style_t *u, const flow_style_t *v
     // A number past its range is kept past it here: the interval mixes the
     // values met, and the mix holds the result to the range.
     case GARB_FONT_WEIGHT:
-        d->font_weight = (uint16_t)(u->font_weight + v->font_weight > 65535 ? 65535 : u->font_weight + v->font_weight);
+        d->font_weight = u->font_weight + v->font_weight;
+        d->web_weight = u->web_weight + v->web_weight;
         return true;
     case GARB_LETTER_SPACING: d->letter_spacing = add_i32(u->letter_spacing, v->letter_spacing); return true;
     case GARB_OUTLINE_WIDTH: d->outline_width = add_i32(u->outline_width, v->outline_width); return true;

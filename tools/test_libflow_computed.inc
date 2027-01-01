@@ -5,7 +5,9 @@
 
 static const char kComputedPage[] =
     "<!doctype html><style>"
-    "body{margin:0}"
+    "body{margin:0;font-variant-ligatures:none;font-weight:410.5;"
+    "--axis:calc(4 - 5.5);font-variation-settings:'wght' 4,'Xtra' var(--axis),'wght' 720.5,'WGHT' 1;"
+    "font-feature-settings:'liga' off,'ABcd' 7,'rlig' on}"
     "#box{width:200px;height:50px;padding:10px 5%;margin:4px auto;border:2px solid rgb(10,20,30);"
     "color:rgba(255,0,0,0.5);background-color:#00ff00;font-size:20px}"
     "#hidden{display:none;color:blue;font-size:20px}"
@@ -109,8 +111,14 @@ static void computed_cases(void)
     computed_is(c, "computed: background-attachment scroll", GARB_BACKGROUND_ATTACHMENT, "scroll");
     computed_is(c, "computed: max-width none", GARB_MAX_WIDTH, "none");
     computed_is(c, "computed: min-width auto", GARB_MIN_WIDTH, "auto");
-    computed_is(c, "computed: font-variant, which libflow does not model, is its initial value",
-                GARB_FONT_VARIANT, "normal");
+    computed_is(c, "computed: inherited ligatures", GARB_FONT_VARIANT_LIGATURES, "none");
+    computed_is(c, "computed: inherited fractional weight", GARB_FONT_WEIGHT, "410.5");
+    computed_is(c, "computed: inherited sorted axes", GARB_FONT_VARIATION_SETTINGS,
+                "\"WGHT\" 1, \"Xtra\" -1.5, \"wght\" 720.5");
+    computed_is(c, "computed: preserve ordered tags", GARB_FONT_FEATURE_SETTINGS,
+                "\"liga\" 0, \"ABcd\" 7, \"rlig\"");
+    computed_is(c, "computed: caps default",
+                GARB_FONT_VARIANT_CAPS, "normal");
     computed_is(c, "computed: a property past the table is nothing", GARB_NPROPS, "");
     computed_is(c, "computed: nor before it", -1, "");
     flow_computed_free(c);
@@ -394,7 +402,7 @@ static void computed_round1_cases(void)
     };
     for (size_t i = 0; i < sizeof(kVariant) / sizeof(kVariant[0]); i++) {
         c = flow_computed_new(tree, &p.env, computed_find(root, kVariant[i].id), NULL);
-        computed_is(c, kVariant[i].what, GARB_FONT_VARIANT, kVariant[i].want);
+        computed_is(c, kVariant[i].what, GARB_FONT_VARIANT_CAPS, kVariant[i].want);
         flow_computed_free(c);
     }
     c = flow_computed_new(tree, &p.env, computed_find(root, "ii"), NULL);

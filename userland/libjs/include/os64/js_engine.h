@@ -366,13 +366,20 @@ typedef struct os64_js_module os64_js_module_t;
  *     script named `base`: whether that script has no address of its own to
  *     resolve against (another site's, fetched without its leave), which
  *     the words of the throw say.
+ *   meta: what import.meta.resolve(`specifier`) answers in the module named
+ *     `base`, os64_malloc'd, or NULL when it names nothing (the call throws
+ *     a TypeError), with the TypeError's message in *why, os64_malloc'd, or
+ *     *why left NULL for libjs's own. It is no import: nothing is loaded.
+ *     A NUL in the page's specifier is C0 80 in this one.
  * A NULL loader, or a NULL `resolve` or `source`, throws for every import
- * it would answer; a NULL `baseless` is a script with an address. */
+ * it would answer, as a NULL `meta` does for every call; a NULL `baseless`
+ * is a script with an address. */
 typedef struct {
     void *opaque;
     char *(*resolve)(void *opaque, const char *base, const char *specifier);
     bool (*source)(void *opaque, const char *name, const char **bytes, size_t *length);
     bool (*baseless)(void *opaque, const char *base);
+    char *(*meta)(void *opaque, const char *base, const char *specifier, char **why);
 } os64_js_module_loader_t;
 /* The import() a loader is being asked for: `call`, its place among the
  * runtime's import() calls, from 1 (0: the ask is a module's run, or none
@@ -388,18 +395,27 @@ typedef struct {
 void os64_js_realm_import_call(const os64_js_realm_t *realm, os64_js_import_call_t *call);
 /* THE WORDS OF AN ERROR (runtime/words.inc), one place for what libjs and
  * its hosts say in them: the format for `which` under `context`'s error
- * dialect, a page's agent's choice, taking one string:
+ * dialect, a page's agent's choice, taking one string unless said:
  *   IMPORT_FETCH: the address an import() named, its module or one of its
  *     imports not to be had.
  *   IMPORT_SPECIFIER, STATIC_SPECIFIER: a specifier that names nothing, an
  *     import()'s and an import statement's.
  *   IMPORT_NO_BASE: an import()'s relative specifier in a `baseless` script.
+ *   META_SPECIFIER: an import.meta.resolve's specifier that names nothing.
+ *   META_BASE: one that is relative, where the module's address is no base.
+ *   META_NULL, META_BACKTRACK: one an import map's rule blocks, being null
+ *     or by leading out of its own address. Three strings: the specifier,
+ *     the specifier as the map was asked for it, and the rule's key.
  * The errors are TypeErrors. */
 typedef enum {
     OS64_JS_WORDS_IMPORT_FETCH,
     OS64_JS_WORDS_IMPORT_SPECIFIER,
     OS64_JS_WORDS_STATIC_SPECIFIER,
     OS64_JS_WORDS_IMPORT_NO_BASE,
+    OS64_JS_WORDS_META_SPECIFIER,
+    OS64_JS_WORDS_META_BASE,
+    OS64_JS_WORDS_META_NULL,
+    OS64_JS_WORDS_META_BACKTRACK,
     OS64_JS_WORDS
 } os64_js_words_t;
 const char *os64_js_words(JSContext *context, os64_js_words_t which);

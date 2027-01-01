@@ -44,7 +44,7 @@ typedef enum {
     GARB_BORDER_TOP_COLOR, GARB_BORDER_RIGHT_COLOR, GARB_BORDER_BOTTOM_COLOR, GARB_BORDER_LEFT_COLOR,
     GARB_WIDTH, GARB_HEIGHT, GARB_MIN_WIDTH, GARB_MAX_WIDTH, GARB_MIN_HEIGHT, GARB_MAX_HEIGHT,
     GARB_BOX_SIZING,
-    GARB_FONT_FAMILY, GARB_FONT_SIZE, GARB_FONT_WEIGHT, GARB_FONT_STYLE, GARB_FONT_VARIANT,
+    GARB_FONT_FAMILY, GARB_FONT_SIZE, GARB_FONT_WEIGHT, GARB_FONT_STYLE, GARB_FONT_VARIANT_CAPS,
     GARB_LINE_HEIGHT,
     GARB_TEXT_ALIGN, GARB_VERTICAL_ALIGN, GARB_WHITE_SPACE, GARB_TEXT_DECORATION_LINE,
     GARB_TEXT_INDENT, GARB_TEXT_TRANSFORM,
@@ -225,8 +225,19 @@ typedef enum {
     // and the one an inline aligns to its parent's (not inherited). The
     // last two take Chrome 159's words, `auto` the initial of both.
     GARB_TEXT_ANCHOR, GARB_DOMINANT_BASELINE, GARB_ALIGNMENT_BASELINE,
+    // CSS Fonts 4. Ligature keywords and two ordered lists of tag/value
+    // pairs. Feature switches are integers, axis coordinates are numbers.
+    GARB_FONT_VARIANT_LIGATURES, GARB_FONT_FEATURE_SETTINGS, GARB_FONT_VARIATION_SETTINGS,
     GARB_NPROPS
 } garb_prop_t;
+
+// Yonder's list limit applies before duplicate tags are removed.
+#define GARB_VARIATIONS_MAX 32
+typedef struct {
+    double value;
+    char tag[4];
+    uint32_t reserved;
+} garb_variation_t;
 
 // The longhand's name, and whether it is inherited by default.
 const char *garb_prop_name(garb_prop_t prop);
@@ -490,7 +501,7 @@ size_t garb_val_dump(const garb_val_t *v, char *out, size_t cap);
 // name (no reading makes one), and any value of a longhand that only a
 // shorthand garb_decl_splits refuses for a reading that knows every
 // property sets (font's, text-decoration's, and every longhand no
-// shorthand sets), which `test_garb_host.sh --val-write` does not prove.
+// shorthand sets, except font-variation-settings), which `test_garb_host.sh --val-write` does not prove.
 // A CSS-wide keyword is written for every
 // longhand. Numbers come back with the fewest digits that read back
 // exactly, a colour as the keyword it was written as or else as rgb(),

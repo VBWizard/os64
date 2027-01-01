@@ -202,6 +202,8 @@ struct yonder_scripts {
     uint32_t inline_count;          // names an inline script: #inline-<n>
     uint32_t address_count;         // names a link's script: javascript:#inline-<n>
     uint32_t async_runs;            // MODE_ASYNC items run or failed (yonder_scripts_async_runs)
+    uint32_t async_last;            // the last of them done before `load` began, its index + 1; 0 for none
+    uint64_t async_last_us;         // when, on `timing`'s clock
     uint64_t tasks;
     // The blocking script is running: its document.write reaches the
     // parser. `written` is what the last task handed over, for the audit.
@@ -4183,6 +4185,11 @@ static bool run_item(yonder_scripts_t *s, uint32_t index, os64_js_outcome_t *out
     }
 over:
     s->running = running;
+    if (s->items[index].mode == MODE_ASYNC && s->timing.at[OS64_DOM_TIMING_LOAD_START] == OS64_DOM_TIMING_NOT_YET) {
+        uint64_t now = yonder_now_us();
+        s->async_last = index + 1;
+        s->async_last_us = now > s->timing.origin_us ? now - s->timing.origin_us : 0;
+    }
     (void)destructive_end(s, holds);
     if (!s->dead)
         release_item(s, &s->items[index]);
@@ -4269,6 +4276,32 @@ load_script_t yonder_scripts_async(const yonder_scripts_t *s)
 uint32_t yonder_scripts_async_runs(const yonder_scripts_t *s)
 {
     return s != NULL ? s->async_runs : 0;
+}
+
+const char *yonder_scripts_async_waits(const yonder_scripts_t *s, uint32_t *count, bool *out)
+{
+    const char *name = NULL;
+    *count = 0;
+    *out = false;
+    for (uint32_t i = 0; s != NULL && !s->dead && i < s->count; i++) {
+        const Item *it = &s->items[i];
+        if (it->mode != MODE_ASYNC || it->state == STATE_DONE || (int32_t)i == s->running)
+            continue;
+        ++*count;
+        bool fetching = it->state == STATE_FETCHING;
+        if (name == NULL || (fetching && !*out))
+            name = it->name;
+        *out = *out || fetching;
+    }
+    return name;
+}
+
+const char *yonder_scripts_async_last(const yonder_scripts_t *s, uint64_t *at_us)
+{
+    if (s == NULL || s->async_last == 0)
+        return NULL;
+    *at_us = s->async_last_us;
+    return s->items[s->async_last - 1].name;
 }
 
 bool yonder_scripts_pending(const yonder_scripts_t *s)
@@ -5884,6 +5917,16 @@ bool yonder_scripts_sheet_text(const yonder_scripts_t *s, const os64_html_node_t
                                os64_dom_adopted_sheet_t *out)
 {
     return s != NULL && s->dom != NULL && os64_dom_sheet_text(s->dom, node, out);
+}
+
+bool yonder_scripts_sheet_disabled(const yonder_scripts_t *s, const os64_html_node_t *node)
+{
+    return s != NULL && s->dom != NULL && os64_dom_sheet_disabled(s->dom, node);
+}
+
+uint64_t yonder_scripts_link_enabled(const yonder_scripts_t *s, const os64_html_node_t *link)
+{
+    return s != NULL && s->dom != NULL ? os64_dom_link_enabled(s->dom, link) : 0;
 }
 
 uint64_t yonder_scripts_storage_due(const yonder_scripts_t *s)

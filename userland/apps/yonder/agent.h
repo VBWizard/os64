@@ -43,8 +43,13 @@ bool yonder_agent_valid(const char *agent);
 // The preset `agent` is, or NULL for one that was typed.
 const char *yonder_agent_name(const char *agent);
 
-// `agent` as yonder spells it today: a preset's string from an earlier
-// yonder (a saved default) becomes that preset's current one, its lines
+// What a person's text means as an agent: a preset's name, spelled exactly
+// as the Settings window spells it, is that preset's string; any other text
+// is an agent typed out, and comes back as it is.
+const char *yonder_agent_named(const char *text);
+
+// A saved default as yonder spells it today: a preset's name, or its string
+// from an earlier yonder, becomes that preset's current string, its lines
 // with it; anything else comes back as it is.
 const char *yonder_agent_current(const char *agent);
 

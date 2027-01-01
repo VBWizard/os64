@@ -214,13 +214,13 @@ USERLAND_TESTBINS := $(addprefix userland/bin/tests/,$(USERLAND_TESTS))
 # dependencies. The set goes on both volumes that currently carry /bin — the
 # ext2 root and the FAT lifeboat — with independent copies so damage to one
 # volume does not also eat the repair environment's libraries.
-USERLAND_LIBS := userland/bin/libos64.so userland/bin/libgzip.so userland/bin/libpng.so userland/bin/libtls.so userland/bin/libjpeg.so userland/bin/libwebp.so userland/bin/libimage.so userland/bin/libfetch.so userland/bin/libhtml.so userland/bin/libpage.so userland/bin/libflow.so userland/bin/libway.so userland/bin/libgarb.so userland/bin/libfreetype.so userland/bin/libmath.so userland/bin/libsound.so userland/bin/libav.so userland/bin/libmedia.so userland/bin/libjs.so userland/bin/libdom.so userland/bin/libxml.so userland/bin/libsvg.so userland/bin/libdraw2d.so userland/bin/libcanvas.so
+USERLAND_LIBS := userland/bin/libos64.so userland/bin/libgzip.so userland/bin/libpng.so userland/bin/libtls.so userland/bin/libjpeg.so userland/bin/libwebp.so userland/bin/libimage.so userland/bin/libfetch.so userland/bin/libhtml.so userland/bin/libpage.so userland/bin/libflow.so userland/bin/libway.so userland/bin/libgarb.so userland/bin/libfreetype.so userland/bin/libmath.so userland/bin/libsound.so userland/bin/libav.so userland/bin/libmedia.so userland/bin/libjs.so userland/bin/libdom.so userland/bin/libxml.so userland/bin/libsvg.so userland/bin/libdraw2d.so userland/bin/libcanvas.so userland/bin/libsqlite3.so
 # The engine's pinned notice travels with both image copies of libjs.
 QUICKJS_LICENSE := userland/libjs/upstream/LICENSE
 
-# The font fixtures /tests/fonttest reads: two TrueType faces and two
-# OpenType/CFF ones, with their licences beside them. They land in /tests
-# as test inputs. The product selection ships the complete DejaVu serif,
+# The font tests use four licensed static faces in /tests/fonts.
+# texttest shares the generated two-axis WOFF2 with the pages below.
+# The product selection ships the complete DejaVu serif,
 # sans and mono families as independent copies in /etc/fonts.
 # userland/libfreetype/fixtures/FIXTURES.md records where each file came
 # from, its digest, and what licence it travels under.
@@ -242,12 +242,17 @@ FONT_PRODUCT       := $(addprefix $(FONT_FIXTURE_DIR)/,DejaVuSerif.ttf DejaVuSer
 # machine with no network. Where each page came from is in
 # tools/html_corpus/SOURCES.json, which ships beside them. tools/pages holds
 # pages written here to show a feature beside Chrome (each says what to look
-# for), with the pictures, sounds, videos and scripts they name, and a .txt
+# for), with the pictures, sounds, videos, scripts and style sheets they name, and a .txt
 # beside any of those whose licence asks for its attribution to travel with it.
 PAGE_FIXTURES := $(wildcard tools/html_corpus/*.html tools/garb_corpus/*.css tools/garb_corpus/*.html \
                             tools/pages/*.html tools/pages/*.gif tools/pages/*.png tools/pages/*.webp tools/pages/*.jpg tools/pages/*.svg \
                             tools/pages/*.mp3 tools/pages/*.wav tools/pages/*.mp4 tools/pages/*.json tools/pages/*.txt \
-                            tools/pages/*.js)
+                            tools/pages/*.js tools/pages/*.css)
+
+# os64serve lists a flat pages lot. Keep the gallery URLs relative to
+# the documents and stage the same fixture bytes for disk and wire.
+VARIABLE_PAGE_FONTS := switch.ttf switch.woff switch.woff2
+PAGE_FIXTURES += $(addprefix $(FONT_FIXTURE_DIR)/,$(VARIABLE_PAGE_FONTS))
 
 # The same fixtures for the wire, staged alone: os64serve serves a directory
 # whole, and tools/html_corpus also holds the host harness's expected dumps,
@@ -263,6 +268,8 @@ $(PAGES_STAGE)/%: tools/html_corpus/%
 $(PAGES_STAGE)/%: tools/garb_corpus/%
 	@mkdir -p $(PAGES_STAGE) && cp $< $@
 $(PAGES_STAGE)/%: tools/pages/%
+	@mkdir -p $(PAGES_STAGE) && cp $< $@
+$(addprefix $(PAGES_STAGE)/,$(VARIABLE_PAGE_FONTS)): $(PAGES_STAGE)/%: $(FONT_FIXTURE_DIR)/%
 	@mkdir -p $(PAGES_STAGE) && cp $< $@
 .PHONY: stage-pages
 stage-pages: $(PAGES_STAGED)
@@ -564,7 +571,7 @@ SYSTEM_CONFIG := $(addprefix etc/,husk.rc logd.conf os64get.conf hosts crontab \
                  mouse.conf icons.conf roam.conf file-associations.conf bootenv.conf \
                  sshd.conf vncd.conf fonts.conf porter.conf)
 BOOT_MODULES := $(wildcard external/*)
-SYSTEM_LICENSES := $(foreach n,libjpeg-turbo libwebp libpage-numeric freetype unicode \
+SYSTEM_LICENSES := $(foreach n,libjpeg-turbo libwebp libpage-numeric freetype brotli unicode \
                      libmath speexdsp ffmpeg big-buck-bunny android-sbc public-suffix-list v8,$(n).txt:license/$(n)-LICENSE) \
                    intel-bluetooth.txt:$(BT_FIRMWARE_LICENSE) intel-wifi.txt:$(WIFI_FIRMWARE_LICENSE) \
                    quickjs.txt:$(QUICKJS_LICENSE) \

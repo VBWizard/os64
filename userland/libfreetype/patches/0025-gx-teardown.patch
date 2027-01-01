@@ -1,0 +1,17 @@
+From a69e39ad9ed44818ca316683f6984d25b2a7492b Mon Sep 17 00:00:00 2001
+Subject: [PATCH excerpt] Use the blend axis count in tt_done_blend
+
+Teardown hunk from a69e39a. No VARC support.
+
+--- a/src/truetype/ttgxvar.c
++++ b/src/truetype/ttgxvar.c
+@@ -5007,8 +5107,7 @@
+       FT_UInt  i, num_axes;
+ 
+ 
+-      /* blend->num_axis might not be set up yet */
+-      num_axes = blend->mmvar->num_axis;
++      num_axes = blend->num_axis;
+ 
+       FT_FREE( blend->coords );
+       FT_FREE( blend->normalizedcoords );

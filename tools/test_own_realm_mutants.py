@@ -142,7 +142,10 @@ mutants = [
     # The two the other suites hold: the refusal of a cross-origin receiver
     # and the parent's matchMedia through a frame's window.
     ('authority-refusal-runs-in-the-caller', CORE, METHOD_OWN, METHOD_PLAIN, AUTHORITY),
-    ('geometry-match-media-runs-in-the-caller', CORE, METHOD_OWN, METHOD_PLAIN, GEOMETRY),
+    # matchMedia names the realm its list is made in, whichever its body runs in.
+    ('geometry-match-media-list-made-in-the-caller', VIEW,
+     'JS_NewObjectClass(d_receiver_realm(dom, ctx), dom->media_class)',
+     'JS_NewObjectClass(JS_GetIncumbentContext(JS_GetRuntime(ctx)), dom->media_class)', GEOMETRY),
 ]
 
 

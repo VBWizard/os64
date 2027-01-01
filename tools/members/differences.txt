@@ -159,7 +159,6 @@ yonder	style	absent	flexLineCount	undrawn, a Chrome agent's name alone (R2); DEB
 yonder	style	absent	floodColor	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	floodOpacity	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontDisplay	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
-yonder	style	absent	fontFeatureSettings	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontKerning	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontLanguageOverride	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontOpticalSizing	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
@@ -171,13 +170,10 @@ yonder	style	absent	fontSynthesisSmallCaps	undrawn, a Chrome agent's name alone 
 yonder	style	absent	fontSynthesisStyle	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontSynthesisWeight	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontVariantAlternates	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
-yonder	style	absent	fontVariantCaps	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontVariantEastAsian	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontVariantEmoji	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
-yonder	style	absent	fontVariantLigatures	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontVariantNumeric	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	fontVariantPosition	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
-yonder	style	absent	fontVariationSettings	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	forcedColorAdjust	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	frameSizing	undrawn, a Chrome agent's name alone (R2); DEBTS group B, changes what the person can do
 yonder	style	absent	grid	undrawn, a Chrome agent's name alone (R2); DEBTS group D, no alias libgarb reads
@@ -399,7 +395,6 @@ yonder	style	absent	webkitColumnRuleWidth	undrawn, a Chrome agent's name alone (
 yonder	style	absent	webkitColumnSpan	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	webkitColumnWidth	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	webkitColumns	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
-yonder	style	absent	webkitFontFeatureSettings	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	webkitFontSmoothing	undrawn, a Chrome agent's name alone (R2); DEBTS group E, not an element property
 yonder	style	absent	webkitHyphenateCharacter	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
 yonder	style	absent	webkitLineBreak	undrawn, a Chrome agent's name alone (R2); DEBTS group C, changes how a page looks
