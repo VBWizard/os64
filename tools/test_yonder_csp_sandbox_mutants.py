@@ -122,7 +122,7 @@ mutants = [
     ('implicit-sandbox-stops-the-click', YONDER,
      '    if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {\n',
      '    if (control >= 0 && os64_page_submitter(page_model(p), what, &submitter)) {\n'
-     '        if (form_sandbox_refuses(p, false))\n            return;\n', CSP),
+     '        if (form_sandbox_refuses(p))\n            return;\n', CSP),
     ('jsaddress-ignores-sandbox', SCRIPTS,
      '    if (s->options.sandbox & WAY_SANDBOX_SCRIPTS) {\n        sandbox_refused(s, "a javascript: address',
      '    if (false) {\n        sandbox_refused(s, "a javascript: address', CSP),
@@ -170,7 +170,8 @@ mutants = [
      CSP),
     ('reload-page-tuple', YONDER,
      '    start_trip_as(url, NULL, from, initiator, NAV_RELOAD, by, NULL);\n',
-     '    start_trip_as(url, NULL, from, NULL, NAV_RELOAD, by, NULL);\n', CSP),
+     '    way_origin_of(url, 0, &storage);\n'
+     '    start_trip_as(url, NULL, from, initiator, NAV_RELOAD, by, NULL);\n', CSP),
     ('src-script-before-binding', SCRIPTS,
      '    if (s == NULL || (s->frame == NULL && !(s->options.sandbox & WAY_SANDBOX_ORIGIN)))\n',
      '    if (s == NULL || (s->frame == NULL && (s->kept == NULL || !(s->options.sandbox & WAY_SANDBOX_ORIGIN))))\n',
