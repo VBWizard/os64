@@ -72,9 +72,10 @@ static void written_itself_cases(void) {
         {"a srcdoc document","srcdoc='<p>s</p>'","","about:srcdoc",KEPT_AT},
         {"a srcdoc document with a base of its own","srcdoc='<base href=/inner/><p>s</p>'","","about:srcdoc",KEPT_AT},
         {"a born about:blank","","","about:blank",KEPT_AT},
-        {"an about:blank a script asked for","","f.src='about:blank'","about:blank",KEPT_AT},
+        {"an about:blank its src asked for","","f.src='about:blank'","about:blank",KEPT_AT},
+        {"an about:blank a script asked for","","w.location='about:blank'","about:blank",KEPT_AT},
         {"a javascript: address's string","","f.src='javascript:\"<p>j</p>\"'","about:blank",KEPT_AT},
-        {"a javascript: address's string over a srcdoc document","srcdoc='<p>s</p>'","f.src='javascript:\"<p>j</p>\"'","about:srcdoc",KEPT_AT},
+        {"a javascript: address's string over a srcdoc document","srcdoc='<p>s</p>'","w.location='javascript:\"<p>j</p>\"'","about:srcdoc",KEPT_AT},
         {"a document at a fragment","src=/far/f.html#h","","https://fixture.test/far/f.html#h","https://fixture.test/far/f.html#h"},
         {"a blob: document","","f.src=window.blob=URL.createObjectURL(new Blob(['<p>b</p>'],{type:'text/html'}))",NULL,NULL},
         {"a document from the network","src=/far/f.html","","https://fixture.test/far/f.html","https://fixture.test/far/f.html"},
@@ -96,6 +97,10 @@ static void written_itself_cases(void) {
         bool srcdoc=kept!=NULL && kept->frame_srcdoc, memory=kept!=NULL && kept->frame_memory;
         bool asked=kept!=NULL && kept->frame_asked, holders=kept!=NULL && kept->frame_holders_cookies;
         bool encrypted=kept!=NULL && kept->encrypted;
+        /* The two rows that have such a fact to keep. */
+        snprintf(name,sizeof(name),"frames written: %s is of the kind its row means",rows[i].name);
+        check(asked==os64_streq(rows[i].name,"an about:blank a script asked for") &&
+              holders==(strstr(rows[i].name,"over a srcdoc")!=NULL),name);
         /* The address the jar is asked for: the page's, for a document with
          * no address of its own that a cookie can be of; none ("-") for a
          * javascript: string over an about:blank, which reads no cookies
@@ -287,6 +292,21 @@ static void frames_written_cases(void) {
     frames_scripts_settle();
     written_is(written_run("r=log.join()"),"rs:interactive,dcl,rs:complete,wload,eload",
                "frames written: the frame's turn fires the load a written style held");
+    frames_load_drop();
+
+    /* The load a written style held is that document's: a second open()
+     * ends what was owed, so the frame's turn fires nothing into the
+     * document still being written, and its own end fires each once. */
+    (void)written_page("");
+    written_is(written_run(WRITTEN_LOG "d.open();d.write('<style>h2{color:#8a1c1c}</style>');d.close();"
+                           "d.open();listen();d.write('<p id=x>second</p>');r=log.join()+'|'+d.readyState"),
+               "|loading","frames written: a document whose style holds its load is opened again");
+    frames_scripts_settle();
+    written_is(written_run("r=log.join()+'|'+d.readyState"),"|loading",
+               "frames written: the load the first document was owed is not the second's");
+    written_is(written_run("d.close();r=log.join()+'|'+d.readyState"),
+               "rs:interactive,dcl,rs:complete,wload,eload|complete",
+               "frames written: whose own end fires each once");
     frames_load_drop();
 
     /* open() erases the document's listeners and the window's, handler
