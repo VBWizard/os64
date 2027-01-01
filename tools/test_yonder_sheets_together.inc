@@ -296,9 +296,125 @@ static void together_record(void) {
     together_drop();
 }
 
+static void together_bell(uint32_t mask) {
+    os64_gui_event_t bell={.type=OS64_GUI_EVENT_DOORBELL,.doorbell={.mask=mask}};
+    on_doorbell(&g.ui,&bell);
+}
+/* A sheet's job given back with no product, as a cancelled one is. */
+static bool together_cancelled(const char *tail) {
+    for (int i=0;i<nsheet_jobs;i++) {
+        yonder_sheet_job_t *job=sheet_jobs[i].job;
+        size_t n=strlen(job->url), t=strlen(tail);
+        if (n<t || strcmp(job->url+n-t,tail)!=0) continue;
+        os64_work_id_t id=sheet_jobs[i].id;
+        sheet_jobs[i]=sheet_jobs[--nsheet_jobs];
+        reaped(id,job,NULL);
+        return true;
+    }
+    return false;
+}
+/* The pool breaks: the window hears of it at its bell and lets the pool go,
+ * which releases the jobs still out (os64/work.h), and none is reaped. */
+static void together_pool_breaks(void) {
+    pool_error=-1;
+    together_bell(BELL_WORK);
+    pool_error=0;
+    while (nsheet_jobs>0) yonder_sheet_release(sheet_jobs[--nsheet_jobs].job,NULL);
+}
+
+/* The window's pool breaks with sheets still out. */
+static void together_no_pool(void) {
+    /* On the page on screen: what came is laid in once, and a rebuild after
+     * it asks for nothing and leaves nothing out. */
+    together_page(TOGETHER_FIVE,4);
+    check(frames_js("window.told='';for(let i=0;i<4;i++){var l=document.getElementById('l'+i);"
+                    "l.onload=()=>{told+=i+'+'};l.onerror=()=>{told+=i+'-'}}"),"together: the page listens before the pool breaks");
+    (void)together_passes(20);
+    together_from();
+    int32_t sheets=g.page.nsheets;
+    unsigned submits=sheet_submits;
+    check(together_land(0) && together_cancelled("/1.css"),"together: one sheet comes and one is cancelled");
+    together_pool_breaks();
+    check(g.pool==NULL && g.sheets_owed && together_layouts()==0,"together: the pool breaks with two out and one to lay in");
+    (void)together_passes(20);
+    check(together_layouts()==1 && together_applied(0,1) && rules_w("c2")==10 && g.page.nsheets==sheets && g.page.sheets_ready==2,
+          "together: one layout takes the one that came, without waiting for the two that never will");
+    check(frames_js("document.getElementById('c4').style.width='77px'") && together_passes(20)>0 && rules_w("c4")==77 &&
+          together_applied(0,1) && g.page.nsheets==sheets && g.page.sheets_ready==2 && sheet_submits==submits,
+          "together: a rebuild keeps the sheet it has, once, and asks for none");
+    for (int32_t i=0;i<g.page.nsheets;i++)
+        check(!g.page.sheets[i]->waiting,"together: and no sheet is left on its way");
+    check(g.page.sheets_waiting==0 && together_said("told","0+1-2-3-"),
+          "together: each is told once, the two that were out that they failed");
+    together_drop();
+
+    /* On a page whose sheets hold its first paint: it is shown with what
+     * came when its time is up. */
+    loop_page("<style>div{width:10px}</style><div id=a>a</div><div id=b>b</div>"
+              "<link rel=stylesheet href=a.css><link rel=stylesheet href=b.css><link rel=stylesheet href=c.css>");
+    check(loop_settle() && g.coming.active && g.coming.page.sheets_waiting==3 && sheet_land("/a.css","#a{width:20px}") &&
+          together_cancelled("/c.css") && g.coming.active && g.coming.page.sheets_waiting==1,
+          "together: a page waits for the last of its sheets");
+    together_from();
+    together_pool_breaks();
+    check(loop_settle() && g.pool==NULL && g.coming.active && g.page.tree==NULL && together_layouts()==0,
+          "together: the pool breaks, and the page is not shown early");
+    now_ms=g.coming.due-1;
+    together_bell(BELL_TICK);
+    check(g.coming.active,"together: nor a millisecond before its time is up");
+    now_ms++;
+    together_bell(BELL_TICK);
+    check(!g.coming.active && g.page.tree!=NULL && together_layouts()==1 && rules_w("a")==20 && rules_w("b")==10 &&
+          g.page.nsheets==4 && g.page.sheets_ready==2,"together: its time up, it is shown once with what came, each sheet in its table once");
+    check(loop_settle() && together_layouts()==1,"together: and is not laid out again for the one that never will");
+    loop_drop();
+}
+
+/* A page not yet shown whose scripts change it while its sheets hold the
+ * first paint: the table is made again as it is shown. */
+static void together_coming(void) {
+    static const char kPage[]="<style>div{width:10px}</style><div id=a>a</div><div id=b>b</div><p id=out></p>"
+        "<script>function told(e){if(e.target.localName=='link')document.getElementById('out').textContent+=e.type+' '+e.target.id+'|'}"
+        "document.addEventListener('load',told,true);document.addEventListener('error',told,true);"
+        "setTimeout(()=>{window.w=document.getElementById('a').offsetWidth;var s=document.createElement('style');"
+        "s.textContent='#a{height:30px}';document.head.append(s)},10)</script>"
+        "<link id=la rel=stylesheet href=a.css><link id=lb rel=stylesheet href=b.css>";
+    /* `late`: the second sheet comes after the page has had its time. */
+    for (int late=0;late<2;late++) {
+        loop_page(kPage);
+        check(loop_settle() && g.coming.active && g.coming.page.sheets_waiting==2 && nsheet_jobs==2,
+              "together: a page waits for two sheets");
+        unsigned submits=sheet_submits;
+        check(sheet_land("/a.css","#a{width:20px}") && g.coming.active && g.coming.page.sheets_waiting==1,
+              "together: the first comes and the page waits on");
+        now_ms+=50;
+        check(loop_settle() && g.coming.active && g.page.tree==NULL && g.coming.page.sheets_waiting==1 &&
+              os64_html_version(page_doc(&g.coming.page))!=g.coming.page.model_version,
+              "together: its timer reads it and changes it, and it is not shown early");
+        check(sheet_submits==submits && nsheet_jobs==1,"together: and no sheet is asked for again");
+        if (late) {
+            now_ms=g.coming.due;
+            together_bell(BELL_TICK);
+            check(!g.coming.active && g.page.tree!=NULL && rules_w("a")==20 && rules_w("b")==10 && g.page.nsheets==4,
+                  "together: its time up, it is shown with the change and the sheet it has");
+            check(sheet_submits==submits && nsheet_jobs==1,"together: the table made again keeps the request still out");
+            together_from();
+        }
+        check(sheet_land("/b.css","#b{width:30px}") && loop_settle() && !g.coming.active && g.page.tree!=NULL &&
+              rules_w("a")==20 && rules_w("b")==30 && g.page.nsheets==4 && g.page.sheets_ready==4 && g.page.sheets_waiting==0,
+              "together: the last sheet is in the page, each in its table once");
+        if (late) check(together_layouts()==1,"together: and one layout laid it in");
+        check(load_settle() && sheet_submits==submits && nsheet_jobs==0 && probe_text_is("out","load la|load lb|"),
+              "together: each sheet was asked for once and told once");
+        loop_drop();
+    }
+}
+
 static void sheets_together_cases(void) {
     together_batches();
     together_paid_before();
     together_events();
     together_record();
+    together_no_pool();
+    together_coming();
 }
