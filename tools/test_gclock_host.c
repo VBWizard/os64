@@ -26,12 +26,20 @@ void *os64_malloc(size_t n)
 { void *p = malloc(n); if (p) ++live_allocations; return p; }
 void os64_free(void *p)
 { if (p) { assert(live_allocations); --live_allocations; } free(p); }
+void *os64_realloc(void *p, size_t n)
+{
+    if (!n) { os64_free(p); return NULL; }
+    if (!p) return os64_malloc(n);
+    return realloc(p, n);
+}
 uint64_t os64_taskid(void) { return (uint64_t)getpid(); }
 int64_t os64_open(const char *path, const char *mode)
 {
     if (!strcmp(path, CLOCK_SCALABLE_FACE)) path = font_path;
     return open(path, *mode == 'w' ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY, 0600);
 }
+int64_t os64_seek(int32_t fd, int64_t offset, int32_t whence)
+{ return lseek(fd, offset, whence); }
 int64_t os64_read(int32_t fd, void *p, size_t n) { return fail_read ? -1 : read(fd,p,n); }
 int64_t os64_write(int32_t fd, const void *p, size_t n) { return write(fd,p,n); }
 int64_t os64_close(int32_t fd) { return close(fd); }
