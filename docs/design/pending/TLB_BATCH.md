@@ -241,7 +241,17 @@ What S1 does NOT fix, said in the code and in DEBTS: the hole in § 1 (2).
   On 1d0447870 and the batch over it, booted with nothing else running,
   `task_teardown_leak` passes on both, and 400 runs of `/tests/glutton`
   move `/sys/memory/frames`' used bytes by the same amount on both (65,584
-  bytes for the second 400). Items 3 and 4 are open.
+  bytes for the second 400).
+- Measured on the P5, 2026-12-30, items 3 and 4 in one run (the batch
+  installed; the base build was not run, so the numbers have no before):
+  the analyzer passed twelve rounds, every burst drained, and webpwatch
+  exited 0. `/sys/memory/frames` said `balanced` before the run, after it
+  and after yonder closed. Over the run, 2,681,682 frames were released in
+  21,301 batches with 21,838 broadcasts, the largest batch 128. No
+  shootdown round was late (over 100 ms); the longest wait was 683 us.
+  `/sys/cpu/waits`' tripwire read 0, and its longest stretch was 11,766 us
+  in `gui_event_wait_any`, not in `unmap`. The boot's `test_frame_batch`
+  line said OK.
 - What the speedup removes, to be stated with the P5's measured size and
   never QEMU's: the IPIs. The poison and the per-page locks stay.
 
