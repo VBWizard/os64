@@ -197,7 +197,7 @@ rejects, a draw draws nothing and does not throw.
 | no src; one just set; `preload=none`; at `emptied`; after `load()`; failed, also after a picture; a sound alone | nothing, ISE | the same |
 | playing | the picture of now, one picture for a whole task; a bitmap is the picture of its call | the same |
 | paused, ended, sought past the end | the picture that stands | the same |
-| a seek asked for, and at `seeking` | the picture before it (a bitmap may be of the one after) | the picture before it, which is what the box shows |
+| a seek asked for, and at `seeking` | the picture before it (a bitmap may be of the one after) | the picture before it until the player has the new one, in both: what the box shows |
 | `width` and `height` attributes, `display: none`, out of the document | no difference | the same |
 | pixels not square | as shown: 64 by 48 stored, 128 by 48 drawn | the same |
 | turned on its side by its file | as shown: 48 by 64, upright | 64 by 48, as stored and as the box shows it (DEBTS.md, "A picture stored sideways is shown sideways") |
