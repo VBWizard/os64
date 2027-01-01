@@ -4315,34 +4315,41 @@ static void player_cases(void) {
         pv->p.w.focused = false;
         strips_turn(false);
         /* Keys queued together reach the window in one turn: the stop a Tab
-         * moves to is settled before the next key, not at the turn. */
-        bool was_running = g.running;
+         * moves to is settled before the next key, not at the turn. With
+         * the page's scripts running, the focus's own events may lay the
+         * page out and so settle every player on the way; with them off
+         * the window's settling after the Tab is all there is. */
+        bool was_running = g.running, were_scripts = g.scripts_on;
         g.running = true;
         os64_gui_event_t tab = {.type = OS64_GUI_EVENT_KEY_DOWN, .key = {.ascii = '\t'}};
         os64_gui_event_t back = tab, space = tab;
         back.key.modifiers = OS64_GUI_MOD_SHIFT;
         space.key.ascii = ' ';
-        os64_ui_set_focus(&g.ui, &pa->p.w);
-        strips_turn(false);
-        pd->full_asked = false;
-        window_event(NULL, &tab);               // the audio's player to the second video's strip
-        window_event(NULL, &tab);               // to its button
-        window_event(NULL, &space);
-        strips_turn(false);
-        check(g.ui.focus == &pd->p.w && pd->full_asked && pd->p.on_full,
-              "player: two Tabs and a Space in one turn reach the button, and the turn keeps the stop");
-        pd->full_asked = false;
-        os64_ui_set_focus(&g.ui, &pa->p.w);
-        strips_turn(false);
-        pv->full_asked = false;
-        pv->nasks = 0;
-        window_event(NULL, &back);              // from the audio's player back into the first video
-        window_event(NULL, &space);
-        check(g.ui.focus == &pv->p.w && pv->full_asked && pv->nasks == 0,
-              "player: Shift+Tab and a Space in one turn: the Space is the button's");
-        pv->full_asked = false;
-        os64_ui_set_focus(&g.ui, NULL);
-        strips_turn(false);
+        for (int off = 0; off < 2; off++) {
+            g.scripts_on = off == 0 && were_scripts;
+            os64_ui_set_focus(&g.ui, &pa->p.w);
+            strips_turn(false);
+            pd->full_asked = false;
+            window_event(NULL, &tab);               // the audio's player to the second video's strip
+            window_event(NULL, &tab);               // to its button
+            window_event(NULL, &space);
+            strips_turn(false);
+            check(g.ui.focus == &pd->p.w && pd->full_asked && pd->p.on_full,
+                  "player: two Tabs and a Space in one turn reach the button, and the turn keeps the stop");
+            pd->full_asked = false;
+            os64_ui_set_focus(&g.ui, &pa->p.w);
+            strips_turn(false);
+            pv->full_asked = false;
+            pv->nasks = 0;
+            window_event(NULL, &back);              // from the audio's player back into the first video
+            window_event(NULL, &space);
+            check(g.ui.focus == &pv->p.w && pv->full_asked && pv->nasks == 0,
+                  "player: Shift+Tab and a Space in one turn: the Space is the button's");
+            pv->full_asked = false;
+            os64_ui_set_focus(&g.ui, NULL);
+            strips_turn(false);
+        }
+        g.scripts_on = were_scripts;
         g.running = was_running;
         s_tab_back = false;
         pv->nasks = 0;
