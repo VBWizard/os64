@@ -28,3 +28,6 @@ userland/libjs/patches/*.patch -text -whitespace
 userland/libfreetype/brotli/** -text -whitespace linguist-vendored
 userland/libfreetype/patches/*.patch -text -whitespace
 userland/libfreetype/fixtures/*.woff2 binary
+
+# Keep the SQLite amalgamation and public header identical to the release.
+userland/libsqlite3/upstream/sqlite3.[ch] -text -whitespace linguist-vendored
