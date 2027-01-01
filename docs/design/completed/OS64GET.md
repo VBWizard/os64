@@ -44,6 +44,12 @@ The `pages` lot is the page and style-sheet fixtures (`/tests/pages`), which
 dumps; an existing installation with its own `/home/os64get.conf` needs
 `@pages = /tests/pages` added to it, or they fall through to `/bin`.
 
+To include user manuals, append `docs/manuals=docs` to the server command.
+Before the first bulk refresh, run `mkdir -p /home/docs` on os64 and check
+that the active `os64get.conf` contains `@docs/* = /home/docs`. The whole-lot
+rule keeps screenshots beside their manuals even when `*.png` goes to
+`/home/images`. If you use `/home/os64get.conf`, add the rule there.
+
 On os64, replace `HOST` with the build PC's reachable hostname or IPv4 address:
 
 ```sh

@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run gclock callbacks with the production fonts/UI/config code under sanitizers."""
+"""Run gclock callbacks with the production fonts/UI/config code under sanitizers.
+
+For guest verification, build gclock and check the ELF relocation table for
+unsupported R_X86_64_COPY imports. In QEMU, move, close and reopen the clock
+with SavePosition enabled and disabled.
+"""
 import argparse
 from pathlib import Path
 import runpy
@@ -20,6 +25,7 @@ include.mkdir(parents=True, exist_ok=True)
 uint64_t os64_syscall1(uint64_t,uint64_t);
 uint64_t os64_syscall2(uint64_t,uint64_t,uint64_t);
 uint64_t os64_syscall3(uint64_t,uint64_t,uint64_t,uint64_t);
+uint64_t os64_syscall4(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 uint64_t os64_syscall6(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 ''')
 flags = ['-std=c11', '-O1', '-g', '-Wall', '-Wextra', '-Werror',

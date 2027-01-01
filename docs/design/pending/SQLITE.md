@@ -99,7 +99,7 @@ by reopening a recent entry. These take different paths.
 
 ## S.3 desktop client
 
-Read the [Quarry user manual](../../../userland/apps/quarry/USAGE.md) for a
+Read the [Quarry user manual](../../manuals/Quarry.md) for a
 walkthrough, keyboard shortcuts and result limits. Build the program with
 `make -C userland quarry` or use the full image for the Tools menu entry.
 

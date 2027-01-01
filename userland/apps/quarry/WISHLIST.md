@@ -1,6 +1,6 @@
 # Quarry wishlist
 
-These ideas are unscheduled. The [user manual](USAGE.md) covers the
+These ideas are unscheduled. The [user manual](../../../docs/manuals/Quarry.md) covers the
 features you can use today.
 
 ## Open Snapshot

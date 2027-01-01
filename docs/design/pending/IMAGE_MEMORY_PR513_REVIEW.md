@@ -16,7 +16,7 @@ The corrected `0abc8edb` cohort passed the image hardware gate recorded below.
 | 6, P2: repeated linear image-source lookups | Fixed; one suggested call removal rejected | A growing node hash index replaces list scans in source lookup, display lookup and map refresh. The ownership list remains for iteration/cleanup. A 256-image test checks identity through index growth. The end-of-poll update is necessary, as demonstrated below. |
 | 7, P2: unrelated mutations reselect every image | Fixed | A bounded independent HTML change-log reader invalidates selected attributes, picture structure/source attributes, moved image subtrees and base changes. Environment changes still reselect. Lost history or inspection-budget exhaustion conservatively invalidates all entries. Tests verify no selection allocation after unrelated class/alt mutations, and correct reselection for source, base, parent and lost-history changes. |
 | 8, P3: grow-to-whole allocates a disposable copy | Fixed | Judgement reattaches an existing full owner directly. The outstanding-loan regression grows back to the same pixel pointer without a submitted worker job or duplicate grid. |
-| 9, P3: local-file navigation omitted from summary | Documented | `docs/yonder.md` explicitly describes clicking a local-file link from an open local page. The PR description identifies this navigation change separately. |
+| 9, P3: local-file navigation omitted from summary | Documented | `docs/manuals/yonder.md` explicitly describes clicking a local-file link from an open local page. The PR description identifies this navigation change separately. |
 
 ## Two implementation details
 
