@@ -198,6 +198,9 @@ static void rp_meta_case(void) {
          "document.head.append(m)</script>" RP_ASK,WAY_POLICY_UNSAID,"-",NULL},
         {"one a script adds and takes out","<script>var m=document.createElement('meta');m.name='referrer';"
          "m.content='no-referrer';document.head.append(m);m.remove()</script>" RP_ASK,WAY_POLICY_UNSAID,"-",NULL},
+        {"one a script gives another word","<meta id=m name=referrer content=no-referrer>"
+         "<script>document.getElementById('m').setAttribute('content','unsafe-url')</script>" RP_ASK,WAY_POLICY_UNSAID,
+         RP_PAGE,NULL},
         {"a fetch made before the meta, in its task","<script>fetch('https://b.test/t/x');"
          "var m=document.createElement('meta');m.name='referrer';m.content='no-referrer';document.head.append(m)</script>",
          WAY_POLICY_UNSAID,RP_HOME,NULL},
@@ -416,17 +419,24 @@ static void rp_referrer_case(void) {
 }
 
 /* A PAGE READ WITH SCRIPTS OFF has no binding to say its policy: its tree's
- * metas do (page_referrer_policy). */
+ * metas do, the last of them (page_referrer_policy). */
 static void rp_no_scripts_case(void) {
-    for (int meta=0;meta<2;meta++) {
+    static const struct { const char *rule, *metas, *want; } kRows[]={
+        {"scripts off, no word","",RP_HOME},
+        {"scripts off, a meta's word","<meta name=referrer content=no-referrer>","-"},
+        {"scripts off, the later meta's","<meta name=referrer content=no-referrer>"
+         "<meta name=referrer content=unsafe-url>",RP_PAGE},
+    };
+    for (size_t i=0;i<sizeof(kRows)/sizeof(kRows[0]);i++) {
         fake_fetch_reset();
         loop_scripts_off=true; loop_encrypted=true; loop_asked=loop_final=RP_PAGE;
-        loop_page(meta ? "<meta name=referrer content=no-referrer><img width=9 height=9 src=https://b.test/t/x>"
-                       : "<img width=9 height=9 src=https://b.test/t/x>");
+        char html[256];
+        snprintf(html,sizeof(html),"%s<img width=9 height=9 src=https://b.test/t/x>",kRows[i].metas);
+        loop_page(html);
         s_rp_trip=pool_work.job;
         loop_scripts_off=false; loop_encrypted=false; loop_asked=loop_final=NULL;
         rp_until("https://b.test/t/x");
-        rp_sent("https://b.test/t/x",meta ? "-" : RP_HOME,meta ? "scripts off, a meta's word" : "scripts off, no word");
+        rp_sent("https://b.test/t/x",kRows[i].want,kRows[i].rule);
         rp_drop();
     }
 }
