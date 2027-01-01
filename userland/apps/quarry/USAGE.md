@@ -37,7 +37,11 @@ Quarry stores normalized absolute paths in `$HOME/.quarry.db` (by default
 in different folders have separate entries. Reopening a database moves it to
 the top. Older entries drop off the list without deleting the database files.
 If the workspace is busy or unwritable, you can still use **Open DB**.
-Opening the workspace itself holds its exclusive lease until you close it.
+Opening `.quarry.db` itself adds it to the list, too. Quarry records the
+visit and reads the menu through the open connection. After switching
+databases or restarting Quarry, use **Ctrl+R** to return to the workspace.
+Queries run there stay in **Session history**. Other windows must wait
+for the workspace file to be released before they can read or update it.
 
 ## Make your first database
 
@@ -139,9 +143,17 @@ groups queries by provider and absolute database path. Two files named
 file at the same path inherits that path's history. Older entries remain on
 disk beyond the 20 displayed, even after a path leaves the recent menu.
 
-To inspect your workspace, open `.quarry.db` in Quarry. For example, run
-`/bin/quarry /home/.quarry.db` if your home directory is `/home`. Try this
-query to see the latest entries across databases.
+## Inspect the workspace
+
+In **Open DB**, check **Show hidden files** and select `.quarry.db` in your
+home directory. You can also run `/bin/quarry /home/.quarry.db` if your
+home directory is `/home`.
+
+**Session history** starts empty. Queries you run here stay in memory
+until you close the workspace or switch databases. The editor still holds
+your text. Check the connection strip before pressing **F5**.
+
+Try this query to see the latest stored entries across databases.
 
 ```sql
 SELECT path, sql FROM history ORDER BY id DESC LIMIT 20;
@@ -155,15 +167,17 @@ To turn off persistent history, run this statement **in the workspace**.
 UPDATE settings SET save_history = 0 WHERE id = 1;
 ```
 
-Use `1` to turn recording back on. Close the workspace and reopen your
-database. Turning recording off leaves previously stored SQL on disk.
+Use `1` to turn recording back on. Finish any open transaction, then press
+**Ctrl+R** or use the **Open DB** arrow to return to a recent database.
+The menu reflects committed changes to the list. Quarry reads the saved
+settings when you switch. Turning recording off leaves previously stored
+SQL on disk.
 While it is off, Quarry shows new runs in memory until you disconnect.
 
 **History \*** means the list may be incomplete or include temporary
 entries. This happens when the workspace is busy, when a run cannot be
-saved or when recording is off. Queries against the workspace itself also
-stay in memory. Quarry does not copy temporary entries into the workspace
-later. Save any scripts you need to keep.
+saved or when recording is off. Quarry does not copy temporary entries
+into the workspace later. Save any scripts you need to keep.
 
 ## Save scripts and export rows
 

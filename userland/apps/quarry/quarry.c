@@ -36,7 +36,7 @@ static struct {
     q_result *result;
     history_entry entries[Q_HISTORY];
     char previews[Q_HISTORY][80];
-    bool workspace_target;
+    enum { NO_WORKSPACE, SEPARATE_WORKSPACE, ACTIVE_WORKSPACE } workspace_mode;
     size_t count;
     char path[OS64_DIRECTORY_PATH], heading[384], message[Q_ERROR], query_name[300];
     char script[OS64_DIRECTORY_PATH];
@@ -251,9 +251,9 @@ static void remember(char *sql)
     if (!*sql) { os64_free(sql); return; }
     int64_t id = 0;
     // A busy workspace must not mask a query result or undo a target write.
-    if (app.workspace_target)
+    if (app.workspace_mode == SEPARATE_WORKSPACE)
         (void)q_record_run(app.workspace, app.provider->name, app.path, sql, &id);
-    if (!id) app.history.text = "History *";
+    if (!id && app.workspace_mode != ACTIVE_WORKSPACE) app.history.text = "History *";
     if (app.count && os64_streq(sql, app.entries[0].sql)) {
         app.entries[0].id = id;
         os64_free(sql);
@@ -312,16 +312,25 @@ static void connect_to(const char *path, bool create)
     show("Connected. Run the selection or the entire script with F5.", false);
     refresh();
     clear_history();
-    app.workspace_target = resolved && *app.workspace && !os64_streq(app.path, app.workspace);
-    if (!app.workspace_target ||
-        !q_load_history(app.workspace, app.provider->name, app.path, load_entry, NULL)) {
+    if (!resolved || !*app.workspace) app.workspace_mode = NO_WORKSPACE;
+    else if (app.provider == &q_sqlite && os64_streq(app.path, app.workspace))
+        app.workspace_mode = ACTIVE_WORKSPACE;
+    else app.workspace_mode = SEPARATE_WORKSPACE;
+    if (app.workspace_mode == ACTIVE_WORKSPACE) {
+        app.history.text = "Session history";
+    } else if (app.workspace_mode == NO_WORKSPACE ||
+               !q_load_history(app.workspace, app.provider->name, app.path, load_entry, NULL)) {
         clear_history();
         app.history.text = "History *";
     }
+    if (!*app.catalog.error) {
+        bool saved = app.workspace_mode == ACTIVE_WORKSPACE ?
+            q_sqlite_remember_workspace(app.db, app.path) :
+            app.workspace_mode == SEPARATE_WORKSPACE &&
+            q_remember_db(app.workspace, app.provider->name, app.path);
+        if (!saved) note("Connected. Could not update recent databases.");
+    }
     history_list();
-    if (!*app.catalog.error && !os64_streq(app.path, app.workspace) &&
-        (!resolved || !q_remember_db(app.workspace, app.provider->name, app.path)))
-        note("Connected. Could not update recent databases.");
 }
 
 // SQL runs between dispatcher turns. Progress calls can repaint and
@@ -389,7 +398,10 @@ static void picked(void *user, size_t row)
 
 static void recent_menu(void)
 {
-    if (!q_recent_dbs(app.workspace, app.provider->name, &app.recents)) {
+    bool loaded = app.workspace_mode == ACTIVE_WORKSPACE ?
+        q_sqlite_workspace_recents(app.db, &app.recents) :
+        q_recent_dbs(app.workspace, app.provider->name, &app.recents);
+    if (!loaded) {
         note("Cannot read recent databases. Check the workspace is available.");
         return;
     }
@@ -467,7 +479,7 @@ static void perform(enum action a, bool discard)
     case DISCONNECT:
         app.provider->disconnect(app.db);
         app.db = NULL;
-        app.workspace_target = false;
+        app.workspace_mode = NO_WORKSPACE;
         clear_history();
         history_list();
         show("Disconnected. Open or create a database to run SQL.", false);
