@@ -12,7 +12,7 @@ static const char *const commands[QUIT] = {
     NULL, "Open DB", "", "New DB", "Open SQL", "Save SQL", "CSV", "Begin", "Commit",
     "Rollback", "Inspect", "Recall", "Run  F5", "Stop", "Close DB", "Discard", "Keep"
 };
-enum { HISTORY = 20 };
+typedef struct { char *sql; int64_t id; } history_entry;
 static struct {
     os64_ui_t ui;
     os64_draw_ctx_t draw;
@@ -34,8 +34,9 @@ static struct {
     void *db;
     q_catalog catalog;
     q_result *result;
-    char *entries[HISTORY];
-    char previews[HISTORY][80];
+    history_entry entries[Q_HISTORY];
+    char previews[Q_HISTORY][80];
+    bool workspace_target;
     size_t count;
     char path[OS64_DIRECTORY_PATH], heading[384], message[Q_ERROR], query_name[300];
     char script[OS64_DIRECTORY_PATH];
@@ -91,7 +92,7 @@ static bool enabled(enum action a)
     case DISCONNECT: case BEGIN: return app.db && !app.transaction;
     case COMMIT: case ROLLBACK: return app.transaction;
     case DESCRIBE: return app.db && app.objects.selected >= 0;
-    case RECALL: return app.recent.selected >= 0;
+    case RECALL: return app.recent.selected >= 0 && (size_t)app.recent.selected < app.count;
     case RUN: return app.db != NULL;
     case EXPORT: return app.exportable;
     case STOP: case DISCARD: case KEEP: return false;
@@ -213,23 +214,56 @@ static void selected(os64_ui_listbox_t *list, void *user)
     controls();
 }
 
-static void remember(char *sql)
+static void history_list(void)
 {
-    if (app.count && os64_streq(sql, app.entries[0])) { os64_free(sql); return; }
-    if (app.count == HISTORY) os64_free(app.entries[--app.count]);
-    for (size_t i = app.count; i; i--) {
-        app.entries[i] = app.entries[i-1];
-        os64_strcopy(app.previews[i], sizeof(app.previews[i]), app.previews[i-1]);
+    for (size_t i = 0; i < app.count; ++i) {
+        const char *sql = app.entries[i].sql;
+        size_t n = 0;
+        for (; sql[n] && n+1 < sizeof(app.previews[i]); ++n)
+            app.previews[i][n] = (unsigned char)sql[n] < 32 ? ' ' : sql[n];
+        app.previews[i][n] = 0;
     }
-    app.count++;
-    app.entries[0] = sql;
-    size_t n = 0;
-    for (; sql[n] && n+1 < sizeof(app.previews[0]); n++)
-        app.previews[0][n] = (unsigned char)sql[n] < 32 ? ' ' : sql[n];
-    app.previews[0][n] = 0;
-    os64_ui_listbox_set(&app.ui, &app.recent, app.count, 0);
+    os64_ui_listbox_set(&app.ui, &app.recent, app.count, app.count ? 0 : -1);
     os64_ui_listbox_scroll_to(&app.ui, &app.recent, 0);
     os64_ui_mark_dirty(&app.ui, &app.recent.w);
+    os64_ui_mark_dirty(&app.ui, &app.history);
+}
+
+static void clear_history(void)
+{
+    while (app.count) os64_free(app.entries[--app.count].sql);
+    app.history.text = "History";
+}
+
+static bool load_entry(void *user, int64_t id, const char *sql, size_t bytes)
+{
+    (void)user;
+    if (app.count == Q_HISTORY) return false;
+    char *copy = os64_malloc(bytes + 1);
+    if (!copy) return false;
+    os64_memcpy(copy, sql, bytes + 1);
+    app.entries[app.count++] = (history_entry){copy, id};
+    return true;
+}
+
+static void remember(char *sql)
+{
+    if (!*sql) { os64_free(sql); return; }
+    int64_t id = 0;
+    // A busy workspace must not mask a query result or undo a target write.
+    if (app.workspace_target)
+        (void)q_record_run(app.workspace, app.provider->name, app.path, sql, &id);
+    if (!id) app.history.text = "History *";
+    if (app.count && os64_streq(sql, app.entries[0].sql)) {
+        app.entries[0].id = id;
+        os64_free(sql);
+    } else {
+        if (app.count == Q_HISTORY) os64_free(app.entries[--app.count].sql);
+        for (size_t i = app.count; i; --i) app.entries[i] = app.entries[i-1];
+        app.entries[0] = (history_entry){sql, id};
+        ++app.count;
+    }
+    history_list();
 }
 
 static void refresh(void)
@@ -277,6 +311,14 @@ static void connect_to(const char *path, bool create)
     if (!resolved) os64_strcopy(app.path, sizeof(app.path), path);
     show("Connected. Run the selection or the entire script with F5.", false);
     refresh();
+    clear_history();
+    app.workspace_target = resolved && *app.workspace && !os64_streq(app.path, app.workspace);
+    if (!app.workspace_target ||
+        !q_load_history(app.workspace, app.provider->name, app.path, load_entry, NULL)) {
+        clear_history();
+        app.history.text = "History *";
+    }
+    history_list();
     if (!*app.catalog.error && !os64_streq(app.path, app.workspace) &&
         (!resolved || !q_remember_db(app.workspace, app.provider->name, app.path)))
         note("Connected. Could not update recent databases.");
@@ -425,15 +467,22 @@ static void perform(enum action a, bool discard)
     case DISCONNECT:
         app.provider->disconnect(app.db);
         app.db = NULL;
+        app.workspace_target = false;
+        clear_history();
+        history_list();
         show("Disconnected. Open or create a database to run SQL.", false);
         refresh();
         break;
-    case RECALL:
-        if (recall_sql(&app.buffer, app.entries[app.recent.selected])) {
+    case RECALL: {
+        history_entry entry = app.entries[app.recent.selected];
+        if (recall_sql(&app.buffer, entry.sql)) {
             reset_editor("");
-            note("Recalled SQL. Press F5 to run.");
+            if (entry.id && !q_touch_run(app.workspace, app.provider->name, app.path, entry.id, entry.sql))
+                note("Recalled SQL. Could not update history.");
+            else note("Recalled SQL. Press F5 to run.");
         } else note("Cannot recall SQL");
         break;
+    }
     case RUN: case DESCRIBE: case BEGIN: case COMMIT: case ROLLBACK: run(a); break;
     default: break;
     }
@@ -633,7 +682,7 @@ int main(int argc, char **argv)
     if (os64_ui_font_release(&app.ui) != OS64_FONT_OK) return 1;
     os64_ui_selection_dispose(&app.table.selection);
     sbuf_free(&app.buffer);
-    for (size_t i = 0; i < app.count; i++) os64_free(app.entries[i]);
+    clear_history();
     os64_free(app.result);
     if (registered) os64_ui_dispatcher_destroy(&app.dispatcher, app.window);
     else os64_gui_window_destroy(app.window);

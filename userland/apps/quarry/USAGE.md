@@ -19,6 +19,10 @@ The connection strip identifies the current connection. **Schema** and **History
 are on the left. On the right, type SQL above the results grid. The bottom
 line reports errors, row and change counts, and elapsed time.
 
+**Quarry saves the SQL you run by default**, including literal values in
+failed or canceled queries. See [query history](#query-history) to turn
+off recording before running sensitive SQL.
+
 ## Reopen a recent database
 
 Click **Open DB** to browse for a file. Click the arrow beside it or press
@@ -115,17 +119,59 @@ cancellation at a progress check. A storage operation can delay the response.
 Stopping a script does not undo earlier commits. Check the connection strip
 and query the affected rows if the outcome is uncertain.
 
+## Query history
+
+**History** shows the latest 20 runs for the connected database. Switch
+databases and the list follows the new connection. Reopen a file after
+restarting Quarry to see its queries again. Select an entry and click
+**Recall** to put it in the editor. Check the connection and press **F5**
+when you want to run it.
+
+A run records the selected SQL or, without a selection, the whole script.
+Consecutive identical runs share an entry. Recall updates the time of last
+use without changing run order. Rolling back changes in your database leaves
+the history intact. History contains SQL text, including comments and
+literals. The result grid stays out of the workspace.
+
+Quarry upgrades the recent list in `$HOME/.quarry.db` on first use. It
+groups queries by provider and absolute database path. Two files named
+`fruit.db` in different directories have separate histories. A replacement
+file at the same path inherits that path's history. Older entries remain on
+disk beyond the 20 displayed, even after a path leaves the recent menu.
+
+To inspect your workspace, open `.quarry.db` in Quarry. For example, run
+`/bin/quarry /home/.quarry.db` if your home directory is `/home`. Try this
+query to see the latest entries across databases.
+
+```sql
+SELECT path, sql FROM history ORDER BY id DESC LIMIT 20;
+```
+
+![Quarry showing separate history entries for apples.db and pears.db](workspace.png)
+
+To turn off persistent history, run this statement **in the workspace**.
+
+```sql
+UPDATE settings SET save_history = 0 WHERE id = 1;
+```
+
+Use `1` to turn recording back on. Close the workspace and reopen your
+database. Turning recording off leaves previously stored SQL on disk.
+While it is off, Quarry shows new runs in memory until you disconnect.
+
+**History \*** means the list may be incomplete or include temporary
+entries. This happens when the workspace is busy, when a run cannot be
+saved or when recording is off. Queries against the workspace itself also
+stay in memory. Quarry does not copy temporary entries into the workspace
+later. Save any scripts you need to keep.
+
 ## Save scripts and export rows
 
 An asterisk beside SQL marks unsaved edits. Saving writes the whole editor,
 even when part of it is selected. **Keep** returns to your unsaved text.
 **Discard** allows the pending close, open or recall to continue. Changing
-databases keeps the editor and history, so check the target before reusing
-a query.
-
-History holds up to 20 recent runs in this window, including failed or
-cancelled SQL. Consecutive identical runs share an entry. The history is
-discarded on exit. Save scripts you want to keep.
+databases keeps the editor text. Check the target before reusing a query.
+Unexecuted edits are absent from history. Use **Save SQL** to keep them.
 
 **CSV** writes a header and the rows from the current complete grid.
 It is disabled for partial previews and messages. Text with embedded line

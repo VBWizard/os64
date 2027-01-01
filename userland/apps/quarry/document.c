@@ -1,6 +1,6 @@
 #include "workbench.h"
 
-#define SQL_LIMIT (1024u * 1024u)
+#include "workspace.h"
 
 static bool contains_nul(const sbuf_line_t *line)
 {
@@ -24,9 +24,9 @@ char *editor_sql(const sbuf_t *b, const os64_ui_textview_t *v)
     size_t n = 0;
     for (size_t i = first; i <= last; i++) {
         size_t len = (i == last ? end : b->lines[i].len) - (i == first ? start : 0);
-        if (len > SQL_LIMIT - n || contains_nul(&b->lines[i])) return NULL;
+        if (len > Q_SQL_LIMIT - n || contains_nul(&b->lines[i])) return NULL;
         n += len + (i != last);
-        if (n > SQL_LIMIT) return NULL;
+        if (n > Q_SQL_LIMIT) return NULL;
     }
     char *sql = os64_malloc(n + 1);
     if (!sql) return NULL;
