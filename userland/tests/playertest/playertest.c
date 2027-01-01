@@ -54,6 +54,13 @@
 //      with its plane still placed, the player finishes after the closing
 //      bound and the kernel has taken the plane out; a plane refused (the
 //      window's four slots taken) leaves `frame` the caller's
+//  11. A STILL (os64/media_player.h), of a 720p and a 1080p clip, framed by
+//      this thread and, with a desktop, on a plane: asked at each display
+//      frame while the clip plays, the pictures shown go on beside it; and
+//      paused, through 60 new sizes, the one wait it has is under a quarter
+//      of a second and leaves the player's lock to others. It prints what a
+//      still costs and the longest wait. `playertest still` runs this step
+//      alone, which plays no sound
 //   (2 also counts `look`: a sound alone playing on rings it for its
 //   position)
 //
@@ -615,6 +622,179 @@ static int64_t hide(int64_t win, uint32_t plane)
     return os64_gui_window_publish_edits(win, NULL, &e, 1);
 }
 
+// Step 11: a picture-only player at `path`, its pictures 320 x 180.
+static bool still_rig_open(plane_rig_t *pr, const char *path)
+{
+    os64_memset(pr, 0, sizeof(*pr));
+    pr->clip.file = (int32_t)os64_open(path, "r");
+    if (pr->clip.file < 0)
+        return false;
+    int64_t size = os64_seek(pr->clip.file, 0, OS64_SEEK_END);
+    os64_seek(pr->clip.file, 0, OS64_SEEK_SET);
+    s_finished = false;
+    os64_media_player_config_t cfg = {
+        .source = {&pr->clip, clip_read, clip_seek, size, false, NULL},
+        .want = OS64_MEDIA_WANT_PICTURE,
+        .loaded = true,
+        .look = counted_look,
+        .finished = finished,
+        .ctx = &pr->r};
+    if (os64_media_player_create(&cfg, &pr->r.player) != 0) {
+        os64_close(pr->clip.file);
+        return false;
+    }
+    os64_media_player_size(pr->r.player, 320, 180);
+    os64_media_player_loop(pr->r.player, true);
+    return true;
+}
+
+// A thread that takes the player's lock over and over, as its own threads do.
+typedef struct {
+    os64_media_player_t *player;
+    volatile uint32_t taken;
+    volatile bool stop;
+} lock_taker_t;
+
+static int64_t lock_taker(void *arg)
+{
+    lock_taker_t *t = arg;
+    while (!__atomic_load_n(&t->stop, __ATOMIC_ACQUIRE)) {
+        os64_media_player_facts_t f;
+        os64_media_player_facts(t->player, &f);
+        __atomic_add_fetch(&t->taken, 1, __ATOMIC_RELEASE);
+        os64_yield();
+    }
+    return 0;
+}
+
+// Plays for `ms`, asking a still at each display frame when `s` is given;
+// how many pictures were shown, by the plane's thread or by frame calls.
+static uint64_t still_play(plane_rig_t *pr, bool plane, uint64_t ms, os64_media_still_t *s, int *failed)
+{
+    uint64_t framed = 0, published = facts(&pr->r).plane_published;
+    int64_t until = os64_micros() + (int64_t)ms * 1000;
+    while (os64_micros() < until) {
+        os64_media_player_frame_t fr;
+        if (!plane) {
+            (void)os64_media_player_frame(pr->r.player, os64_micros() + 16667, 16667, &fr);
+            framed += fr.changed;
+        }
+        if (s != NULL) {
+            int r = os64_media_player_still(pr->r.player, s);
+            if (r != 0)
+                *failed = r;
+        }
+        os64_sleep(10);
+    }
+    return plane ? facts(&pr->r).plane_published - published : framed;
+}
+
+static int stills_of(const char *path, int64_t win)
+{
+    plane_rig_t pr;
+    if (!still_rig_open(&pr, path))
+        return die(11, "the clip or its player would not open", 0);
+    int code = 0, failed = 0;
+    os64_media_still_t s = {0};
+    lock_taker_t taker = {.player = pr.r.player};
+    bool plane = win > 0 && os64_media_player_plane(pr.r.player, win) == 0;
+    os64_media_player_play(pr.r.player);
+    os64_media_player_facts_t f = WAIT_FACT(&pr, 5000, f_.probed && f_.state == OS64_MEDIA_PLAYER_PLAYING);
+    s.width = f.info.width;
+    s.height = f.info.height;
+    s.pixels = s.width != 0 ? os64_malloc((size_t)s.width * s.height * 4) : NULL;
+    if (s.pixels == NULL) {
+        code = die(11, "no picture's size, or no memory for one (the width)", s.width);
+        goto out;
+    }
+    if (plane) {
+        f = WAIT_FACT(&pr, 3000, f_.plane_ready);
+        os64_gui_rect_t hole = {40, 30, 320, 180};
+        if (place(win, f.plane_name, hole, hole) != 0) {
+            code = die(11, "the plane would not be placed", 0);
+            goto out;
+        }
+        os64_media_player_plane_want(pr.r.player, true);
+    }
+
+    // Playing: a still each frame beside the thread that shows the pictures.
+    (void)still_play(&pr, plane, 500, NULL, &failed);
+    uint64_t alone = still_play(&pr, plane, 2000, NULL, &failed);
+    uint64_t beside = still_play(&pr, plane, 2000, &s, &failed);
+    f = facts(&pr.r);
+    os64_media_player_stills_t playing = f.stills;
+    os64_printf("playertest: stills of %u x %u, %s: %lu made, %lu us each, the worst %ld us; pictures shown in two "
+                "seconds %lu alone, %lu beside them\n", s.width, s.height, plane ? "on a plane" : "framed",
+                (unsigned long)playing.made, (unsigned long)(playing.made ? playing.total_us / playing.made : 0),
+                playing.worst_us, (unsigned long)alone, (unsigned long)beside);
+    if (failed != 0 || playing.made < 5) {
+        code = die(11, "a still while playing failed, or too few were made (the answer)", failed);
+        goto out;
+    }
+    if (s.pixels[0] >> 24 != 0xFF || s.pixels[(size_t)s.width * s.height - 1] >> 24 != 0xFF) {
+        code = die(11, "a still's pixels are not opaque", s.pixels[0]);
+        goto out;
+    }
+    if (beside < alone / 2) {
+        code = die(11, "the pictures on the glass fell behind the stills", (int64_t)beside);
+        goto out;
+    }
+
+    // THE WAIT: paused, each new size sends the picture's source to the
+    // picture thread to be converted again, and the still asked just after
+    // waits for it. The taker's count moving through the waits is the lock
+    // free to the player's own threads, without which none would end.
+    if (plane)
+        (void)hide(win, f.plane_name);
+    os64_media_player_pause(pr.r.player);
+    (void)still_play(&pr, plane, 300, NULL, &failed);
+    int32_t thread = (int32_t)os64_thread_named(lock_taker, &taker, "taker");
+    uint32_t through = 0;
+    for (int i = 0; i < 60 && failed == 0; i++) {
+        os64_media_player_size(pr.r.player, i % 2 ? 320 : 640, i % 2 ? 180 : 360);
+        os64_sleep((uint64_t)(i % 3));
+        uint64_t waits = facts(&pr.r).stills.waits;
+        uint32_t taken = __atomic_load_n(&taker.taken, __ATOMIC_ACQUIRE);
+        s.number = 0;
+        failed = os64_media_player_still(pr.r.player, &s);
+        if (facts(&pr.r).stills.waits != waits)
+            through += __atomic_load_n(&taker.taken, __ATOMIC_ACQUIRE) - taken;
+        os64_sleep(20);
+    }
+    __atomic_store_n(&taker.stop, true, __ATOMIC_RELEASE);
+    if (thread >= 0)
+        os64_thread_join(thread, NULL);
+    f = facts(&pr.r);
+    os64_printf("playertest: paused, through 60 new sizes: %lu waits, the longest %ld us; the player's lock taken %u "
+                "times by another thread meanwhile\n", (unsigned long)f.stills.waits, f.stills.wait_worst_us, through);
+    if (failed != 0)
+        code = die(11, "a still while the picture was converted again failed (the answer)", failed);
+    else if (f.stills.waits == 0 || through < f.stills.waits)
+        code = die(11, "no still waited, or the player's lock was held while one did (the waits)", (int64_t)f.stills.waits);
+    else if (f.stills.wait_worst_us > 250000)
+        code = die(11, "a still waited over a quarter of a second (us)", f.stills.wait_worst_us);
+out:
+    os64_media_scaler_destroy(s.scaler);
+    os64_free(s.pixels);
+    plane_rig_close(&pr);
+    return code;
+}
+
+static int step_stills(void)
+{
+    static const char *const kClips[] = {"/tests/pages/sync-720p60.mp4", "/tests/pages/sync-fed-1080p.mp4"};
+    int64_t win = os64_gui_window_create("playertest", 80, 80, 400, 300, OS64_GUI_CREATE_CONTENT_SIZE);
+    int code = 0;
+    for (size_t i = 0; i < sizeof(kClips) / sizeof(kClips[0]) && code == 0; i++) {
+        code = stills_of(kClips[i], 0);
+        if (code == 0 && win > 0)
+            code = stills_of(kClips[i], win);
+    }
+    if (win > 0)
+        os64_gui_window_destroy(win);
+    return code;
+}
+
 static int step_plane(void)
 {
     int64_t win = os64_gui_window_create("playertest", 80, 80, 400, 300, OS64_GUI_CREATE_CONTENT_SIZE);
@@ -1027,8 +1207,14 @@ static int step_prepare(void)
     return code;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc > 1 && os64_streq(argv[1], "still")) {
+        int alone = step_stills();
+        if (alone == 0)
+            os64_printf("playertest: the stills passed\n");
+        return alone == 0 ? (int)PLAYERTEST_OK : alone;
+    }
     char sink[32];
     if (sound_guard_audible(sink, sizeof(sink))) {
         os64_printf("playertest: SKIP: %s can be heard, and this test sets the volume\n", sink);
@@ -1065,6 +1251,8 @@ int main(void)
         code = step_prepare();
     if (code == 0)
         code = step_plane();
+    if (code == 0)
+        code = step_stills();
     if (s_tap >= 0)
         os64_close(s_tap);
     if (volume >= 0)

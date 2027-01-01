@@ -712,9 +712,10 @@ kernel took it out) is dropped and counted.
 
 ### 5.5 What a script can still do
 
-`drawImage(video)` is refused today for any video and is not part of this
-design. When it is built it reads `shown` on the window thread, which the
-plane does not prevent.
+`drawImage(video)` and `createImageBitmap(video)` take the picture the show
+thread last showed, converted from its decoded picture on the window's
+thread (IMAGE_BITMAP.md § Slice 3). They read `shown` and pick nothing, so
+the show thread is the one that paces a plane.
 
 ### 5.6 Switch and proof
 

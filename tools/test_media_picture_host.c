@@ -18,7 +18,8 @@
 //     and sample for sample; the length runs to the later end.
 //  3  ROTATION: a picture the container says is turned 90 degrees
 //     counterclockwise is to be turned 270 clockwise; the size stays the
-//     stored one.
+//     stored one, and so do the pixels, which are what a page's video shows
+//     and a canvas takes from it.
 //  4  A KIND THAT CANNOT BE DECODED (os64/media.h, os64_media_open_for): a
 //     picture in a codec not built plays its sound; a sound in a codec not
 //     built (AC-3) plays its picture; each kind is named and said
@@ -360,6 +361,34 @@ static void test_info(const char *dir)
     uint32_t rotation = c.info.rotation;
     clip_close(&c);
     printf("  3 rotation: 90 counterclockwise in the container is %u clockwise\n", rotation);
+
+    // The capture's turned clip, stored 64 by 48 with its left half dark and
+    // its right half light in the first picture. Chrome 159 turns it: 48 by
+    // 64, light above dark (tools/bitmap_captures/chrome159_videos.txt, "a
+    // turned one"). Here it is as stored, in the box and on a canvas alike,
+    // until DEBTS.md's "A picture stored sideways is shown sideways" is paid.
+    snprintf(path, sizeof(path), "%s/turned.mp4", dir);
+    clip_open(&c, path, OS64_MEDIA_WANT_PICTURE);
+    CHECK(c.result == 0 && c.info.rotation == 270 && c.info.width == 64 && c.info.height == 48,
+          "turned: result %d rotation %u size %ux%u", c.result, c.info.rotation, c.info.width, c.info.height);
+    if (c.result == 0) {
+        static _Alignas(64) uint32_t pixels[64 * 48];
+        os64_media_scaler_t *s = NULL;
+        os64_media_got_t got = {0};
+        CHECK(os64_media_scaler_create(64, 48, 0, &s) == 0, "turned: scaler");
+        CHECK(os64_media_next(c.m, OS64_MEDIA_WANT_PICTURE, NULL, 0, &got) == 0 && got.kind == OS64_MEDIA_GOT_PICTURE,
+              "turned: a picture");
+        CHECK(s != NULL && got.picture != NULL && os64_media_scaler_convert(s, got.picture, pixels, 64 * 4) == 0,
+              "turned: converted");
+        bool dark[4] = { (pixels[4 * 64 + 4] & 0xFF) < 128, (pixels[4 * 64 + 59] & 0xFF) < 128,
+                         (pixels[43 * 64 + 4] & 0xFF) < 128, (pixels[43 * 64 + 59] & 0xFF) < 128 };
+        CHECK(dark[0] && !dark[1] && dark[2] && !dark[3], "turned: not as stored: %d %d %d %d", dark[0], dark[1],
+              dark[2], dark[3]);
+        os64_media_picture_release(c.m, got.picture);
+        os64_media_scaler_destroy(s);
+    }
+    clip_close(&c);
+    printf("  3 a turned clip converts as stored, 64 by 48\n");
 
     snprintf(path, sizeof(path), "%s/picture_mpeg4.mp4", dir);
     clip_open(&c, path, OS64_MEDIA_WANT_SOUND | OS64_MEDIA_WANT_PICTURE);

@@ -3239,8 +3239,9 @@ int d_image_data_view(os64_dom_t *, JSContext *, JSValueConst, canvas_rgba8_t *)
 /* A loan of an img's picture, with its pixels when `pixels`, from `dom`,
  * which shows the img: the picture as it is, or, with a width and a height,
  * an SVG drawn at that size (os64_dom_image_provider_t.acquire_sized), which
- * lends the pixels too. d_image_return takes every answer back, and one
- * already taken back. */
+ * lends the pixels too. A video's is the one it shows, its pixels with it
+ * (d_media_still). d_image_return takes every answer back, and one already
+ * taken back. */
 typedef struct {
     os64_dom_t *owner;
     os64_dom_image_provider_t provider;

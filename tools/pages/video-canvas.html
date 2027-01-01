@@ -1,0 +1,93 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pictures copied from a video</title>
+<style>
+body{margin:0;background:#e8edef;color:#24303a;font:16px sans-serif}
+main{max-width:940px;margin:10px auto;padding:0 16px}
+h1{font-size:25px;margin:0 0 6px}p{margin:6px 0}
+.row{display:flex;align-items:flex-start;gap:12px;margin:10px 0;padding:8px 12px;background:#f7fafb}
+.row div{flex:1}
+video,canvas{display:block;background:#fff}
+button{font-size:16px;padding:6px 14px;margin:0 6px 6px 0}
+.box{padding:8px;background:#f0c8c4;font-size:15px}
+.box.right{background:#cfe8cf}
+</style>
+<main>
+<h1>Pictures copied from a video</h1>
+<p>In each row the left picture is a video and the right one is a copy a script
+made of it. <b>What to do</b>, with scripts on: the three steps below. The box in
+a row turns green when that row is right.</p>
+<div class="row"><video id="v1" src="bbb-480p-3s.mp4" width="280" height="158" muted loop></video>
+<canvas id="c1" width="280" height="158"></canvas>
+<div><p><b>1.</b> Press <b>Play</b>. The two move together, the same scene in both, for
+as long as it plays. Press <b>Bigger</b> and <b>Smaller</b>: the video changes size
+and the copy does not. Press <b>Pause</b>: both stop on the same picture.</p>
+<button id="play">Play</button><button id="size">Bigger</button><p class="box" id="b1">not played yet</p></div></div>
+<div class="row"><video id="v2" src="bbb-480p-3s.mp4" width="280" height="158" muted preload="auto"></video>
+<canvas id="c2" width="280" height="158"></canvas>
+<div><p><b>2.</b> This one never plays. Press <b>Next</b> a few times: each press
+moves the video on by half a second, and the copy follows to the same picture,
+upside down.</p>
+<button id="next">Next</button><p class="box" id="b2">waiting for its first picture</p></div></div>
+<div class="row"><video id="v3" width="280" height="158" muted preload="auto"></video>
+<canvas id="c3" width="280" height="158"></canvas>
+<div><p><b>3.</b> Nothing to press. This video comes from another server, which did
+not say the page may have it: the page may show a copy, and may not read what is
+in it. Both pictures are there and the box is green.</p>
+<p class="box" id="b3">waiting for its first picture</p></div></div>
+</main>
+<script>
+function $(id) { return document.getElementById(id); }
+function say(row, good, words) { var b = $('b' + row); b.textContent = words; b.className = good ? 'box right' : 'box'; }
+// 1: a copy for every frame the page draws, and what the copies cost.
+var v1 = $('v1'), x1 = $('c1').getContext('2d'), copies = 0, moved = 0, last = -1, slowest = 0, spent = 0;
+function copy() {
+  var began = performance.now();
+  x1.drawImage(v1, 0, 0, 280, 158);
+  var took = performance.now() - began, now = 0, d;
+  if (v1.paused) return;
+  copies++; spent += took; slowest = Math.max(slowest, took);
+  if (copies % 15 === 0) {
+    d = x1.getImageData(0, 0, 280, 158).data;
+    for (var i = 0; i < d.length; i += 404) now = (now * 31 + d[i]) % 1000003;
+    if (now !== last) moved++;
+    last = now;
+    say(1, moved > 2, copies + ' copies, ' + (spent / copies).toFixed(1) + ' ms each, the slowest ' + slowest.toFixed(1) + ' ms');
+  }
+  requestAnimationFrame(copy);
+}
+$('play').onclick = function () {
+  if (v1.paused) v1.play().then(function () { $('play').textContent = 'Pause'; requestAnimationFrame(copy); },
+                                function (e) { say(1, false, 'it would not play: ' + e.name); });
+  else { v1.pause(); $('play').textContent = 'Play'; copy(); }
+};
+$('size').onclick = function () {
+  var big = v1.width === 280;
+  v1.width = big ? 400 : 280; v1.height = big ? 225 : 158;
+  $('size').textContent = big ? 'Smaller' : 'Bigger';
+};
+// 2: a bitmap of the picture each jump ends on, turned over.
+var v2 = $('v2'), x2 = $('c2').getContext('2d'), jumps = 0;
+function still() {
+  createImageBitmap(v2, {imageOrientation: 'flipY'}).then(function (b) {
+    x2.drawImage(b, 0, 0, 280, 158);
+    say(2, b.width === 854 && b.height === 480, 'copied at ' + v2.currentTime.toFixed(1) + ' seconds, ' + b.width + ' by ' + b.height);
+    b.close();
+  }).catch(function (e) { say(2, false, e.name + ': ' + e.message); });
+}
+v2.addEventListener('canplay', still, {once: true});
+v2.addEventListener('seeked', still);
+$('next').onclick = function () { v2.currentTime = (++jumps % 6) / 2; };
+// 3: the same file from the port after this one.
+var v3 = $('v3'), x3 = $('c3').getContext('2d');
+if (location.protocol === 'file:') say(3, false, 'not tried: it wants this page opened from a server');
+else {
+  v3.onerror = function () { say(3, false, 'the other server, on the port after this one, did not answer'); };
+  v3.addEventListener('canplay', function () {
+    x3.drawImage(v3, 0, 0, 280, 158);
+    try { x3.getImageData(0, 0, 1, 1); say(3, false, 'the page could read it, and may not'); }
+    catch (e) { say(3, e.name === 'SecurityError', 'shown, and reading it is refused: ' + e.name); }
+  }, {once: true});
+  v3.src = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1) + location.pathname.replace(/[^\/]*$/, 'bbb-480p-3s.mp4');
+}
+</script>

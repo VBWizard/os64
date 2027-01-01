@@ -82,10 +82,13 @@ enum { CLOCKED_TIMEUPDATE = 1, CLOCKED_PROGRESS = 2 };
  * picture drawn twice is converted once. One block, charged to the page's
  * canvas bytes, this at its head and the pixels at its next 64-byte line;
  * it goes with the session, when the video changes size, and at the first
- * media turn STILL_KEPT_MS after the last ask. */
+ * media turn STILL_KEPT_MS after the last ask. While it is there the
+ * element is not parked (park_effect): a page that copies a video it never
+ * put in the document has the last picture when the video ends. */
 typedef struct {
     os64_dom_media_still_t lent;    /* `pixels` lies in this block */
-    uint64_t asked_ms;
+    uint64_t asked_ms;              /* when it was made, then the media turn that found it asked for */
+    bool asked;                     /* since that turn: an ask, one a frame, reads no clock */
 } DMediaStill;
 #define STILL_KEPT_MS 5000
 /* The most a picture may hold, as an img's does (a canvas's own limit). */
@@ -215,6 +218,21 @@ static void still_drop(os64_dom_t *dom, DMediaElement *m)
 {
     d_canvas_release(dom, m->still, 0);
     m->still = NULL;
+}
+
+/* A kept still at a media turn: asked for since the last one, its time
+ * starts again from here; its time over, it goes, and the host is told. */
+static void still_turn(os64_dom_t *dom, DMediaElement *m)
+{
+    uint64_t now = d_host_now_ms(dom);
+    if (m->still->asked) {
+        m->still->asked = false;
+        m->still->asked_ms = now;
+    } else if (now >= m->still->asked_ms + STILL_KEPT_MS) {
+        still_drop(dom, m);
+        if (m->session != NULL && dom->media_provider.still_rest != NULL)
+            dom->media_provider.still_rest(dom->media_provider.opaque, m->session);
+    }
 }
 
 /* The session given back. An attached MediaSource's is the fed
@@ -957,10 +975,12 @@ static void step(os64_dom_t *dom, DMediaElement *m)
 
 /* Count idle decoders, since an effect can still be playing when eight
  * others have started. A pool may rewind its finished clip before parking
- * it. At zero a fresh session can resume from its natural start. */
+ * it. At zero a fresh session can resume from its natural start. A video
+ * a canvas is taking keeps its session, and so its last picture, for as long
+ * as its still is kept (still_turn). */
 static void park_effect(os64_dom_t *dom, DMediaElement *m, DMediaElement **kept)
 {
-    if (m->session == NULL || !JS_IsUndefined(m->fed) || !m->paused || m->connected || m->seeking)
+    if (m->session == NULL || !JS_IsUndefined(m->fed) || !m->paused || m->connected || m->seeking || m->still != NULL)
         return;
     if (!m->ended && m->error == 0 && !(m->short_replay && m->position == 0))
         return;
@@ -1002,11 +1022,7 @@ bool os64_dom_media_turn(os64_dom_t *dom)
     }
     DMediaElement *idle[IDLE_EFFECT_LIMIT] = {0};
     for (DMediaElement *m = s->records; m != NULL; m = m->next) {
-        if (m->still != NULL && d_host_now_ms(dom) >= m->still->asked_ms + STILL_KEPT_MS) {
-            still_drop(dom, m);
-            if (m->session != NULL && dom->media_provider.still_rest != NULL)
-                dom->media_provider.still_rest(dom->media_provider.opaque, m->session);
-        }
+        if (m->still != NULL) still_turn(dom, m);
         step(dom, m);
         park_effect(dom, m, idle);
     }
@@ -1852,7 +1868,7 @@ static const char *still_make(os64_dom_t *dom, DMediaElement *m)
         return status == OS64_GEOMETRY_LIMIT ? "over the page's canvas memory" : "no memory for it";
     m->still = block;
     uintptr_t pixels = ((uintptr_t)block + sizeof(DMediaStill) + STILL_ALIGN - 1) & ~(uintptr_t)(STILL_ALIGN - 1);
-    *m->still = (DMediaStill){.lent = {(uint32_t *)pixels, w, h, 0, false}};
+    *m->still = (DMediaStill){.lent = {(uint32_t *)pixels, w, h, 0, false}, .asked_ms = d_host_now_ms(dom)};
     return NULL;
 }
 
@@ -1869,7 +1885,7 @@ static os64_dom_image_status_t still_lend(os64_dom_t *dom, DMediaElement *m, os6
         if (why != NULL) return still_refused(dom, m, why);
     }
     os64_dom_media_still_t *lent = &m->still->lent;
-    m->still->asked_ms = d_host_now_ms(dom);
+    m->still->asked = true;
     os64_dom_media_still_answer_t answer = host->still(host->opaque, m->session, lent);
     if (answer == OS64_DOM_MEDIA_STILL_REFUSED) return still_refused(dom, m, "no memory to convert it");
     if (answer != OS64_DOM_MEDIA_STILL_READY) return OS64_DOM_IMAGE_PENDING;

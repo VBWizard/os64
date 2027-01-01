@@ -161,6 +161,7 @@ done
 # themselves and write none.
 gen "${V[@]}" -map 0:v "${X264[@]}" "$work/upright.mp4"
 gen -display_rotation 90 -i "$work/upright.mp4" -c copy "$work/rotated_ccw90.mp4"
+cp tools/bitmap_captures/turned.mp4 "$work/turned.mp4"
 gen "${V[@]}" -vf tinterlace=4 -map 0:v -c:v libx264 -preset ultrafast -flags +ildct+ilme -x264-params tff=1 \
     -pix_fmt yuv420p "$work/interlaced.mp4"
 # Dense pictures beside a sound, past libmedia's eight MiB of kept packets

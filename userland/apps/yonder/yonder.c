@@ -12283,9 +12283,9 @@ static const char *const kPaintStage[PS_COUNT] = {
 // frame work whose time is still to come (frame_plan_step), an intersection
 // observer's delay, a pointer cancel owed, a canvas's video picture to let
 // go (os64_dom_media_next), and the shown page's view step once it is due
-// (os64_dom_view_owed). The retry is a tick of the system
-// clock: the loop that owes the moment comes round within it, and
-// no oftener than the clock that wakes the ticker.
+// (os64_dom_view_owed). The retry is a tick of the system clock: the loop
+// that owes the moment comes round within it, and no oftener than the clock
+// that wakes the ticker.
 #define DEADLINE_RETRY_MS 10
 typedef enum {
     PAST_SETTLE, PAST_ARRIVAL, PAST_STREAM, PAST_TIMERS, PAST_PICTURES, PAST_FRAMES, PAST_DOWNLOADS, PAST_COUNT
@@ -12434,10 +12434,11 @@ static struct {
     } ticked[TICKED_MAX];
     int32_t nticked;
     uint64_t ticked_rest;
-    // The videos' (videos_tick, pane_video): pictures asked for and
-    // answered changed, and each paint of one by the plain path (rows
-    // copied to the window) or the general one (drawn as a picture is);
-    // the main thread's time asking (the pick) and drawing them.
+    // The videos' (videos_tick, pane_video): a frame's asks for a picture,
+    // and the pictures that changed in a box, a canvas's ask among what
+    // moves them (video_frame_taken); each paint of one by the plain path
+    // (rows copied to the window) or the general one (drawn as a picture
+    // is); the main thread's time in a frame's asks and drawing them.
     uint64_t video_frames, video_pictures, video_plain, video_general;
     uint64_t video_ask_us, video_draw_us;
     // The paints a video covered (view_paint_parts): those that began at the
@@ -25208,10 +25209,12 @@ static void keys_turn(void)
 // and can be seen, each frame of the display asks the player for the
 // picture at that frame's blank and marks the box when it changed
 // (videos_tick). One that cannot be seen is not asked: its player retires
-// what the clock passes, and its sound plays on.
+// what the clock passes, and its sound plays on. A script that copies a
+// video to a canvas asks for the picture too, seen or not
+// (video_still_pick).
 // A video's session opened (media_open): one past VIDEOS_MAX plays (its
 // player converts at the picture's own size until a paint tells another,
-// media.c) and draws no picture.
+// media.c) and draws no picture in its box.
 static void video_add(const os64_html_node_t *node, yonder_media_t *session)
 {
     for (int32_t i = 0; i < VIDEOS_MAX; i++)
@@ -29313,7 +29316,7 @@ static void media_still_refused(void *opaque, const os64_html_node_t *node, uint
     media_element_name(node, element, sizeof(element));
     yonder_bitmap_refusal(refusal, sizeof(refusal), width, height, why);
     os64_snprintf(said, sizeof(said), "%s, for a canvas: %s", element, refusal);
-    yonder_diag_failed(p != NULL ? p->diag : NULL, "video picture", said);
+    yonder_diag_failed(p != NULL ? frames_diag(p) : NULL, "video picture", said);
 }
 static bool media_activated(void *opaque)
 {

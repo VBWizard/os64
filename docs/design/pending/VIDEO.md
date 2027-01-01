@@ -20,7 +20,7 @@ product video, or a link straight to the file.
 | MP4 / H.264 (8-bit 4:2:0) with AAC or no sound | Media Source Extensions (script-fed streams: the big video sites; built since, MEDIA_SOURCE.md) |
 | the picture in its box, at frame pace, in step with the sound | WebM, VP9; AV1 (a second decoder port, dav1d) |
 | `poster`, `videoWidth`/`videoHeight`, `object-fit` | captions drawn over the picture |
-| `<video controls>` over the picture; a page for a linked video file | `drawImage(video)` into a canvas, `requestVideoFrameCallback` |
+| `<video controls>` over the picture; a page for a linked video file | `drawImage(video)` into a canvas (built since, IMAGE_BITMAP.md § Slice 3), `requestVideoFrameCallback` |
 | silent files and muted clips, at their true cost | picture-in-picture, 10-bit and HDR |
 | full screen (§ 9; its last slice, Rulings 4) | protected (DRM) streams: not planned |
 

@@ -160,8 +160,50 @@ void yonder_media_play(yonder_media_t *m) { (void)m; }
 void yonder_media_pause(yonder_media_t *m) { (void)m; }
 void yonder_media_seek(yonder_media_t *m, double seconds, uint64_t generation) { (void)m; (void)seconds; (void)generation; }
 void yonder_media_settings(yonder_media_t *m, double gain, bool muted, bool loop) { (void)m; (void)gain; (void)muted; (void)loop; }
+/* A player with a picture, for the cases of a canvas that takes it
+ * (test_yonder_video_picture.inc): each frame call moves it one on till
+ * `last`, and a still is 64 by 48 of the one picked, its grey eight times
+ * its number. Off, there is no picture. */
+static struct {
+    bool on, tainted, refused;
+    uint32_t number, last;
+    int frames, stills, rests;
+    int64_t blank, period;
+} fake_picture;
+static uint32_t fake_picture_pixels[64 * 48];
 bool yonder_media_frame(yonder_media_t *m, int64_t blank, int64_t period, os64_media_player_frame_t *out)
-{ (void)m; (void)blank; (void)period; memset(out, 0, sizeof(*out)); return false; }
+{
+    (void)m;
+    memset(out, 0, sizeof(*out));
+    if (!fake_picture.on)
+        return false;
+    fake_picture.frames++;
+    fake_picture.blank = blank;
+    fake_picture.period = period;
+    bool changed = fake_picture.number < fake_picture.last;
+    fake_picture.number += changed;
+    *out = (os64_media_player_frame_t){fake_picture_pixels, 64, 48, fake_picture.number, changed};
+    return fake_picture.number != 0;
+}
+os64_dom_media_still_answer_t yonder_media_still(yonder_media_t *m, os64_dom_media_still_t *still)
+{
+    (void)m;
+    if (!fake_picture.on || fake_picture.number == 0)
+        return OS64_DOM_MEDIA_STILL_NONE;
+    still->origin_clean = !fake_picture.tainted;
+    if (still->pixels == NULL)
+        return OS64_DOM_MEDIA_STILL_READY;
+    if (fake_picture.refused)
+        return OS64_DOM_MEDIA_STILL_REFUSED;
+    if (still->number != fake_picture.number) {
+        fake_picture.stills++;
+        for (size_t i = 0; i < (size_t)still->width * still->height; i++)
+            still->pixels[i] = 0xff000000u | (fake_picture.number * 8) * 0x010101u;
+        still->number = fake_picture.number;
+    }
+    return OS64_DOM_MEDIA_STILL_READY;
+}
+void yonder_media_still_rest(yonder_media_t *m) { (void)m; fake_picture.rests++; }
 void yonder_media_size(yonder_media_t *m, uint32_t width, uint32_t height) { (void)m; (void)width; (void)height; }
 /* A player with a plane, for the planes' cases (test_yonder_planes.inc):
  * its facts, and `shown` a picture of its own. Off, there is no player. */
@@ -221,6 +263,11 @@ void yonder_media_facts(yonder_media_t *m, os64_dom_media_facts_t *out)
     out->duration = out->arrived = 3600;
     out->sounding = true;
     out->position = (double)(yonder_now_ms() - fake_media_began) / 1000.0;
+    if (fake_picture.on) {
+        out->picture = true;
+        out->width = 64;
+        out->height = 48;
+    }
     if (fake_media_failing) {
         out->error = 3;
         snprintf(out->message, sizeof(out->message), "damaged past decoding");
@@ -25125,6 +25172,7 @@ static void frames_navigation_review_cases(void) {
 #include "test_yonder_frames_pictures.inc"
 #include "test_yonder_notification.inc"
 #include "test_yonder_bitmap.inc"
+#include "test_yonder_video_picture.inc"
 #include "test_yonder_svg_measure.inc"
 #include "test_yonder_svg_outline.inc"
 #include "test_yonder_frames_into.inc"
@@ -25255,6 +25303,8 @@ int main(void)
             notification_cases();
         } else if (os64_streq(only,"bitmap")) {
             bitmap_cases();
+        } else if (os64_streq(only,"video-picture")) {
+            video_picture_cases();
         } else if (os64_streq(only,"nav")) {
             frames_navigation_cases();
             frames_navigation_fairness_cases();
@@ -25874,6 +25924,7 @@ int main(void)
     leaving_cases();
     notification_cases();
     bitmap_cases();
+    video_picture_cases();
     frames_blob_cases();
     frames_local_cases();
     file_door_cases();
