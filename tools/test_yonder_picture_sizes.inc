@@ -49,6 +49,8 @@ static void sizes_pure_cases(void)
     check(kw == 1000 && kh == 1, "sizes: a strip met on its short axis stays whole");
     yonder_picture_kept_size(7, 3, 2, 1, &kw, &kh);
     check(kw == 3 && kh == 1, "sizes: the other axis rounds up");
+    yonder_picture_kept_size(3, 7, 1, 2, &kw, &kh);
+    check(kw == 1 && kh == 3, "sizes: and rounds up when it is the height");
     /* Asked again of its own answer, it answers no less: a picture kept at
      * what it said is never found smaller than it needs. */
     uint32_t seed = 12345, bad = 0;
@@ -90,6 +92,14 @@ static void sizes_pure_cases(void)
         os64_free(src);
         os64_free(dst);
     }
+    /* The comparison above allows one either way for the doubles' own error,
+     * so the rounding is asked for with averages that are exact halves. */
+    static const uint32_t halves[2][2] = {{0xff0a141e, 0xff0b151f}, {0x80282828, 0x81282828}};
+    uint32_t half[2] = {0, 0};
+    check(yonder_reduce_picture(halves[0], 2, 1, &half[0], 1, 1) && half[0] == 0xff0b151f,
+          "sizes: a colour halfway between two is rounded up, in every channel");
+    check(yonder_reduce_picture(halves[1], 2, 1, &half[1], 1, 1) && half[1] == 0x81282828,
+          "sizes: and so is an alpha");
     uint32_t one = 0xff102030, out = 0xdeadbeef;
     check(!yonder_reduce_picture(&one, 1, 1, &out, 2, 1) && !yonder_reduce_picture(&one, 1, 1, &out, 0, 1) &&
           out == 0xdeadbeef, "sizes: a reduction that would grow, or to nothing, is refused untouched");
@@ -241,6 +251,43 @@ static void sizes_page_cases(void)
     check(g.page.resample_owed == 0 && sizes_held() == NULL, "sizes: a picture kept at its need is left alone");
     sizes_close();
 
+    /* Two fixed boxes: the first ask covers the larger, whichever the page
+     * names last. */
+    sizes_open("<!doctype html><style>body{margin:0}img{display:block}</style>"
+               "<img src='https://t.test/a.png' width=200 height=100>"
+               "<img src='https://t.test/a.png' width=100 height=50>", "SIZED 400x200");
+    pictures_start(&g.page);
+    job = sizes_held();
+    check(g.page.npics == 1 && job && job->cover_w == 200 && job->cover_h == 100,
+          "sizes: two fixed boxes are asked for at the larger");
+    sizes_close();
+
+    /* A fixed box beside one that waits on the picture: the waiting box may
+     * need every pixel, so the fixed one's size is not asked for. */
+    sizes_open("<!doctype html><style>body{margin:0}img{display:block}</style>"
+               "<img src='https://t.test/a.png' width=100 height=50>"
+               "<img src='https://t.test/a.png'>", "SIZED 400x200");
+    pictures_start(&g.page);
+    job = sizes_held();
+    check(g.page.npics == 1 && job && job->cover_w == 0 && job->cover_h == 0,
+          "sizes: one box that waits on the picture asks for it whole, whatever the others fix");
+    sizes_close();
+
+    /* A background at its own size tiles by the picture's natural size, not
+     * by the smaller pixels an earlier use had it kept at: it is drawn, and
+     * so needed, whole. */
+    sizes_open("<!doctype html><style>body{margin:0}img{display:block}"
+               "div{width:400px;height:200px;background:url(https://t.test/a.png) no-repeat}</style>"
+               "<img src='https://t.test/a.png' width=100 height=50><div></div>", "SIZED 400x200");
+    pictures_start(&g.page);
+    check(sizes_run() && g.page.npics == 1 && g.page.pics[0].image.width == 100,
+          "sizes: a fixed box has it kept small before a background is laid out");
+    sizes_layout(1000);
+    job = sizes_held();
+    check(job && job->resample && job->cover_w == 400 && job->cover_h == 200,
+          "sizes: a background at its own size needs the picture's own size, not the kept one");
+    sizes_close();
+
     sizes_open("<!doctype html><p>Canvas source</p>", "SIZED 400x200");
     int32_t canvas_index = picture_for_mode(&g.page, "data:image/png,SIZED%20400x200", 1);
     pictures_feed(&g.page);
@@ -371,6 +418,37 @@ static void sizes_page_cases(void)
     check(g.page.npics == 1 && job && job->cover_w == 200 && job->cover_h == 100,
           "sizes: kept at the larger of its uses");
     sizes_close();
+    /* The larger use walked first: the smaller one after it takes nothing
+     * away. */
+    sizes_open("<!doctype html><style>body{margin:0}img{display:block;width:100px}"
+               "div{width:300px;height:150px;background-image:url(https://t.test/a.png);"
+               "background-size:200px 100px}</style><div></div><img src='https://t.test/a.png'>",
+               "SIZED 400x200");
+    pictures_start(&g.page);
+    check(sizes_run(), "sizes: two uses, the larger first");
+    sizes_layout(1000);
+    job = sizes_held();
+    check(g.page.npics == 1 && job && job->cover_w == 200 && job->cover_h == 100,
+          "sizes: and the larger still wins");
+    sizes_close();
+
+    /* A resample owed while the pool has no place for it, and a zoom that
+     * needs the picture whole before one is free: nothing is owed now, so
+     * nothing is asked for when the place comes. */
+    sizes_open("<!doctype html><style>body{margin:0}img{display:block;width:100px}</style>"
+               "<img src='https://t.test/a.png'>", "SIZED 400x200");
+    pictures_start(&g.page);
+    check(sizes_run(), "sizes: whole, for a resample that waits");
+    g.page.in_flight = PICTURES_AT_ONCE;
+    sizes_layout(1000);
+    check(sizes_held() == NULL && g.page.resample_owed == 1, "sizes: with every place taken, the resample waits");
+    sizes_layout(4000);
+    check(g.page.resample_owed == 0 && !g.page.pics[0].resample_owed,
+          "sizes: drawn whole again, the resample it waited for is withdrawn");
+    g.page.in_flight = 0;
+    pictures_feed(&g.page);
+    check(sizes_held() == NULL && g.page.pics[0].image.width == 400, "sizes: and is not asked for later");
+    sizes_close();
 
     /* The canvas's picture is drawn in the ROOT's origin box. */
     sizes_open("<!doctype html><style>html{margin:0}body{margin:100px;height:50px;"
@@ -412,6 +490,8 @@ static void sizes_page_cases(void)
     check(sizes_run() && g.page.pics[0].kind == YONDER_PICTURE_SVG, "sizes: the SVG arrives");
     sizes_layout(1000);
     check(sizes_held() == NULL && g.page.resample_owed == 0, "sizes: an SVG is not resampled");
+    check(g.page.pics[0].need_w == 0 && g.page.pics[0].need_h == 0,
+          "sizes: the size an SVG is drawn at is never recorded as a size to keep");
     sizes_close();
 
     /* No memory to ask for a resample: a fact, the picture as it was, and
