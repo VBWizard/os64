@@ -321,11 +321,23 @@ static struct {
     pthread_cond_t c;
     bool on;                // planes are made
     bool made, poked;
+    bool hidden;            // the caller took the plane's place away (plane_hide)
     int64_t made_at;
     uint32_t *pixels;
     uint32_t w, h;
     uint64_t frames, waits_patience;
 } s_gui = {.m = PTHREAD_MUTEX_INITIALIZER, .c = PTHREAD_COND_INITIALIZER};
+
+// What a caller does before it closes a player on a plane: the plane loses
+// its place. One closed with its plane still placed ends without giving it
+// back, and no other plane could be made here.
+static void plane_hide(void)
+{
+    pthread_mutex_lock(&s_gui.m);
+    s_gui.hidden = true;
+    pthread_cond_broadcast(&s_gui.c);
+    pthread_mutex_unlock(&s_gui.m);
+}
 
 #define PERIOD_NS 16666667ull
 uint64_t os64_syscall_host(uint64_t n, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
@@ -341,6 +353,7 @@ uint64_t os64_syscall_host(uint64_t n, uint64_t a, uint64_t b, uint64_t c, uint6
     case SYSCALL_GUI_PLANE_CREATE:
         if (!s_gui.made) {
             s_gui.made = true;
+            s_gui.hidden = false;
             s_gui.made_at = os64_micros();
             s_gui.w = (uint32_t)b;
             s_gui.h = (uint32_t)c;
@@ -374,14 +387,14 @@ uint64_t os64_syscall_host(uint64_t n, uint64_t a, uint64_t b, uint64_t c, uint6
         int64_t period = (int64_t)(PERIOD_NS / 1000);
         for (;;) {
             now = os64_micros();
-            bool placed = s_gui.made && now >= s_gui.made_at + PLACE_AFTER_US;
+            bool placed = s_gui.made && !s_gui.hidden && now >= s_gui.made_at + PLACE_AFTER_US;
             if (s_gui.poked) {
                 s_gui.poked = false;
                 *out = (os64_gui_plane_frame_t){.why = OS64_GUI_PLANE_POKED, .placed = placed};
                 break;
             }
             int64_t blank = (now / period + 1) * period;
-            int64_t until = placed ? blank : s_gui.made_at + PLACE_AFTER_US;
+            int64_t until = placed ? blank : s_gui.hidden ? patience_end : s_gui.made_at + PLACE_AFTER_US;
             if (until > patience_end && c != OS64_GUI_PLANE_WAIT_FOREVER) until = patience_end;
             if (now >= until) {
                 if (placed && now >= blank - 100) {
@@ -836,6 +849,7 @@ static void play(const play_case_t *pc)
            (unsigned long)f.pace.shown, (unsigned long)f.pace.dropped, (unsigned long)f.pace.skipped,
            (unsigned long)f.pace.resyncs, f.clock_state);
 
+    plane_hide();
     os64_media_player_close(player);
     os64_media_fed_close(fed);
     for (int i = 0; i < 500 && !__atomic_load_n(&s_finished, __ATOMIC_ACQUIRE); i++) os64_sleep(10);
@@ -976,6 +990,7 @@ static void stills_open(os64_media_fed_t **fed, os64_media_output_t **output, bo
 
 static void stills_close(os64_media_fed_t *fed, os64_media_output_t *output)
 {
+    plane_hide();
     os64_media_player_close(s_still_player);
     os64_media_fed_close(fed);
     for (int i = 0; i < 500 && !__atomic_load_n(&s_finished, __ATOMIC_ACQUIRE); i++) os64_sleep(10);
