@@ -429,6 +429,10 @@ static void dom_cluster_cases(void)
                 "commitTarget.remove();throws('InvalidStateError',()=>commitMotion.commitStyles());"
                 "commitMotion.cancel();commitParent.remove();",
                 "cluster round3: commitStyles uses destination rendering and computed style");
+            /* The body that setAttribute's value conversion moves into B's
+             * document has its handler's place among B's listeners from the
+             * set. It joins the tree after the listener does, so nothing but
+             * the set could have put the handler first. */
             realm_script(realms[0],
                 "globalThis.movedBody=document.createElement('body');B.document.adoptNode(movedBody);"
                 "globalThis.bodyCalls=[];globalThis.bodyCallback=function(e){bodyCalls.push(this===B&&window.event===e)};"
@@ -437,9 +441,10 @@ static void dom_cluster_cases(void)
                 "movedBody.onload=null;assert(B.onload===null);"
                 "globalThis.bodyAttrs=[];globalThis.bodyListener=()=>bodyAttrs.push('listener');"
                 "globalThis.savedBody=B.document.body;globalThis.attributeBody=document.createElement('body');"
-                "try{attributeBody.setAttribute('onresize',{toString(){B.document.documentElement.replaceChild(attributeBody,savedBody);"
+                "try{attributeBody.setAttribute('onresize',{toString(){B.document.adoptNode(attributeBody);"
                 "return 'A.bodyAttrs.push(window===B)'}});"
-                "A.EventTarget.prototype.addEventListener.call(B,'resize',bodyListener);B.dispatchEvent(new C.Event('resize'));"
+                "A.EventTarget.prototype.addEventListener.call(B,'resize',bodyListener);"
+                "B.document.documentElement.replaceChild(attributeBody,savedBody);B.dispatchEvent(new C.Event('resize'));"
                 "assert(bodyAttrs.join()==='true,listener','attribute handler precedes later listener')}"
                 "finally{B.document.documentElement.replaceChild(savedBody,attributeBody);B.onresize=null;B.removeEventListener('resize',bodyListener)}"
                 "globalThis.movedFrameset=document.createElement('frameset');C.document.adoptNode(movedFrameset);"

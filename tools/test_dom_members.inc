@@ -102,16 +102,18 @@ static void members_style_cases(void)
         "r.style.color='red';assert(L.length===1&&/^style=/.test(L[0]),'a name\\'s set runs its reactions: '+L);"
         "L=[];r.style['background-color']='blue';assert(L.length===1,'dashed too: '+L);r.remove();",
         "members: a name's set runs the element's reactions");
-    /* Every name drawn keeps a value and every name undrawn keeps none, so
-     * no name is in both tables; the drawn ones are every agent's. */
+    /* Every name drawn keeps a value and every name undrawn keeps none,
+     * its own or another name's, so no name is in both tables; the drawn
+     * ones are every agent's. */
     static const char kBoth[] =
-        "function kept(){var s=document.createElement('div').style,out={kept:[],not:[]};"
+        "function kept(){var s=document.createElement('div').style,out={kept:[],not:[],wrote:[]};"
         "for(var n of Object.getOwnPropertyNames(s)){if(/^[0-9]+$/.test(n))continue;s.cssText='';s[n]='inherit';"
-        "(s[n]==='inherit'?out.kept:out.not).push(n);}return out;}";
+        "if(s[n]==='inherit')out.kept.push(n);else{out.not.push(n);if(s.cssText!=='')out.wrote.push(n);}}return out;}";
     char source[4096];
     snprintf(source, sizeof(source), MEMBERS_ASSERT "%s"
         "var r=kept();globalThis.membersChrome=r;"
-        "assert(r.not.length>300&&r.not.indexOf('accentColor')>=0&&r.not.indexOf('color')<0,'chrome: '+r.not.length);",
+        "assert(r.not.length>300&&r.not.indexOf('accentColor')>=0&&r.not.indexOf('color')<0,'chrome: '+r.not.length);"
+        "assert(r.wrote.length===0,'an undrawn name writes under no other name: '+r.wrote.slice(0,5).join());",
         kBoth);
     dom_script(&f, source, "members: the in-both test under Chrome's agent");
     chrome_agent = NULL;

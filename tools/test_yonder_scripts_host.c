@@ -465,6 +465,24 @@ static bool geometry_refuse_layout;
  * cannot be measured beside a frame that can), and how many were tried. */
 static const os64_html_document_t *geometry_refuse_doc;
 static uint64_t geometry_refused_doc_tries;
+/* The next layout of this one document answered as one that stopped partway
+ * (flow_incomplete), once, and the document's layouts refused from then on,
+ * until the case puts geometry_refuse_doc back: the retry of a page whose
+ * old tree was let go for the room. The tree so answered is named until the
+ * next layout begins. */
+static const os64_html_document_t *geometry_partial_doc;
+static const flow_tree_t *geometry_partial_tree;
+static void geometry_partial_over(void) { geometry_partial_tree=NULL; }
+static void geometry_partial_take(const os64_html_document_t *doc, const flow_tree_t *tree) {
+    if(geometry_partial_doc==NULL || doc!=geometry_partial_doc || tree==NULL) return;
+    geometry_partial_tree=tree;
+    geometry_partial_doc=NULL;
+    geometry_refuse_doc=doc;
+}
+bool __real_flow_incomplete(const flow_tree_t *);
+bool __wrap_flow_incomplete(const flow_tree_t *tree) {
+    return (tree!=NULL && tree==geometry_partial_tree) || __real_flow_incomplete(tree);
+}
 /* A case's hook at every read of the clock: what script cannot do itself
  * (frames_turns_cases frees a frame between two callbacks). */
 static void (*micros_hook)(void);
@@ -1325,6 +1343,7 @@ static void retire_sample(const os64_html_document_t *doc) {
 flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_t *model,
     int32_t width,const flow_env_t *env) {
     retire_sample(doc);
+    geometry_partial_over();
     // A refusal after reclaiming the old geometry exercises the retry's
     // teardown and recovery, rather than the usual preserve-old-tree path.
     if(budget_active && budget_refuse_retry && g.page.tree==NULL) {
@@ -1334,6 +1353,7 @@ flow_tree_t *__wrap_flow_layout(const os64_html_document_t *doc,const os64_page_
     if(geometry_refuse_layout) return NULL;
     if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout(doc,model,width,env);
+    geometry_partial_take(doc,tree);
     if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
     layout_delay_spend();
@@ -1347,6 +1367,7 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
     int32_t width,const flow_env_t *env,const flow_tree_t *previous,const flow_reuse_inputs_t *inputs,flow_profile_t *profile,
     int64_t (*clock)(void *),void *clock_ctx) {
     retire_sample(doc);
+    geometry_partial_over();
     // A refusal after reclaiming the old geometry exercises the retry's
     // teardown and recovery, rather than the usual preserve-old-tree path.
     if(budget_active && budget_refuse_retry && g.page.tree==NULL) {
@@ -1357,6 +1378,7 @@ flow_tree_t *__wrap_flow_layout_incremental(const os64_html_document_t *doc,cons
     if(geometry_refuse_doc!=NULL && doc==geometry_refuse_doc) { geometry_refused_doc_tries++; return NULL; }
     flow_tree_t *tree=__real_flow_layout_incremental(doc,model,width,env,previous,inputs,profile,clock,clock_ctx);
     if(profile) last_graft_profile=*profile;
+    geometry_partial_take(doc,tree);
     if((cost_doc!=NULL && doc==cost_doc) || (cost_frames && doc!=page_doc(&g.page))) cost_spend(PS_LAYOUTS);
     clock_us+=geometry_layout_delay;
     layout_delay_spend();
@@ -4293,34 +4315,41 @@ static void player_cases(void) {
         pv->p.w.focused = false;
         strips_turn(false);
         /* Keys queued together reach the window in one turn: the stop a Tab
-         * moves to is settled before the next key, not at the turn. */
-        bool was_running = g.running;
+         * moves to is settled before the next key, not at the turn. With
+         * the page's scripts running, the focus's own events may lay the
+         * page out and so settle every player on the way; with them off
+         * the window's settling after the Tab is all there is. */
+        bool was_running = g.running, were_scripts = g.scripts_on;
         g.running = true;
         os64_gui_event_t tab = {.type = OS64_GUI_EVENT_KEY_DOWN, .key = {.ascii = '\t'}};
         os64_gui_event_t back = tab, space = tab;
         back.key.modifiers = OS64_GUI_MOD_SHIFT;
         space.key.ascii = ' ';
-        os64_ui_set_focus(&g.ui, &pa->p.w);
-        strips_turn(false);
-        pd->full_asked = false;
-        window_event(NULL, &tab);               // the audio's player to the second video's strip
-        window_event(NULL, &tab);               // to its button
-        window_event(NULL, &space);
-        strips_turn(false);
-        check(g.ui.focus == &pd->p.w && pd->full_asked && pd->p.on_full,
-              "player: two Tabs and a Space in one turn reach the button, and the turn keeps the stop");
-        pd->full_asked = false;
-        os64_ui_set_focus(&g.ui, &pa->p.w);
-        strips_turn(false);
-        pv->full_asked = false;
-        pv->nasks = 0;
-        window_event(NULL, &back);              // from the audio's player back into the first video
-        window_event(NULL, &space);
-        check(g.ui.focus == &pv->p.w && pv->full_asked && pv->nasks == 0,
-              "player: Shift+Tab and a Space in one turn: the Space is the button's");
-        pv->full_asked = false;
-        os64_ui_set_focus(&g.ui, NULL);
-        strips_turn(false);
+        for (int off = 0; off < 2; off++) {
+            g.scripts_on = off == 0 && were_scripts;
+            os64_ui_set_focus(&g.ui, &pa->p.w);
+            strips_turn(false);
+            pd->full_asked = false;
+            window_event(NULL, &tab);               // the audio's player to the second video's strip
+            window_event(NULL, &tab);               // to its button
+            window_event(NULL, &space);
+            strips_turn(false);
+            check(g.ui.focus == &pd->p.w && pd->full_asked && pd->p.on_full,
+                  "player: two Tabs and a Space in one turn reach the button, and the turn keeps the stop");
+            pd->full_asked = false;
+            os64_ui_set_focus(&g.ui, &pa->p.w);
+            strips_turn(false);
+            pv->full_asked = false;
+            pv->nasks = 0;
+            window_event(NULL, &back);              // from the audio's player back into the first video
+            window_event(NULL, &space);
+            check(g.ui.focus == &pv->p.w && pv->full_asked && pv->nasks == 0,
+                  "player: Shift+Tab and a Space in one turn: the Space is the button's");
+            pv->full_asked = false;
+            os64_ui_set_focus(&g.ui, NULL);
+            strips_turn(false);
+        }
+        g.scripts_on = were_scripts;
         g.running = was_running;
         s_tab_back = false;
         pv->nasks = 0;
@@ -5984,7 +6013,9 @@ static bool loop_scripts_off;   /* the next loop_page's window: scripts off */
 /* The next loop_page's address as asked for, and as its head says it ended
  * after redirects: NULL for the usual pair. */
 static const char *loop_asked, *loop_final;
-static void loop_page(const char *rest) {
+/* The page `rest` begins, its body's end still to come: more may be posted,
+ * and then the verdict. */
+static void loop_page_begin(const char *rest) {
     stream_window();
     g.scripts_on=!loop_scripts_off; g.script_ms=5000; now_ms=100;
     g.modern=!loop_modern_off;
@@ -5995,8 +6026,11 @@ static void loop_page(const char *rest) {
     h.encrypted=loop_encrypted;
     yonder_mail_post_head(g.stream.mail,&h);
     stream_post_body((const uint8_t *)html,strlen(html),YONDER_STREAM_CHUNK);
-    stream_post_verdict(true,OS64_FETCH_OK,"");
     free(html);
+}
+static void loop_page(const char *rest) {
+    loop_page_begin(rest);
+    stream_post_verdict(true,OS64_FETCH_OK,"");
 }
 /* Turns until one says there is nothing more to do now, the page on screen
  * laid out in each with the sheets that came to it; false if the stream
@@ -20081,6 +20115,20 @@ static void frames_script_cases(void) {
     check(a!=NULL && !(a->frame_events_owed&FRAME_OWES_DOM_LOADED),"frame scripts: a frame admitted after its parse is owed no DOMContentLoaded");
     frames_load_drop();
 
+    /* Between the two, the parse over and the load waiting for a sheet, a
+     * window made then reads "interactive". */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p id=x>-</p><link rel=stylesheet href=held.css>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && !a->load_begun && (a->frame_host==NULL || yonder_frame_member(a->frame_host)==NULL),
+          "frame scripts: a parsed frame with no window waits for its sheet");
+    check(frames_js("out.textContent=document.getElementById('a').contentDocument.readyState") &&
+          probe_text_is("out","interactive"),
+          "frame scripts: a frame admitted between its parse's end and its load reads interactive");
+    (void)sheet_land("held.css","p{color:#123456}");
+    frames_load_drop();
+
     /* A frame navigated to a text body, its head in and none of its bytes,
      * still shows its parsed document, whose load waited for the sheet it
      * asked for when the navigation's start aborted it: a window made for
@@ -20212,6 +20260,31 @@ static void frames_script_cases(void) {
           frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
           probe_text_is("out","loading,rinteractive,rcomplete,"),
           "frame scripts: a document a navigation aborts hears no DOMContentLoaded it was owed, one readystatechange more");
+    }
+    frames_scripts_settle();
+    frames_load_drop();
+    /* Past its DOMContentLoaded, its load held by a sheet alone: the sheet
+     * lands while the new document is still awaited, and the aborted one's
+     * window hears no load. */
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,
+                "<p id=x>-</p><script>var heard='';document.addEventListener('readystatechange',"
+                "function(){heard+='r'+document.readyState+','});addEventListener('load',function(){heard+='load,'})</script>"
+                "<link rel=stylesheet href=held.css>");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    a=frames_of(&g.page,"a");
+    {
+    bool owed=a!=NULL && a->load==NULL && (a->frame_events_owed&FRAME_OWES_LOAD) && !a->load_begun;
+    bool set=frames_js("document.getElementById('a').src='g.html'");
+    frames_turn();
+    for (int i=0;i<10;i++) (void)script_turn();
+    bool landed=sheet_land("held.css","p{color:#123456}");
+    for (int i=0;i<10;i++) { sheets_settle(); (void)script_turn(); }
+    a=frames_of(&g.page,"a");
+    check(owed && set && landed && a!=NULL && a->load!=NULL &&
+          frames_js("out.textContent=document.getElementById('a').contentWindow.heard") &&
+          probe_text_is("out","rinteractive,rcomplete,"),
+          "frame scripts: a document a navigation aborts hears no load when the sheet that held it is in");
     }
     frames_scripts_settle();
     frames_load_drop();
@@ -21808,7 +21881,7 @@ static void frames_load_event_cases(void) {
      * hears two loads. */
     fake_answer(NULL,"http://fixture.test/f.html",200,html_type,
                 "<script>addEventListener('load',function(){parent.note('f');"
-                "parent.document.getElementById('a').src='data:text/html,x'})</script>");
+                "parent.document.getElementById('a').src='mailto:a@example.test'})</script>");
     load_open(FLOAD_LOG "<iframe id=a src=f.html></iframe><script>hear('a')</script>");
     fload_settle();
     check((os64_streq(load_log(),"f,a,page,a") || os64_streq(load_log(),"f,a,a,page")) && load_count_true(load_root()),
@@ -22490,6 +22563,8 @@ static void frames_navigation_asker_cases(void) {
     g.page.loaded=true;
     check(frames_js("frames[0].postMessage('replace','*')"),"frame navigation asker: the frame replaces it back");
     frames_scripts_settle();
+    check(os64_streq(g.page.way.url,"https://fixture.test/page#x") && g.way.depth==depth,
+          "frame navigation asker: a frame's replace() of a loaded page's fragment pushes no entry");
     check(frames_js("frames[0].postMessage('assign','*')"),"frame navigation asker: the frame assigns it again");
     frames_scripts_settle();
     check(os64_streq(g.page.way.url,"https://fixture.test/page#y") && g.way.depth==depth+1,

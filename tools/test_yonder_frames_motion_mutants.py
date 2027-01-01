@@ -256,7 +256,7 @@ mutants = [
     # A frame is judged by its own quickest layout before its first frame.
     ('frame-judged-by-the-roots-layout', YONDER,
      '    return p->motion.layout.had ? p->motion.layout.us : counter_us(p->least_ticks);',
-     '    return p->motion.layout.had ? p->motion.layout.us : counter_us(page_root(p)->least_ticks);', CASES),
+     '    return p->motion.layout.had ? p->motion.layout.us : counter_us(page_root((Page *)p)->least_ticks);', CASES),
     ('frame-layout-time-not-kept', YONDER,
      '    p->laid_ticks = cost_layout_ticks() - own_from;',
      '    (void)own_from;\n    p->laid_ticks = 0;', CASES),
@@ -274,8 +274,7 @@ mutants = [
     ('refused-tick-owes-a-layout', YONDER,
      '        if (motion_cost_us(c) > (uint64_t)MOTION_COST_MS * 1000 || motion_refused(c)) {',
      '        if (motion_cost_us(c) > (uint64_t)MOTION_COST_MS * 1000) {', CASES),
-    # Backstop: nothing owes a layout while a refusal holds, so this is
-    # expected to be equivalent.
+    # A refusal that stands answers a layout owed, whatever asked for it.
     ('refusal-return-keeps-owed', YONDER,
      '        c->motion_owed = c->motion_owed_tick = c->motion_owed_finish = false;\n        c->motion_carried = 0;\n        return;\n    }',
      '        c->motion_carried = 0;\n        return;\n    }', CASES),
@@ -301,8 +300,8 @@ mutants = [
     ('root-callbacks-not-told', YONDER,
      '            rendering.ran = true;\n',
      '', CASES),
-    # Expected to be equivalent: a frame Page is freed between the two parts
-    # only by a script, which already asks for the walk again.
+    # A frame Page freed between the two parts has the callbacks due found
+    # again, since an entry may name it.
     ('callbacks-walk-kept-after-a-free', YONDER,
      '    } else if (!r->asked || r->ran || r->freed != s_frames_freed) {',
      '    } else if (!r->asked || r->ran) {', CASES),
@@ -319,20 +318,18 @@ mutants = [
     ('place-stamp-misses-struck', YONDER,
      ' && a->struck == b->struck &&',
      ' &&', CASES),
-    # No case reaches the reclaim retry for a frame: it takes a frame's
-    # layout coming back incomplete (the text engine's budget spent), which
-    # the host stages only for the page on screen; reported. For the same
-    # reason no case and no mutant reaches the rest of what that retry
-    # owes a frame (frame_tree_goes from the reclaim: its widgets' place,
-    # hidden when the retry is refused, its pointer states, its box
-    # marked); this one keeps all of that and strikes nothing.
+    # The reclaim retry, a page's layout made again once its old tree is let
+    # go, strikes the places inside that tree, a frame's and the page on
+    # screen's. What else the retry owes a frame (frame_tree_goes: its
+    # widgets' place, its pointer states, its box marked) stays as it is
+    # here, and no case checks it from this path.
     ('reclaim-retry-strikes-nothing', YONDER,
      '        if (reclaim->parent != NULL)\n            frame_tree_goes(reclaim);\n'
      '        else\n            s_places_struck++;\n',
-     '        if (reclaim->parent != NULL) {\n            frames_mark(reclaim, NULL);\n'
-     '            input_treeless(reclaim);\n            frame_forms_moved(reclaim);\n        }\n', CASES),
-    # Expected to be equivalent: a frame past FRAME_PAINT_DEPTH has no
-    # layout, so no tree, and is never judged this far.
+     '        uint64_t struck = s_places_struck;\n'
+     '        if (reclaim->parent != NULL)\n            frame_tree_goes(reclaim);\n'
+     '        s_places_struck = struck;\n', CASES),
+    # A place holds as many levels as the paint draws, and no more.
     ('place-past-the-depth', YONDER,
      '        if (b == NULL || pl->depth == FRAME_PAINT_DEPTH) {',
      '        if (b == NULL) {', CASES),
@@ -387,8 +384,7 @@ mutants = [
     ('list-leave-keeps-the-ask', YONDER,
      '        c->motion_owed = c->motion_owed_tick = c->motion_owed_finish = false;\n        c->motion_carried = 0;\n        c->motion.layout.painting',
      '        c->motion_carried = 0;\n        c->motion.layout.painting', CASES),
-    # Expected to be equivalent: a new document's first layout sets it
-    # before anything reads it.
+    # A layout's time goes with the document it was of.
     ('new-document-keeps-the-layout-time', YONDER,
      '    c->laid_ticks = c->least_ticks = 0;\n',
      '    c->least_ticks = 0;\n', CASES),

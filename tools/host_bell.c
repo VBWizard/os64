@@ -16,7 +16,7 @@ static struct {
 } s_bells[HOST_BELLS];
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned s_alive;
-static unsigned long s_waits;
+static unsigned long s_waits, s_lapses;
 bool host_bell_never_blocks, host_bell_refuse_make;
 void (*host_bell_slept)(uint64_t ms);
 
@@ -32,6 +32,14 @@ unsigned long host_bell_waits(void)
 {
     pthread_mutex_lock(&s_lock);
     unsigned long n = s_waits;
+    pthread_mutex_unlock(&s_lock);
+    return n;
+}
+
+unsigned long host_bell_lapses(void)
+{
+    pthread_mutex_lock(&s_lock);
+    unsigned long n = s_lapses;
     pthread_mutex_unlock(&s_lock);
     return n;
 }
@@ -91,6 +99,7 @@ int64_t os64_bell_wait(os64_bell_t *bell, uint64_t timeout_ms)
                 answer = 0;                     // closed under the wait
             else if (answer == 1 && !b->rung)
                 answer = OS64_INTERRUPTED;
+            s_lapses += answer == OS64_ERR_TIMEOUT;
             b->interrupted = false;
         }
     }

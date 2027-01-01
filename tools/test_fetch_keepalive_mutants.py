@@ -275,7 +275,7 @@ mutants = [
     ('way-order-no-browser-row', ORIGIN_C,
      '    if (order == WAY_ORDER_BROWSER && id->order[order] == NULL)\n        order = WAY_ORDER_NAVIGATE;\n', '', YONDER),
     ('agent-browser-order-is-the-pages', AGENT_C,
-     '[WAY_ORDER_BROWSER] = kChromeBrowser', '[WAY_ORDER_BROWSER] = kChromeNavigate', YONDER),
+     '[WAY_ORDER_BROWSER] = kChromeBrowser', '[WAY_ORDER_BROWSER] = 0 ? kChromeBrowser : kChromeNavigate', YONDER),
     ('way-keep-alive-ignored', ORIGIN_C,'    return id != NULL && id->keep_alive;', '    return false && id;', WAYO),
     ('way-hooks-accept', LOAD_C, '    if (accept != NULL)\n        opt->accept = accept;', '    (void)accept;', WAYF),
     ('way-hooks-order', LOAD_C,

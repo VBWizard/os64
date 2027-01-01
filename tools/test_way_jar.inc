@@ -607,6 +607,18 @@ static void cookie_file_round_trip(void)
            strstr(text, "\t999999999999999999\tforever\t1\n") != NULL && read_into(back, text, 300).read == 1, text);
     way_jar_free(back);
     way_jar_free(jar);
+
+    // A tab is a field's end in the file, and Set-Cookie takes one inside a
+    // name or a path: a cookie no line can hold stays in the jar and out of
+    // the file, whichever of its fields has the tab.
+    jar = way_jar_new();
+    hear(jar, "https://h.test/", true, "a\tb=1; Path=/; Max-Age=1000", 100);
+    hear(jar, "https://h.test/", true, "p=2; Path=/x\ty; Max-Age=1000", 101);
+    hear(jar, "https://h.test/", true, "plain=3; Path=/; Max-Age=1000", 102);
+    text = file_of(jar, 200);
+    expect("file: a cookie whose name or path holds a tab is kept and not written", way_jar_count(jar) == 3 &&
+           strstr(text, "a\tb") == NULL && strstr(text, "/x\ty") == NULL && strstr(text, "\tplain\t3\n") != NULL, text);
+    way_jar_free(jar);
 }
 
 static void cookie_file_hostile(void)
@@ -970,6 +982,9 @@ static void cookie_link_limits(void)
     }
     uint64_t cur = 0;
     link_pass(a, 1, &cur, b, 1, 100);
+    // Every link has heard every cookie here, which is when an expiry goes
+    // untold; a limit's choice is told all the same.
+    way_jar_told(a, cur);
     jar_expect("link limits: the receiver uses c0, the sender does not", b, "http://d.test/p0/", false, 101,
                "c0=v");
     hear(a, "http://d.test/p180/x", false, "c180=v; Path=/p180", 102);
@@ -1282,6 +1297,9 @@ static void cookie_link_watch(void)
     hear(peer, "http://f.test/", false, "w=2; Max-Age=498", 102);
     way_jar_applied_t told = link_pass(saver, 0, &heard_saver, peer, 1, 102);
     expect("link watch: a line another window wrote outranks a removal not yet told", told.removed == 0, NULL);
+    // Nothing holds the removal's stamp any more, and the tell still covers
+    // it: a cursor left behind it would read as a tell always owed.
+    expect("link watch: and the tell covers the stamp it left", heard_saver == way_jar_tells(saver), NULL);
     jar_expect("link watch: the other window keeps it", peer, "http://f.test/", false, 102, "w=2");
     way_jar_free(peer);
     way_jar_free(saver);
@@ -1352,17 +1370,19 @@ typedef struct {
     uint8_t flags, same_site;
 } enc_t;
 
+// Laid out as a removal when it has no `value`, as a set otherwise,
+// whatever its `op` says.
 static size_t enc(uint8_t *out, const enc_t *e)
 {
     size_t at = 0;
     out[at++] = e->op;
     at += enc_text(out + at, e->name, e->nlen);
-    if (e->op != 1)
+    if (e->value != NULL)
         at += enc_text(out + at, e->value, e->vlen);
     at += enc_text(out + at, e->domain, e->dlen);
     at += enc_text(out + at, e->path, e->plen);
     out[at++] = e->flags;
-    if (e->op != 1) {
+    if (e->value != NULL) {
         out[at++] = e->same_site;
         at += enc_i64(out + at, 5000);
         at += enc_i64(out + at, 90);
@@ -1383,7 +1403,8 @@ static void cookie_link_format(void)
         const char *why;
         enc_t e;
     } bad[] = {
-        {"an op past the two", {2, "n", "1", "a.test", "/", 1, 1, 6, 1, 1, 0}},
+        {"an op past the two, laid out as a set,", {2, "n", "1", "a.test", "/", 1, 1, 6, 1, 1, 0}},
+        {"an op past the two, laid out as a removal,", {2, "n", NULL, "a.test", "/", 1, 0, 6, 1, 1, 0}},
         {"a set with no name nor value", {0, "", "", "a.test", "/", 0, 0, 6, 1, 1, 0}},
         {"a name and value past the cookie's bytes", {0, name, "1", "a.test", "/", WAY_COOKIE_BYTES_MAX, 1, 6, 1, 1, 0}},
         {"a control byte in the name", {0, "n\x01", "1", "a.test", "/", 2, 1, 6, 1, 1, 0}},

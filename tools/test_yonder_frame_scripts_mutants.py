@@ -286,11 +286,13 @@ mutants = [
     ('frame-javascript-at-birth-hears-nothing', YONDER,
      '    if (held)\n        frame_js_birth_settled(c, true);',
      '    if (held)\n        frame_js_birth_settled(c, false);', JS),
-    # A window made while a load awaits its head or a text body's first
-    # bytes reads the shown document as parsed.
-    ('frame-parsed-while-no-parser', YONDER,
+    # A window made while the document is parsed reads loading. (One made
+    # while a navigation awaits its head or a text body's first bytes has no
+    # mutant: the document still shown was loaded or aborted at the
+    # navigation's start, so it reads complete whatever `parsed` says.)
+    ('frame-made-mid-parse-loading', YONDER,
      '    document->parsed = c->load == NULL || c->load->parser == NULL;',
-     '    document->parsed = c->load == NULL || c->load->has_head == false;', CASES),
+     '    document->parsed = true;', CASES),
     ('frame-made-after-parse-interactive', SCRIPTS,
      '                 : document->parsed  ? OS64_DOM_INTERACTIVE',
      '                 : document->parsed  ? OS64_DOM_LOADING', CASES),
@@ -569,10 +571,12 @@ mutants = [
     ('nav-source-origin-recorded-at-ask', YONDER,
      '    (void)yonder_scripts_origin(source, &out->source_origin);\n',
      '    page_origin(page_root(p), &out->source_origin);\n', NAV),
-    # A frame's replace() of the page's fragment pushes no entry.
+    # A frame's replace() of the page's fragment pushes no entry. (The ask
+    # says so twice, in `replace` and in `replace_asked`, so the break is
+    # where the page reads them.)
     ('nav-fragment-replace-asked', YONDER,
-     'nav->replace, .replace_asked = nav->action == OS64_DOM_FRAME_NAV_REPLACE,\n',
-     'nav->replace, .replace_asked = false,\n', NAV),
+     '        bool replace = replace_asked || replaces || os64_strcmp(url, here) == 0;',
+     '        bool replace = (replaces && !replace_asked) || os64_strcmp(url, here) == 0;', NAV),
     # The initiator is the asker's origin, handed down.
     ('nav-initiator-handed-down', YONDER,
      '    if (initiator != NULL)\n        from = *initiator;\n    else\n        way_origin_of(referrer.page, 0, &from);',

@@ -78,7 +78,8 @@ mutants = [
     # libdom: a retired window's name (IFRAME.md § A retired realm).
     ('navigated-window-reads-its-own', BROWSING,
      "        os64_dom_t *shown = context && !gone ? context->active : dom;",
-     "        os64_dom_t *shown = dom;", DOM_NAME),
+     "        int again = D_WINDOW_MEMBER;\n"
+     "        os64_dom_t *shown = d_member_callback(ctx, self, &again, data, OS64_JS_ABI_ID);", DOM_NAME),
     ('removed-window-set-refused', BROWSING,
      "        else if (gone) {}\n", "", 'bash tools/test_dom_host.sh --window-identity'),
     # yonder: the carry.

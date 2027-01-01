@@ -38,8 +38,9 @@ mutants = [
      '    if (false) {', DOM),
     # The owner's realm, not the connecting one's.
     ('runs-in-the-connecting-realm', WINDOW,
-     '        os64_dom_t *owner = d_owner(dom, script);\n        /* One with no text',
-     '        os64_dom_t *owner = dom;\n        /* One with no text', DOM),
+     '        status = os64_js_realm_with_settings(owner->realm, NULL, OS64_JS_ABI_ID, inside_body,',
+     '        os64_js_realm_t *connecting = os64_js_query_settings_realm(&owner->query, OS64_JS_SETTINGS_INCUMBENT);\n'
+     '        status = os64_js_realm_with_settings(connecting != NULL ? connecting : owner->realm, NULL, OS64_JS_ABI_ID, inside_body,', DOM),
     # RUN is honoured for a classic script with no src alone.
     ('runs-what-is-not-classic', WINDOW,
      '        if (kind != OS64_DOM_SCRIPT_CLASSIC || src)\n',

@@ -3552,6 +3552,10 @@ static void stack_overflow_cases(void)
         {"a regular expression literal", "eval('/'+R('[',N)+R(']',N)+'/v')"},
         {"a literal in new Function", "new Function('/'+R('[',N)+R(']',N)+'/v')"},
         {"a literal met late", "var i=0;function r(){eval('/x'+i+++'/');return r()+1}r()"},
+        /* The lookahead at a pattern's `[` runs out first, and the parse,
+         * with no answer from it, finds the `[` no name to declare: what it
+         * says of the source then is not what eval throws. */
+        {"a pattern met late", "var s='(function(){var '+R('[',60)+R(']',60)+'=0})';function r(){eval(s);return r()+1}r()"},
         {"eval, templates", "eval(R('`${',N)+'1'+R('}`',N))"},
         {"new Function", "new Function(R('(',N)+'1'+R(')',N))"},
         {"a comparator", "function f(){[1,2].sort(f)}f()"},
@@ -3643,8 +3647,8 @@ static const char kHeld[] =
     "function L(n){return new Array(n).fill(65)}var A=L(120000);"
     "function hold(){'use strict';var i=0,lists=arguments;"
     "function go(){return i===lists.length?'held':go.apply(null,lists[i++])}return go()}"
-    "function none(){try{if(hold(A,A,A,A)!=='held')return false;hold(A,A,A,A,[1]);return false}"
-    "catch(e){return e instanceof RangeError}}";
+    "function none(){try{hold(A,A,A,A)}catch(e){return false}"
+    "try{hold(A,A,A,A,[1]);return false}catch(e){return e instanceof RangeError}}";
 
 /* How many arguments a call takes, each way a page hands it a list. */
 static void argument_limit_cases(void)
@@ -3687,10 +3691,12 @@ static void argument_limit_cases(void)
          "catch(e){return e.name+': '+e.message}", "TypeError: own 3001"},
     };
     /* A bound function reached again before it returns. A chain's names are
-     * cleared, or each bind's copy of the last one fills the heap. */
+     * cleared, or each bind's copy of the last one fills the heap. The first
+     * chain's outermost function holds the long list, so every one it calls
+     * is handed it and joins it again. */
     static const char *const kDeep[] = {
         "var f=function(){},i;for(i=0;i<50000;i++){Object.defineProperty(f,'name',{value:''});"
-        "f=i?f.bind(null):f.bind.apply(f,[null].concat(I(0,1100)))}f()",
+        "f=i<49999?f.bind(null):f.bind.apply(f,[null].concat(I(0,1100)))}f()",
         "var f=function(){},i;for(i=0;i<50000;i++){Object.defineProperty(f,'name',{value:''});f=f.bind(null)}f()",
         "function r(){return b(...a)}var a=I(0,2000),b=r.bind(null,1);r()",
     };

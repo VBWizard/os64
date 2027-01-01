@@ -62,7 +62,7 @@ mutants = [
     ('data-script-charset-unread', SCRIPTS, 'yonder_script_decode_typed(bytes, length, type, fallback, &it->length)',
      'yonder_script_decode_typed(bytes, length, "", fallback, &it->length)', ASKS),
     ('data-script-element-charset-unread', SCRIPTS, 'yonder_script_decode_typed(bytes, length, type, fallback, &it->length)',
-     'yonder_script_decode_typed(bytes, length, type, "", &it->length)', ASKS),
+     'yonder_script_decode_typed(bytes, length, type, fallback != NULL ? "" : fallback, &it->length)', ASKS),
     # An opaque address's query is UTF-8, whatever the document's encoding.
     ('data-script-query-in-1252', 'userland/libpage/resolve.c', 'part == QUERY && query_1252 && !opaque && c', 'part == QUERY && query_1252 && c', PAGE),
     ('host-sticky-retires', SCRIPTS,
@@ -182,7 +182,7 @@ mutants = [
     ('load-quiet-frame-leaves-its-timer', YONDER, '        if (quiet && frame_task_due(frame, pass_ms(clock)))\n            work_left();',
      '        if (quiet && frame_owed_due(frame, pass_ms(clock)))\n            work_left();', ASKS),
     ('load-quiet-frame-runs-its-timer', YONDER, '        if (step > 0 && !owed)\n            break;\n', '', ASKS),
-    ('load-of-a-frame-listened-late', YONDER, '        if (c->load_order.stage == LOAD_ORDER_LISTENED ||\n            (act', '        if (((act', ASKS),
+    ('load-of-a-frame-listened-late', YONDER, '        if (c->load_order.stage == LOAD_ORDER_LISTENED ||\n            (act', '        if ((act', ASKS),
     ('load-interactive-marked-again', YONDER, "            if (!c->frame_written)\n                frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);",
      "            frame_mark(c, OS64_DOM_TIMING_DOM_INTERACTIVE);", ASKS),
     # What says that a frame's parser waited, and what does not.

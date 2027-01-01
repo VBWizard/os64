@@ -338,6 +338,24 @@ static void fmod_import_map_case(void) {
     frames_load_drop();
 }
 
+/* An import map the script a frame's parse is stopped at connects is
+ * registered before the parse goes on, so the next script's import reads
+ * it. */
+static void fmod_connected_map_case(void) {
+    fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,
+                "<p id=x>-</p><script>var s=document.createElement('script');s.type='importmap';"
+                "s.textContent='{\"imports\":{\"engine\":\"/f/engine.js\"}}';document.body.append(s)</script>"
+                "<script>import('engine').then(function(m){x.textContent=m.e},function(e){x.textContent=e.name})</script>");
+    fake_answer(NULL,"https://fixture.test/f/engine.js",200,FMOD_JS,"export const e='real'");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fmod_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"real"),
+          "frame modules: an import map a frame's script connects is in force for the next script of its parse");
+    frames_load_drop();
+}
+
 /* A frame removed, or navigated, with its module's fetch out: the fetch is
  * cancelled, nothing of it runs, the parent's own module runs on, and the
  * navigated frame's next document fetches and runs its own. */
@@ -860,6 +878,7 @@ static void frames_module_cases(void) {
     fmod_instances_case();
     fmod_dynamic_case();
     fmod_import_map_case();
+    fmod_connected_map_case();
     fmod_departure_case();
     fmod_self_removal_case();
     fmod_await_case();

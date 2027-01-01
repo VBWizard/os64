@@ -203,6 +203,23 @@ static void update_has(void)
 {
     size_t baseline=live;
     HasCase h;
+    /* An element marked alone (a p put before it turns its :first-child)
+     * and styled again by the same rule to the same winners keeps its
+     * record, unless the custom properties it holds differ: #k's come of
+     * another map now, #j's of the one they came of. */
+    has_open(&h,".x{--ink:blue}.on{--ink:red}:is(p:first-child,p){color:lime}.a:has(.b){opacity:.5}",
+             "<!doctype html><div id=r class=x><p id=k>t</p></div><div id=u class=x><p id=j>t</p></div>");
+    for(int i=0;i<2;++i) {
+        os64_html_node_t *in=has_el(&h,i ? "u" : "r");
+        os64_html_insert(h.doc,in,os64_html_create_element(h.doc,OS64_HTML_NS_HTML,"p",NULL),in->first_child);
+    }
+    os64_html_set_attr(h.doc,has_el(&h,"r"),"class","on",2);
+    uint64_t before=has_update(&h,"same winners: two inserts and a class update incrementally");
+    update_check(garb_style_updated_since(h.c,has_el(&h,"k"),before),
+                 "same winners: an element whose custom properties differ is restyled");
+    update_check(!garb_style_updated_since(h.c,has_el(&h,"j"),before),
+                 "same winners: one whose custom properties are the same is not");
+    has_close(&h);
     /* Subject: the ancestor's own winners and, through a custom property,
      * its descendants'. A change that leaves the match as it was restyles
      * neither the ancestor nor what is under it. */

@@ -267,6 +267,13 @@ static void damage_canvas_cases(void)
     damage_style("bd", "height:30px;background:blue");
     damage_expect("damage: a body moved inside the root with its background changed is the whole view",
                   damage_step(), kRefused[FLOW_PARTS_CANVAS]);
+    /* A body that stays where it is in a page laid out again for something
+     * inside it: the two trees' body boxes are compared, and its background
+     * is the canvas's all the same. */
+    damage_style("meter", "width:50px");
+    damage_style("bd", "height:30px;background:green");
+    damage_expect("damage: a body repainted in a page laid out again is the whole view",
+                  damage_step(), kRefused[FLOW_PARTS_CANVAS]);
     damage_end();
 }
 
