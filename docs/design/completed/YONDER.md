@@ -9,7 +9,7 @@ a window you can read the web in.*
 
 ## What it is
 
-(How to use it is `docs/yonder.md`, the user's guide; this is how it is
+(How to use it is `docs/manuals/yonder.md`, the user's guide; this is how it is
 built.)
 
 `yonder` is a libui program. It links libhtml, libpage, libflow and libway

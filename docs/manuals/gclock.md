@@ -37,19 +37,3 @@ personal file retains comments and untouched settings. The first personal
 save seeds the effective settings so shadowing the system file does not lose
 the configured position, size, blink, or save policy. Forced termination does
 not run the close handler.
-
-## Focused regression checks
-
-`python3 tools/test_gclock_host.py` exercises production clock callbacks,
-libui, FreeType, and the preserving config writer under ASan/UBSan. It covers
-position policies, first personal save, edits made while running, maximized
-close, malformed values, live font adoption, refused growth, recentering,
-blink clearing, and independent size selection. Application allocations are
-balanced at teardown. On ptrace-based runners, use `ASAN_OPTIONS=detect_leaks=0`
-because LeakSanitizer cannot inspect that environment.
-
-For guest verification, build the gclock target in `userland/GNUmakefile`,
-install the binary into an isolated QEMU image, and exercise move/close/reopen
-with both position policies. Check the ELF relocation table as well: the
-clock obtains its label callbacks through a constructed widget to avoid an
-unsupported `R_X86_64_COPY` data import.

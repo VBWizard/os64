@@ -263,7 +263,7 @@ asked to stay signed in. As built:
   sets a thousand inside a second and counts one write). What is owed when
   yonder closes is written as it leaves. A crash loses at most the last
   second's changes, or the last ten seconds' after a write that failed.
-- docs/yonder.md tells Chris where the file is, that it is one file for
+- docs/manuals/yonder.md tells Chris where the file is, that it is one file for
   every site, what it is a file of, and how to empty it.
 
 ### 5. The right-click menu

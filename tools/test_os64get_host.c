@@ -552,6 +552,9 @@ static void whole_lot_routing(void)
         ++routed;
     }
     closedir(assets_dir);
+    assert(!strcmp(conf_route(&shipped, "Quarry.md", "docs"), "/home/docs"));
+    assert(!strcmp(conf_route(&shipped, "quarry.png", "docs"), "/home/docs"));
+    assert(!strcmp(conf_route(&shipped, "quarry.png", NULL), "/home/images"));
     // At least the 133 the set shipped with (2026-10-13); icons are added
     // and never removed, so a floor stays true while an exact count broke
     // the day five more arrived (#415).
