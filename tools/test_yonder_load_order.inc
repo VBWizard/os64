@@ -4,13 +4,13 @@
  * stage that did not ask for the next pass stops the row. The orders are
  * Chrome 159's, captured forty loads each (§ 5), a token for what ran and
  * the first letter of the readyState it read. */
-#define ORDER_PRELUDE "<!DOCTYPE html><body><p id=out>-</p><script>var got=[];" \
+#define ORDER_PRELUDE_DEAF "<!DOCTYPE html><body><p id=out>-</p><script>var got=[];" \
     "function say(w){got.push(w+'('+document.readyState[0]+')');parent.document.getElementById('out').textContent=got.join(' ')}" \
     "function port(f){var c=new MessageChannel();c.port1.onmessage=f;c.port2.postMessage(0)}" \
     "document.addEventListener('DOMContentLoaded',function(){say('DCL')});" \
     "document.addEventListener('readystatechange',function(){say('rsc')});" \
-    "addEventListener('message',function(e){if(e.data[0]==='m')say(e.data)});" \
-    "addEventListener('load',function(){say('load')});"
+    "addEventListener('message',function(e){if(e.data[0]==='m')say(e.data)});"  /* a page that hears no `load` */
+#define ORDER_PRELUDE ORDER_PRELUDE_DEAF "addEventListener('load',function(){say('load')});"
 #define ORDER_TM "setTimeout(function(){say('t0')},0);setTimeout(function(){say('t5')},5);postMessage('m','*');port(function(){say('port')});"
 #define ORDER_Q "setTimeout(function(){say('t0')},0);postMessage('m','*');"
 #define ORDER_QUEUES "setTimeout(function(){say('qt')},0);postMessage('mq','*')"
@@ -286,17 +286,53 @@ static void order_listener_cases(void) {
 
 /* A frame that hears neither its DOMContentLoaded nor its load, with a timer
  * due by its parse's end: the timer waits behind its load and the page's, and
- * then runs with nothing else to wake the loop. */
+ * then runs with nothing else to wake the loop. In a page that hears no
+ * `load` either, the iframe's runs no script, so none of the frame's steps
+ * is a task: the page's load still comes before the timer, and where the
+ * page's load is held the timer is all that is left to run. Held by another
+ * frame, the page is still counting its frames' loads, so this one's rings
+ * nothing for it, and the next pass is the one the frame's own turn asked
+ * for. */
 static void order_unheard_case(void) {
-    static const char *const how[]={"over the network","srcdoc"};
-    for(int i=0;i<2;i++) {
+    static const struct { const char *name, *prelude, *after, *want; } pages[]={
+        {"",ORDER_PRELUDE,"","rsc(i) DCL(i) rsc(c) load(c) t(c)"},
+        {", in a page that hears no load",ORDER_PRELUDE_DEAF,"","rsc(i) DCL(i) rsc(c) t(c)"},
+        {", in one that hears none, held by a script",ORDER_PRELUDE_DEAF,"<script async src=/n.js></script>","rsc(i) DCL(i) t(i)"},
+        {", in one that hears none, beside a frame still loading",ORDER_PRELUDE_DEAF,"<iframe src=/n.html></iframe>","rsc(i) DCL(i) t(i)"},
+    };
+    static char html[4096];
+    for(size_t p=0;p<sizeof(pages)/sizeof(*pages);p++) for(int i=0;i<2;i++) {
+        char name[96];
+        snprintf(name,sizeof(name),"%s%s",i==0 ? "over the network" : "srcdoc",pages[p].name);
+        snprintf(html,sizeof(html),"%s</script><iframe %s></iframe>%s",pages[p].prelude,i==0 ? "src=" ORDER_FRAME
+                 : "srcdoc=\"<script>setTimeout(function(){parent.say('t')},0)</script>\"",pages[p].after);
         fake_fetch_reset();
-        load_open(i==0 ? ORDER_PRELUDE "</script><iframe src=" ORDER_FRAME "></iframe>"
-                       : ORDER_PRELUDE "</script><iframe srcdoc=\"<script>setTimeout(function(){parent.say('t')},0)</script>\"></iframe>");
+        load_open(html);
         bool settled=order_passes(NULL);
         if(i==0) settled=frame_land_part(ORDER_FRAME,"",0) &&
                          order_frame_rest("<script>setTimeout(function(){parent.say('t')},0)</script>") && order_passes(NULL) && settled;
-        order_is("a frame that hears nothing, its timer due, ",how[i],settled,"rsc(i) DCL(i) rsc(c) load(c) t(c)");
+        order_is("a frame that hears nothing, its timer due, ",name,settled,pages[p].want);
+        load_drop();
+    }
+}
+
+/* A delayed timer that falls due between DOMContentLoaded and the next turn
+ * is queued before that turn orders the `async` scripts in hand, so it runs
+ * ahead of them. The page's DOMContentLoaded is its stream's turn and the
+ * scripts are ordered by a later turn of the same pass, so the stream alone
+ * has the turns here and the time passes between the two. */
+static void order_due_late_case(void) {
+    static const char page[]=ORDER_PRELUDE "setTimeout(function(){say('t4')},4)</script><script async src=/h1.js></script>" ORDER_STOP "<p>x</p>";
+    for(int place=0;place<=(s_frames_switch ? 1 : 0);place++) {
+        fake_fetch_reset();
+        if(place==0) load_open(page); else order_srcdoc_open(page);
+        for(int i=0;i<200 && !probe_text_is("out","rsc(i) DCL(i)");i++) {
+            (void)script_land("/h1.js","say('js1')");
+            if(place==0) (void)stream_turn(); else (void)fw_pass();
+        }
+        now_ms+=8; clock_us=(int64_t)now_ms*1000;
+        order_is(place==0 ? "" : "in a frame, ","a timer due once DOMContentLoaded has run, an async script in hand",order_settle(0),
+                 "rsc(i) DCL(i) t4(i) js1(i) rsc(c) load(c)");
         load_drop();
     }
 }
@@ -621,6 +657,7 @@ static void load_order_cases(void) {
         order_unheard_case();
         order_written_marks_case();
     }
+    order_due_late_case();
     order_lands_case();
     order_sheet_cases();
     order_doors_cases();
