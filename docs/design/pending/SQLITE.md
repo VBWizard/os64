@@ -56,11 +56,11 @@ then traces recovery after a writer dies.
 | S.4.3.4 | Check migration, isolation, locking and rollback on the host. Verify persistence and switching in QEMU and update the manual. | done | #1104 |
 | S.4.3.5 | Verify the workspace upgrade and history on hardware. | pending | #1104 |
 | S.4.3.6 | ADDED 2026-12-31. The file picker failed with mismatched client and library headers. Check the compiled UI layouts and exercise the corrected pair in QEMU. | done | #1104 |
-| S.4.3a | ADDED 2026-12-31. Opening the workspace in Quarry blocks a second lease. Use the active connection for recents while inspecting the workspace. | in progress | — |
-| S.4.3a.1 | Read the main workspace through the live SQLite session without changing user transactions or session history. | done | — |
-| S.4.3a.2 | Test lease reuse, transaction gating, settings changes and history isolation on the host and in QEMU. | done | — |
-| S.4.3a.3 | Update the manual and record Open Snapshot and New In-Memory DB on the [Quarry wishlist](../../../userland/apps/quarry/WISHLIST.md). | done | — |
-| S.4.3a.4 | Verify the workspace menu and database switching on hardware. | pending | — |
+| S.4.3a | ADDED 2026-12-31. Opening the workspace in Quarry blocks a second lease. Use the active connection for recents while inspecting the workspace. | in progress | #1105 |
+| S.4.3a.1 | Read the main workspace through the live SQLite session without changing user transactions or session history. | done | #1105 |
+| S.4.3a.2 | Test lease reuse, transaction gating, settings changes and history isolation on the host and in QEMU. | done | #1105 |
+| S.4.3a.3 | Update the manual and record Open Snapshot and New In-Memory DB on the [Quarry wishlist](../../../userland/apps/quarry/WISHLIST.md). | done | #1105 |
+| S.4.3a.4 | Verify the workspace menu and database switching on hardware. | pending | #1105 |
 | S.4.4 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | pending | — |
 | S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |
 | S.4.6 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
