@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frames-abort's removed document</title>
+<!-- frames-abort.html's third frame: its parse waits for a slow script
+     when the page removes the frame, holding on to this document. The
+     script's address is its own, so an earlier frame's copy of it in a
+     cache cannot answer it at once. -->
+<script>
+window.L = [];
+window.ran = {};
+document.addEventListener('readystatechange', function () { L.push('rs:' + document.readyState); });
+</script>
+<p>a frame about to be removed</p>
+<script src="frames-abort-slow.js?delay=4000&amp;held"></script>

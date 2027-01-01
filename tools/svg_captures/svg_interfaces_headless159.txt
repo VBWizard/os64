@@ -1,0 +1,1264 @@
+Chrome for Testing 159.0.8154.59, headless, 2026-12-19. Page: svg_interfaces.html, served on 127.0.0.1.
+Every window name beginning SVG. I: the interface (its constructor's parent, length, what `new` does, the
+window property's flags e/c/w, toStringTag, its prototype's parent). S: an own property of the constructor.
+P: an own property of the prototype (get, get/set, method(length), const=value) and its flags.
+Y: a symbol-keyed own property of the prototype. T: the interface createElementNS makes an SVG tag as.
+R: a few reads on a circle and an svg element.
+
+COUNT 97
+I SVGAElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGAElement': Illegal constructor window=-cw tag=SVGAElement protoParent=SVGGraphicsElement
+P SVGAElement target get ec
+P SVGAElement download get/set ec
+P SVGAElement ping get/set ec
+P SVGAElement rel get/set ec
+P SVGAElement relList get/set ec
+P SVGAElement referrerPolicy get/set ec
+P SVGAElement hreflang get/set ec
+P SVGAElement type get/set ec
+P SVGAElement href get ec
+P SVGAElement interestForElement get/set ec
+P SVGAElement constructor constructor -cw
+Y SVGAElement Symbol.toStringTag const=SVGAElement -c-
+I SVGAngle parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAngle': Illegal constructor window=-cw tag=SVGAngle protoParent=Object.prototype
+S SVGAngle SVG_ANGLETYPE_UNKNOWN const=0 e--
+S SVGAngle SVG_ANGLETYPE_UNSPECIFIED const=1 e--
+S SVGAngle SVG_ANGLETYPE_DEG const=2 e--
+S SVGAngle SVG_ANGLETYPE_RAD const=3 e--
+S SVGAngle SVG_ANGLETYPE_GRAD const=4 e--
+P SVGAngle unitType get ec
+P SVGAngle value get/set ec
+P SVGAngle valueInSpecifiedUnits get/set ec
+P SVGAngle valueAsString get/set ec
+P SVGAngle SVG_ANGLETYPE_UNKNOWN const=0 e--
+P SVGAngle SVG_ANGLETYPE_UNSPECIFIED const=1 e--
+P SVGAngle SVG_ANGLETYPE_DEG const=2 e--
+P SVGAngle SVG_ANGLETYPE_RAD const=3 e--
+P SVGAngle SVG_ANGLETYPE_GRAD const=4 e--
+P SVGAngle convertToSpecifiedUnits method(1) ecw
+P SVGAngle newValueSpecifiedUnits method(2) ecw
+P SVGAngle constructor constructor -cw
+Y SVGAngle Symbol.toStringTag const=SVGAngle -c-
+I SVGAnimateElement parent=SVGAnimationElement length=0 new=TypeError:Failed to construct 'SVGAnimateElement': Illegal constructor window=-cw tag=SVGAnimateElement protoParent=SVGAnimationElement
+P SVGAnimateElement constructor constructor -cw
+Y SVGAnimateElement Symbol.toStringTag const=SVGAnimateElement -c-
+I SVGAnimateMotionElement parent=SVGAnimationElement length=0 new=TypeError:Failed to construct 'SVGAnimateMotionElement': Illegal constructor window=-cw tag=SVGAnimateMotionElement protoParent=SVGAnimationElement
+P SVGAnimateMotionElement constructor constructor -cw
+Y SVGAnimateMotionElement Symbol.toStringTag const=SVGAnimateMotionElement -c-
+I SVGAnimateTransformElement parent=SVGAnimationElement length=0 new=TypeError:Failed to construct 'SVGAnimateTransformElement': Illegal constructor window=-cw tag=SVGAnimateTransformElement protoParent=SVGAnimationElement
+P SVGAnimateTransformElement constructor constructor -cw
+Y SVGAnimateTransformElement Symbol.toStringTag const=SVGAnimateTransformElement -c-
+I SVGAnimatedAngle parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedAngle': Illegal constructor window=-cw tag=SVGAnimatedAngle protoParent=Object.prototype
+P SVGAnimatedAngle baseVal get ec
+P SVGAnimatedAngle animVal get ec
+P SVGAnimatedAngle constructor constructor -cw
+Y SVGAnimatedAngle Symbol.toStringTag const=SVGAnimatedAngle -c-
+I SVGAnimatedBoolean parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedBoolean': Illegal constructor window=-cw tag=SVGAnimatedBoolean protoParent=Object.prototype
+P SVGAnimatedBoolean baseVal get/set ec
+P SVGAnimatedBoolean animVal get ec
+P SVGAnimatedBoolean constructor constructor -cw
+Y SVGAnimatedBoolean Symbol.toStringTag const=SVGAnimatedBoolean -c-
+I SVGAnimatedEnumeration parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedEnumeration': Illegal constructor window=-cw tag=SVGAnimatedEnumeration protoParent=Object.prototype
+P SVGAnimatedEnumeration baseVal get/set ec
+P SVGAnimatedEnumeration animVal get ec
+P SVGAnimatedEnumeration constructor constructor -cw
+Y SVGAnimatedEnumeration Symbol.toStringTag const=SVGAnimatedEnumeration -c-
+I SVGAnimatedInteger parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedInteger': Illegal constructor window=-cw tag=SVGAnimatedInteger protoParent=Object.prototype
+P SVGAnimatedInteger baseVal get/set ec
+P SVGAnimatedInteger animVal get ec
+P SVGAnimatedInteger constructor constructor -cw
+Y SVGAnimatedInteger Symbol.toStringTag const=SVGAnimatedInteger -c-
+I SVGAnimatedLength parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedLength': Illegal constructor window=-cw tag=SVGAnimatedLength protoParent=Object.prototype
+P SVGAnimatedLength baseVal get ec
+P SVGAnimatedLength animVal get ec
+P SVGAnimatedLength constructor constructor -cw
+Y SVGAnimatedLength Symbol.toStringTag const=SVGAnimatedLength -c-
+I SVGAnimatedLengthList parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedLengthList': Illegal constructor window=-cw tag=SVGAnimatedLengthList protoParent=Object.prototype
+P SVGAnimatedLengthList baseVal get ec
+P SVGAnimatedLengthList animVal get ec
+P SVGAnimatedLengthList constructor constructor -cw
+Y SVGAnimatedLengthList Symbol.toStringTag const=SVGAnimatedLengthList -c-
+I SVGAnimatedNumber parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedNumber': Illegal constructor window=-cw tag=SVGAnimatedNumber protoParent=Object.prototype
+P SVGAnimatedNumber baseVal get/set ec
+P SVGAnimatedNumber animVal get ec
+P SVGAnimatedNumber constructor constructor -cw
+Y SVGAnimatedNumber Symbol.toStringTag const=SVGAnimatedNumber -c-
+I SVGAnimatedNumberList parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedNumberList': Illegal constructor window=-cw tag=SVGAnimatedNumberList protoParent=Object.prototype
+P SVGAnimatedNumberList baseVal get ec
+P SVGAnimatedNumberList animVal get ec
+P SVGAnimatedNumberList constructor constructor -cw
+Y SVGAnimatedNumberList Symbol.toStringTag const=SVGAnimatedNumberList -c-
+I SVGAnimatedPreserveAspectRatio parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedPreserveAspectRatio': Illegal constructor window=-cw tag=SVGAnimatedPreserveAspectRatio protoParent=Object.prototype
+P SVGAnimatedPreserveAspectRatio baseVal get ec
+P SVGAnimatedPreserveAspectRatio animVal get ec
+P SVGAnimatedPreserveAspectRatio constructor constructor -cw
+Y SVGAnimatedPreserveAspectRatio Symbol.toStringTag const=SVGAnimatedPreserveAspectRatio -c-
+I SVGAnimatedRect parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedRect': Illegal constructor window=-cw tag=SVGAnimatedRect protoParent=Object.prototype
+P SVGAnimatedRect baseVal get ec
+P SVGAnimatedRect animVal get ec
+P SVGAnimatedRect constructor constructor -cw
+Y SVGAnimatedRect Symbol.toStringTag const=SVGAnimatedRect -c-
+I SVGAnimatedString parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedString': Illegal constructor window=-cw tag=SVGAnimatedString protoParent=Object.prototype
+P SVGAnimatedString baseVal get/set ec
+P SVGAnimatedString animVal get ec
+P SVGAnimatedString constructor constructor -cw
+Y SVGAnimatedString Symbol.toStringTag const=SVGAnimatedString -c-
+I SVGAnimatedTransformList parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGAnimatedTransformList': Illegal constructor window=-cw tag=SVGAnimatedTransformList protoParent=Object.prototype
+P SVGAnimatedTransformList baseVal get ec
+P SVGAnimatedTransformList animVal get ec
+P SVGAnimatedTransformList constructor constructor -cw
+Y SVGAnimatedTransformList Symbol.toStringTag const=SVGAnimatedTransformList -c-
+I SVGAnimationElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGAnimationElement': Illegal constructor window=-cw tag=SVGAnimationElement protoParent=SVGElement
+P SVGAnimationElement targetElement get ec
+P SVGAnimationElement onbegin get/set ec
+P SVGAnimationElement onend get/set ec
+P SVGAnimationElement onrepeat get/set ec
+P SVGAnimationElement requiredExtensions get ec
+P SVGAnimationElement systemLanguage get ec
+P SVGAnimationElement beginElement method(0) ecw
+P SVGAnimationElement beginElementAt method(1) ecw
+P SVGAnimationElement endElement method(0) ecw
+P SVGAnimationElement endElementAt method(1) ecw
+P SVGAnimationElement getCurrentTime method(0) ecw
+P SVGAnimationElement getSimpleDuration method(0) ecw
+P SVGAnimationElement getStartTime method(0) ecw
+P SVGAnimationElement constructor constructor -cw
+Y SVGAnimationElement Symbol.toStringTag const=SVGAnimationElement -c-
+I SVGCircleElement parent=SVGGeometryElement length=0 new=TypeError:Failed to construct 'SVGCircleElement': Illegal constructor window=-cw tag=SVGCircleElement protoParent=SVGGeometryElement
+P SVGCircleElement cx get ec
+P SVGCircleElement cy get ec
+P SVGCircleElement r get ec
+P SVGCircleElement constructor constructor -cw
+Y SVGCircleElement Symbol.toStringTag const=SVGCircleElement -c-
+I SVGClipPathElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGClipPathElement': Illegal constructor window=-cw tag=SVGClipPathElement protoParent=SVGElement
+P SVGClipPathElement clipPathUnits get ec
+P SVGClipPathElement transform get ec
+P SVGClipPathElement constructor constructor -cw
+Y SVGClipPathElement Symbol.toStringTag const=SVGClipPathElement -c-
+I SVGComponentTransferFunctionElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGComponentTransferFunctionElement': Illegal constructor window=-cw tag=SVGComponentTransferFunctionElement protoParent=SVGElement
+S SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_UNKNOWN const=0 e--
+S SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_IDENTITY const=1 e--
+S SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_TABLE const=2 e--
+S SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_DISCRETE const=3 e--
+S SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_LINEAR const=4 e--
+S SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_GAMMA const=5 e--
+P SVGComponentTransferFunctionElement type get ec
+P SVGComponentTransferFunctionElement tableValues get ec
+P SVGComponentTransferFunctionElement slope get ec
+P SVGComponentTransferFunctionElement intercept get ec
+P SVGComponentTransferFunctionElement amplitude get ec
+P SVGComponentTransferFunctionElement exponent get ec
+P SVGComponentTransferFunctionElement offset get ec
+P SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_UNKNOWN const=0 e--
+P SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_IDENTITY const=1 e--
+P SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_TABLE const=2 e--
+P SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_DISCRETE const=3 e--
+P SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_LINEAR const=4 e--
+P SVGComponentTransferFunctionElement SVG_FECOMPONENTTRANSFER_TYPE_GAMMA const=5 e--
+P SVGComponentTransferFunctionElement constructor constructor -cw
+Y SVGComponentTransferFunctionElement Symbol.toStringTag const=SVGComponentTransferFunctionElement -c-
+I SVGDefsElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGDefsElement': Illegal constructor window=-cw tag=SVGDefsElement protoParent=SVGGraphicsElement
+P SVGDefsElement constructor constructor -cw
+Y SVGDefsElement Symbol.toStringTag const=SVGDefsElement -c-
+I SVGDescElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGDescElement': Illegal constructor window=-cw tag=SVGDescElement protoParent=SVGElement
+P SVGDescElement constructor constructor -cw
+Y SVGDescElement Symbol.toStringTag const=SVGDescElement -c-
+I SVGElement parent=Element length=0 new=TypeError:Failed to construct 'SVGElement': Illegal constructor window=-cw tag=SVGElement protoParent=Element
+P SVGElement className get ec
+P SVGElement ownerSVGElement get ec
+P SVGElement viewportElement get ec
+P SVGElement onabort get/set ec
+P SVGElement onbeforeinput get/set ec
+P SVGElement onbeforematch get/set ec
+P SVGElement onbeforetoggle get/set ec
+P SVGElement onblur get/set ec
+P SVGElement oncancel get/set ec
+P SVGElement oncanplay get/set ec
+P SVGElement oncanplaythrough get/set ec
+P SVGElement onchange get/set ec
+P SVGElement onclick get/set ec
+P SVGElement onclose get/set ec
+P SVGElement oncommand get/set ec
+P SVGElement oncontentvisibilityautostatechange get/set ec
+P SVGElement oncontextlost get/set ec
+P SVGElement oncontextmenu get/set ec
+P SVGElement oncontextrestored get/set ec
+P SVGElement oncuechange get/set ec
+P SVGElement ondblclick get/set ec
+P SVGElement ondrag get/set ec
+P SVGElement ondragend get/set ec
+P SVGElement ondragenter get/set ec
+P SVGElement ondragleave get/set ec
+P SVGElement ondragover get/set ec
+P SVGElement ondragstart get/set ec
+P SVGElement ondrop get/set ec
+P SVGElement ondurationchange get/set ec
+P SVGElement onemptied get/set ec
+P SVGElement onended get/set ec
+P SVGElement onerror get/set ec
+P SVGElement onfocus get/set ec
+P SVGElement onformdata get/set ec
+P SVGElement oninput get/set ec
+P SVGElement oninvalid get/set ec
+P SVGElement onkeydown get/set ec
+P SVGElement onkeypress get/set ec
+P SVGElement onkeyup get/set ec
+P SVGElement onload get/set ec
+P SVGElement onloadeddata get/set ec
+P SVGElement onloadedmetadata get/set ec
+P SVGElement onloadstart get/set ec
+P SVGElement onmousedown get/set ec
+P SVGElement onmouseenter get/set ec
+P SVGElement onmouseleave get/set ec
+P SVGElement onmousemove get/set ec
+P SVGElement onmouseout get/set ec
+P SVGElement onmouseover get/set ec
+P SVGElement onmouseup get/set ec
+P SVGElement onmousewheel get/set ec
+P SVGElement onpause get/set ec
+P SVGElement onplay get/set ec
+P SVGElement onplaying get/set ec
+P SVGElement onprogress get/set ec
+P SVGElement onratechange get/set ec
+P SVGElement onreset get/set ec
+P SVGElement onresize get/set ec
+P SVGElement onscroll get/set ec
+P SVGElement onscrollend get/set ec
+P SVGElement onsecuritypolicyviolation get/set ec
+P SVGElement onseeked get/set ec
+P SVGElement onseeking get/set ec
+P SVGElement onselect get/set ec
+P SVGElement onslotchange get/set ec
+P SVGElement onstalled get/set ec
+P SVGElement onsubmit get/set ec
+P SVGElement onsuspend get/set ec
+P SVGElement ontimeupdate get/set ec
+P SVGElement ontoggle get/set ec
+P SVGElement onvolumechange get/set ec
+P SVGElement onwaiting get/set ec
+P SVGElement onwebkitanimationend get/set ec
+P SVGElement onwebkitanimationiteration get/set ec
+P SVGElement onwebkitanimationstart get/set ec
+P SVGElement onwebkittransitionend get/set ec
+P SVGElement onwheel get/set ec
+P SVGElement onauxclick get/set ec
+P SVGElement ongotpointercapture get/set ec
+P SVGElement onlostpointercapture get/set ec
+P SVGElement onpointerdown get/set ec
+P SVGElement onpointermove get/set ec
+P SVGElement onpointerup get/set ec
+P SVGElement onpointercancel get/set ec
+P SVGElement onpointerover get/set ec
+P SVGElement onpointerout get/set ec
+P SVGElement onpointerenter get/set ec
+P SVGElement onpointerleave get/set ec
+P SVGElement onselectstart get/set ec
+P SVGElement onselectionchange get/set ec
+P SVGElement onanimationcancel get/set ec
+P SVGElement onanimationend get/set ec
+P SVGElement onanimationiteration get/set ec
+P SVGElement onanimationstart get/set ec
+P SVGElement ontransitionrun get/set ec
+P SVGElement ontransitionstart get/set ec
+P SVGElement ontransitionend get/set ec
+P SVGElement ontransitioncancel get/set ec
+P SVGElement onbeforexrselect get/set ec
+P SVGElement oncopy get/set ec
+P SVGElement oncut get/set ec
+P SVGElement onpaste get/set ec
+P SVGElement dataset get ec
+P SVGElement nonce get/set ec
+P SVGElement autofocus get/set ec
+P SVGElement tabIndex get/set ec
+P SVGElement style get/set ec
+P SVGElement attributeStyleMap get ec
+P SVGElement blur method(0) ecw
+P SVGElement focus method(0) ecw
+P SVGElement oninstallresult get/set ec
+P SVGElement onscrollsnapchange get/set ec
+P SVGElement onscrollsnapchanging get/set ec
+P SVGElement focusGroup get/set ec
+P SVGElement focusGroupStart get/set ec
+P SVGElement constructor constructor -cw
+P SVGElement onpointerrawupdate get/set ec
+Y SVGElement Symbol.toStringTag const=SVGElement -c-
+I SVGEllipseElement parent=SVGGeometryElement length=0 new=TypeError:Failed to construct 'SVGEllipseElement': Illegal constructor window=-cw tag=SVGEllipseElement protoParent=SVGGeometryElement
+P SVGEllipseElement cx get ec
+P SVGEllipseElement cy get ec
+P SVGEllipseElement rx get ec
+P SVGEllipseElement ry get ec
+P SVGEllipseElement constructor constructor -cw
+Y SVGEllipseElement Symbol.toStringTag const=SVGEllipseElement -c-
+I SVGFEBlendElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEBlendElement': Illegal constructor window=-cw tag=SVGFEBlendElement protoParent=SVGElement
+S SVGFEBlendElement SVG_FEBLEND_MODE_UNKNOWN const=0 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_NORMAL const=1 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_MULTIPLY const=2 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_SCREEN const=3 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_DARKEN const=4 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_LIGHTEN const=5 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_OVERLAY const=6 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_COLOR_DODGE const=7 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_COLOR_BURN const=8 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_HARD_LIGHT const=9 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_SOFT_LIGHT const=10 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_DIFFERENCE const=11 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_EXCLUSION const=12 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_HUE const=13 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_SATURATION const=14 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_COLOR const=15 e--
+S SVGFEBlendElement SVG_FEBLEND_MODE_LUMINOSITY const=16 e--
+P SVGFEBlendElement in1 get ec
+P SVGFEBlendElement in2 get ec
+P SVGFEBlendElement mode get ec
+P SVGFEBlendElement x get ec
+P SVGFEBlendElement y get ec
+P SVGFEBlendElement width get ec
+P SVGFEBlendElement height get ec
+P SVGFEBlendElement result get ec
+P SVGFEBlendElement SVG_FEBLEND_MODE_UNKNOWN const=0 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_NORMAL const=1 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_MULTIPLY const=2 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_SCREEN const=3 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_DARKEN const=4 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_LIGHTEN const=5 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_OVERLAY const=6 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_COLOR_DODGE const=7 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_COLOR_BURN const=8 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_HARD_LIGHT const=9 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_SOFT_LIGHT const=10 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_DIFFERENCE const=11 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_EXCLUSION const=12 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_HUE const=13 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_SATURATION const=14 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_COLOR const=15 e--
+P SVGFEBlendElement SVG_FEBLEND_MODE_LUMINOSITY const=16 e--
+P SVGFEBlendElement constructor constructor -cw
+Y SVGFEBlendElement Symbol.toStringTag const=SVGFEBlendElement -c-
+I SVGFEColorMatrixElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEColorMatrixElement': Illegal constructor window=-cw tag=SVGFEColorMatrixElement protoParent=SVGElement
+S SVGFEColorMatrixElement SVG_FECOLORMATRIX_TYPE_UNKNOWN const=0 e--
+S SVGFEColorMatrixElement SVG_FECOLORMATRIX_TYPE_MATRIX const=1 e--
+S SVGFEColorMatrixElement SVG_FECOLORMATRIX_TYPE_SATURATE const=2 e--
+S SVGFEColorMatrixElement SVG_FECOLORMATRIX_TYPE_HUEROTATE const=3 e--
+S SVGFEColorMatrixElement SVG_FECOLORMATRIX_TYPE_LUMINANCETOALPHA const=4 e--
+P SVGFEColorMatrixElement in1 get ec
+P SVGFEColorMatrixElement type get ec
+P SVGFEColorMatrixElement values get ec
+P SVGFEColorMatrixElement x get ec
+P SVGFEColorMatrixElement y get ec
+P SVGFEColorMatrixElement width get ec
+P SVGFEColorMatrixElement height get ec
+P SVGFEColorMatrixElement result get ec
+P SVGFEColorMatrixElement SVG_FECOLORMATRIX_TYPE_UNKNOWN const=0 e--
+P SVGFEColorMatrixElement SVG_FECOLORMATRIX_TYPE_MATRIX const=1 e--
+P SVGFEColorMatrixElement SVG_FECOLORMATRIX_TYPE_SATURATE const=2 e--
+P SVGFEColorMatrixElement SVG_FECOLORMATRIX_TYPE_HUEROTATE const=3 e--
+P SVGFEColorMatrixElement SVG_FECOLORMATRIX_TYPE_LUMINANCETOALPHA const=4 e--
+P SVGFEColorMatrixElement constructor constructor -cw
+Y SVGFEColorMatrixElement Symbol.toStringTag const=SVGFEColorMatrixElement -c-
+I SVGFEComponentTransferElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEComponentTransferElement': Illegal constructor window=-cw tag=SVGFEComponentTransferElement protoParent=SVGElement
+P SVGFEComponentTransferElement in1 get ec
+P SVGFEComponentTransferElement x get ec
+P SVGFEComponentTransferElement y get ec
+P SVGFEComponentTransferElement width get ec
+P SVGFEComponentTransferElement height get ec
+P SVGFEComponentTransferElement result get ec
+P SVGFEComponentTransferElement constructor constructor -cw
+Y SVGFEComponentTransferElement Symbol.toStringTag const=SVGFEComponentTransferElement -c-
+I SVGFECompositeElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFECompositeElement': Illegal constructor window=-cw tag=SVGFECompositeElement protoParent=SVGElement
+S SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_UNKNOWN const=0 e--
+S SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_OVER const=1 e--
+S SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_IN const=2 e--
+S SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_OUT const=3 e--
+S SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_ATOP const=4 e--
+S SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_XOR const=5 e--
+S SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_ARITHMETIC const=6 e--
+P SVGFECompositeElement in2 get ec
+P SVGFECompositeElement in1 get ec
+P SVGFECompositeElement operator get ec
+P SVGFECompositeElement k1 get ec
+P SVGFECompositeElement k2 get ec
+P SVGFECompositeElement k3 get ec
+P SVGFECompositeElement k4 get ec
+P SVGFECompositeElement x get ec
+P SVGFECompositeElement y get ec
+P SVGFECompositeElement width get ec
+P SVGFECompositeElement height get ec
+P SVGFECompositeElement result get ec
+P SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_UNKNOWN const=0 e--
+P SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_OVER const=1 e--
+P SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_IN const=2 e--
+P SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_OUT const=3 e--
+P SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_ATOP const=4 e--
+P SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_XOR const=5 e--
+P SVGFECompositeElement SVG_FECOMPOSITE_OPERATOR_ARITHMETIC const=6 e--
+P SVGFECompositeElement constructor constructor -cw
+Y SVGFECompositeElement Symbol.toStringTag const=SVGFECompositeElement -c-
+I SVGFEConvolveMatrixElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEConvolveMatrixElement': Illegal constructor window=-cw tag=SVGFEConvolveMatrixElement protoParent=SVGElement
+S SVGFEConvolveMatrixElement SVG_EDGEMODE_UNKNOWN const=0 e--
+S SVGFEConvolveMatrixElement SVG_EDGEMODE_DUPLICATE const=1 e--
+S SVGFEConvolveMatrixElement SVG_EDGEMODE_WRAP const=2 e--
+S SVGFEConvolveMatrixElement SVG_EDGEMODE_NONE const=3 e--
+P SVGFEConvolveMatrixElement in1 get ec
+P SVGFEConvolveMatrixElement orderX get ec
+P SVGFEConvolveMatrixElement orderY get ec
+P SVGFEConvolveMatrixElement kernelMatrix get ec
+P SVGFEConvolveMatrixElement divisor get ec
+P SVGFEConvolveMatrixElement bias get ec
+P SVGFEConvolveMatrixElement targetX get ec
+P SVGFEConvolveMatrixElement targetY get ec
+P SVGFEConvolveMatrixElement edgeMode get ec
+P SVGFEConvolveMatrixElement kernelUnitLengthX get ec
+P SVGFEConvolveMatrixElement kernelUnitLengthY get ec
+P SVGFEConvolveMatrixElement preserveAlpha get ec
+P SVGFEConvolveMatrixElement x get ec
+P SVGFEConvolveMatrixElement y get ec
+P SVGFEConvolveMatrixElement width get ec
+P SVGFEConvolveMatrixElement height get ec
+P SVGFEConvolveMatrixElement result get ec
+P SVGFEConvolveMatrixElement SVG_EDGEMODE_UNKNOWN const=0 e--
+P SVGFEConvolveMatrixElement SVG_EDGEMODE_DUPLICATE const=1 e--
+P SVGFEConvolveMatrixElement SVG_EDGEMODE_WRAP const=2 e--
+P SVGFEConvolveMatrixElement SVG_EDGEMODE_NONE const=3 e--
+P SVGFEConvolveMatrixElement constructor constructor -cw
+Y SVGFEConvolveMatrixElement Symbol.toStringTag const=SVGFEConvolveMatrixElement -c-
+I SVGFEDiffuseLightingElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEDiffuseLightingElement': Illegal constructor window=-cw tag=SVGFEDiffuseLightingElement protoParent=SVGElement
+P SVGFEDiffuseLightingElement in1 get ec
+P SVGFEDiffuseLightingElement surfaceScale get ec
+P SVGFEDiffuseLightingElement diffuseConstant get ec
+P SVGFEDiffuseLightingElement kernelUnitLengthX get ec
+P SVGFEDiffuseLightingElement kernelUnitLengthY get ec
+P SVGFEDiffuseLightingElement x get ec
+P SVGFEDiffuseLightingElement y get ec
+P SVGFEDiffuseLightingElement width get ec
+P SVGFEDiffuseLightingElement height get ec
+P SVGFEDiffuseLightingElement result get ec
+P SVGFEDiffuseLightingElement constructor constructor -cw
+Y SVGFEDiffuseLightingElement Symbol.toStringTag const=SVGFEDiffuseLightingElement -c-
+I SVGFEDisplacementMapElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEDisplacementMapElement': Illegal constructor window=-cw tag=SVGFEDisplacementMapElement protoParent=SVGElement
+S SVGFEDisplacementMapElement SVG_CHANNEL_UNKNOWN const=0 e--
+S SVGFEDisplacementMapElement SVG_CHANNEL_R const=1 e--
+S SVGFEDisplacementMapElement SVG_CHANNEL_G const=2 e--
+S SVGFEDisplacementMapElement SVG_CHANNEL_B const=3 e--
+S SVGFEDisplacementMapElement SVG_CHANNEL_A const=4 e--
+P SVGFEDisplacementMapElement in1 get ec
+P SVGFEDisplacementMapElement in2 get ec
+P SVGFEDisplacementMapElement scale get ec
+P SVGFEDisplacementMapElement xChannelSelector get ec
+P SVGFEDisplacementMapElement yChannelSelector get ec
+P SVGFEDisplacementMapElement x get ec
+P SVGFEDisplacementMapElement y get ec
+P SVGFEDisplacementMapElement width get ec
+P SVGFEDisplacementMapElement height get ec
+P SVGFEDisplacementMapElement result get ec
+P SVGFEDisplacementMapElement SVG_CHANNEL_UNKNOWN const=0 e--
+P SVGFEDisplacementMapElement SVG_CHANNEL_R const=1 e--
+P SVGFEDisplacementMapElement SVG_CHANNEL_G const=2 e--
+P SVGFEDisplacementMapElement SVG_CHANNEL_B const=3 e--
+P SVGFEDisplacementMapElement SVG_CHANNEL_A const=4 e--
+P SVGFEDisplacementMapElement constructor constructor -cw
+Y SVGFEDisplacementMapElement Symbol.toStringTag const=SVGFEDisplacementMapElement -c-
+I SVGFEDistantLightElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEDistantLightElement': Illegal constructor window=-cw tag=SVGFEDistantLightElement protoParent=SVGElement
+P SVGFEDistantLightElement azimuth get ec
+P SVGFEDistantLightElement elevation get ec
+P SVGFEDistantLightElement constructor constructor -cw
+Y SVGFEDistantLightElement Symbol.toStringTag const=SVGFEDistantLightElement -c-
+I SVGFEDropShadowElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEDropShadowElement': Illegal constructor window=-cw tag=SVGFEDropShadowElement protoParent=SVGElement
+P SVGFEDropShadowElement in1 get ec
+P SVGFEDropShadowElement dx get ec
+P SVGFEDropShadowElement dy get ec
+P SVGFEDropShadowElement stdDeviationX get ec
+P SVGFEDropShadowElement stdDeviationY get ec
+P SVGFEDropShadowElement x get ec
+P SVGFEDropShadowElement y get ec
+P SVGFEDropShadowElement width get ec
+P SVGFEDropShadowElement height get ec
+P SVGFEDropShadowElement result get ec
+P SVGFEDropShadowElement setStdDeviation method(2) ecw
+P SVGFEDropShadowElement constructor constructor -cw
+Y SVGFEDropShadowElement Symbol.toStringTag const=SVGFEDropShadowElement -c-
+I SVGFEFloodElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEFloodElement': Illegal constructor window=-cw tag=SVGFEFloodElement protoParent=SVGElement
+P SVGFEFloodElement x get ec
+P SVGFEFloodElement y get ec
+P SVGFEFloodElement width get ec
+P SVGFEFloodElement height get ec
+P SVGFEFloodElement result get ec
+P SVGFEFloodElement constructor constructor -cw
+Y SVGFEFloodElement Symbol.toStringTag const=SVGFEFloodElement -c-
+I SVGFEFuncAElement parent=SVGComponentTransferFunctionElement length=0 new=TypeError:Failed to construct 'SVGFEFuncAElement': Illegal constructor window=-cw tag=SVGFEFuncAElement protoParent=SVGComponentTransferFunctionElement
+P SVGFEFuncAElement constructor constructor -cw
+Y SVGFEFuncAElement Symbol.toStringTag const=SVGFEFuncAElement -c-
+I SVGFEFuncBElement parent=SVGComponentTransferFunctionElement length=0 new=TypeError:Failed to construct 'SVGFEFuncBElement': Illegal constructor window=-cw tag=SVGFEFuncBElement protoParent=SVGComponentTransferFunctionElement
+P SVGFEFuncBElement constructor constructor -cw
+Y SVGFEFuncBElement Symbol.toStringTag const=SVGFEFuncBElement -c-
+I SVGFEFuncGElement parent=SVGComponentTransferFunctionElement length=0 new=TypeError:Failed to construct 'SVGFEFuncGElement': Illegal constructor window=-cw tag=SVGFEFuncGElement protoParent=SVGComponentTransferFunctionElement
+P SVGFEFuncGElement constructor constructor -cw
+Y SVGFEFuncGElement Symbol.toStringTag const=SVGFEFuncGElement -c-
+I SVGFEFuncRElement parent=SVGComponentTransferFunctionElement length=0 new=TypeError:Failed to construct 'SVGFEFuncRElement': Illegal constructor window=-cw tag=SVGFEFuncRElement protoParent=SVGComponentTransferFunctionElement
+P SVGFEFuncRElement constructor constructor -cw
+Y SVGFEFuncRElement Symbol.toStringTag const=SVGFEFuncRElement -c-
+I SVGFEGaussianBlurElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEGaussianBlurElement': Illegal constructor window=-cw tag=SVGFEGaussianBlurElement protoParent=SVGElement
+P SVGFEGaussianBlurElement in1 get ec
+P SVGFEGaussianBlurElement stdDeviationX get ec
+P SVGFEGaussianBlurElement stdDeviationY get ec
+P SVGFEGaussianBlurElement x get ec
+P SVGFEGaussianBlurElement y get ec
+P SVGFEGaussianBlurElement width get ec
+P SVGFEGaussianBlurElement height get ec
+P SVGFEGaussianBlurElement result get ec
+P SVGFEGaussianBlurElement setStdDeviation method(2) ecw
+P SVGFEGaussianBlurElement constructor constructor -cw
+Y SVGFEGaussianBlurElement Symbol.toStringTag const=SVGFEGaussianBlurElement -c-
+I SVGFEImageElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEImageElement': Illegal constructor window=-cw tag=SVGFEImageElement protoParent=SVGElement
+P SVGFEImageElement preserveAspectRatio get ec
+P SVGFEImageElement x get ec
+P SVGFEImageElement y get ec
+P SVGFEImageElement width get ec
+P SVGFEImageElement height get ec
+P SVGFEImageElement result get ec
+P SVGFEImageElement href get ec
+P SVGFEImageElement constructor constructor -cw
+Y SVGFEImageElement Symbol.toStringTag const=SVGFEImageElement -c-
+I SVGFEMergeElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEMergeElement': Illegal constructor window=-cw tag=SVGFEMergeElement protoParent=SVGElement
+P SVGFEMergeElement x get ec
+P SVGFEMergeElement y get ec
+P SVGFEMergeElement width get ec
+P SVGFEMergeElement height get ec
+P SVGFEMergeElement result get ec
+P SVGFEMergeElement constructor constructor -cw
+Y SVGFEMergeElement Symbol.toStringTag const=SVGFEMergeElement -c-
+I SVGFEMergeNodeElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEMergeNodeElement': Illegal constructor window=-cw tag=SVGFEMergeNodeElement protoParent=SVGElement
+P SVGFEMergeNodeElement in1 get ec
+P SVGFEMergeNodeElement constructor constructor -cw
+Y SVGFEMergeNodeElement Symbol.toStringTag const=SVGFEMergeNodeElement -c-
+I SVGFEMorphologyElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEMorphologyElement': Illegal constructor window=-cw tag=SVGFEMorphologyElement protoParent=SVGElement
+S SVGFEMorphologyElement SVG_MORPHOLOGY_OPERATOR_UNKNOWN const=0 e--
+S SVGFEMorphologyElement SVG_MORPHOLOGY_OPERATOR_ERODE const=1 e--
+S SVGFEMorphologyElement SVG_MORPHOLOGY_OPERATOR_DILATE const=2 e--
+P SVGFEMorphologyElement in1 get ec
+P SVGFEMorphologyElement operator get ec
+P SVGFEMorphologyElement radiusX get ec
+P SVGFEMorphologyElement radiusY get ec
+P SVGFEMorphologyElement x get ec
+P SVGFEMorphologyElement y get ec
+P SVGFEMorphologyElement width get ec
+P SVGFEMorphologyElement height get ec
+P SVGFEMorphologyElement result get ec
+P SVGFEMorphologyElement SVG_MORPHOLOGY_OPERATOR_UNKNOWN const=0 e--
+P SVGFEMorphologyElement SVG_MORPHOLOGY_OPERATOR_ERODE const=1 e--
+P SVGFEMorphologyElement SVG_MORPHOLOGY_OPERATOR_DILATE const=2 e--
+P SVGFEMorphologyElement constructor constructor -cw
+Y SVGFEMorphologyElement Symbol.toStringTag const=SVGFEMorphologyElement -c-
+I SVGFEOffsetElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEOffsetElement': Illegal constructor window=-cw tag=SVGFEOffsetElement protoParent=SVGElement
+P SVGFEOffsetElement in1 get ec
+P SVGFEOffsetElement dx get ec
+P SVGFEOffsetElement dy get ec
+P SVGFEOffsetElement x get ec
+P SVGFEOffsetElement y get ec
+P SVGFEOffsetElement width get ec
+P SVGFEOffsetElement height get ec
+P SVGFEOffsetElement result get ec
+P SVGFEOffsetElement constructor constructor -cw
+Y SVGFEOffsetElement Symbol.toStringTag const=SVGFEOffsetElement -c-
+I SVGFEPointLightElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFEPointLightElement': Illegal constructor window=-cw tag=SVGFEPointLightElement protoParent=SVGElement
+P SVGFEPointLightElement x get ec
+P SVGFEPointLightElement y get ec
+P SVGFEPointLightElement z get ec
+P SVGFEPointLightElement constructor constructor -cw
+Y SVGFEPointLightElement Symbol.toStringTag const=SVGFEPointLightElement -c-
+I SVGFESpecularLightingElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFESpecularLightingElement': Illegal constructor window=-cw tag=SVGFESpecularLightingElement protoParent=SVGElement
+P SVGFESpecularLightingElement in1 get ec
+P SVGFESpecularLightingElement surfaceScale get ec
+P SVGFESpecularLightingElement specularConstant get ec
+P SVGFESpecularLightingElement specularExponent get ec
+P SVGFESpecularLightingElement kernelUnitLengthX get ec
+P SVGFESpecularLightingElement kernelUnitLengthY get ec
+P SVGFESpecularLightingElement x get ec
+P SVGFESpecularLightingElement y get ec
+P SVGFESpecularLightingElement width get ec
+P SVGFESpecularLightingElement height get ec
+P SVGFESpecularLightingElement result get ec
+P SVGFESpecularLightingElement constructor constructor -cw
+Y SVGFESpecularLightingElement Symbol.toStringTag const=SVGFESpecularLightingElement -c-
+I SVGFESpotLightElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFESpotLightElement': Illegal constructor window=-cw tag=SVGFESpotLightElement protoParent=SVGElement
+P SVGFESpotLightElement x get ec
+P SVGFESpotLightElement y get ec
+P SVGFESpotLightElement z get ec
+P SVGFESpotLightElement pointsAtX get ec
+P SVGFESpotLightElement pointsAtY get ec
+P SVGFESpotLightElement pointsAtZ get ec
+P SVGFESpotLightElement specularExponent get ec
+P SVGFESpotLightElement limitingConeAngle get ec
+P SVGFESpotLightElement constructor constructor -cw
+Y SVGFESpotLightElement Symbol.toStringTag const=SVGFESpotLightElement -c-
+I SVGFETileElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFETileElement': Illegal constructor window=-cw tag=SVGFETileElement protoParent=SVGElement
+P SVGFETileElement in1 get ec
+P SVGFETileElement x get ec
+P SVGFETileElement y get ec
+P SVGFETileElement width get ec
+P SVGFETileElement height get ec
+P SVGFETileElement result get ec
+P SVGFETileElement constructor constructor -cw
+Y SVGFETileElement Symbol.toStringTag const=SVGFETileElement -c-
+I SVGFETurbulenceElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFETurbulenceElement': Illegal constructor window=-cw tag=SVGFETurbulenceElement protoParent=SVGElement
+S SVGFETurbulenceElement SVG_TURBULENCE_TYPE_UNKNOWN const=0 e--
+S SVGFETurbulenceElement SVG_TURBULENCE_TYPE_FRACTALNOISE const=1 e--
+S SVGFETurbulenceElement SVG_TURBULENCE_TYPE_TURBULENCE const=2 e--
+S SVGFETurbulenceElement SVG_STITCHTYPE_UNKNOWN const=0 e--
+S SVGFETurbulenceElement SVG_STITCHTYPE_STITCH const=1 e--
+S SVGFETurbulenceElement SVG_STITCHTYPE_NOSTITCH const=2 e--
+P SVGFETurbulenceElement baseFrequencyX get ec
+P SVGFETurbulenceElement baseFrequencyY get ec
+P SVGFETurbulenceElement numOctaves get ec
+P SVGFETurbulenceElement seed get ec
+P SVGFETurbulenceElement stitchTiles get ec
+P SVGFETurbulenceElement type get ec
+P SVGFETurbulenceElement x get ec
+P SVGFETurbulenceElement y get ec
+P SVGFETurbulenceElement width get ec
+P SVGFETurbulenceElement height get ec
+P SVGFETurbulenceElement result get ec
+P SVGFETurbulenceElement SVG_TURBULENCE_TYPE_UNKNOWN const=0 e--
+P SVGFETurbulenceElement SVG_TURBULENCE_TYPE_FRACTALNOISE const=1 e--
+P SVGFETurbulenceElement SVG_TURBULENCE_TYPE_TURBULENCE const=2 e--
+P SVGFETurbulenceElement SVG_STITCHTYPE_UNKNOWN const=0 e--
+P SVGFETurbulenceElement SVG_STITCHTYPE_STITCH const=1 e--
+P SVGFETurbulenceElement SVG_STITCHTYPE_NOSTITCH const=2 e--
+P SVGFETurbulenceElement constructor constructor -cw
+Y SVGFETurbulenceElement Symbol.toStringTag const=SVGFETurbulenceElement -c-
+I SVGFilterElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGFilterElement': Illegal constructor window=-cw tag=SVGFilterElement protoParent=SVGElement
+P SVGFilterElement filterUnits get ec
+P SVGFilterElement primitiveUnits get ec
+P SVGFilterElement x get ec
+P SVGFilterElement y get ec
+P SVGFilterElement width get ec
+P SVGFilterElement height get ec
+P SVGFilterElement href get ec
+P SVGFilterElement constructor constructor -cw
+Y SVGFilterElement Symbol.toStringTag const=SVGFilterElement -c-
+I SVGForeignObjectElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGForeignObjectElement': Illegal constructor window=-cw tag=SVGForeignObjectElement protoParent=SVGGraphicsElement
+P SVGForeignObjectElement x get ec
+P SVGForeignObjectElement y get ec
+P SVGForeignObjectElement width get ec
+P SVGForeignObjectElement height get ec
+P SVGForeignObjectElement constructor constructor -cw
+Y SVGForeignObjectElement Symbol.toStringTag const=SVGForeignObjectElement -c-
+I SVGGElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGGElement': Illegal constructor window=-cw tag=SVGGElement protoParent=SVGGraphicsElement
+P SVGGElement constructor constructor -cw
+Y SVGGElement Symbol.toStringTag const=SVGGElement -c-
+I SVGGeometryElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGGeometryElement': Illegal constructor window=-cw tag=SVGGeometryElement protoParent=SVGGraphicsElement
+P SVGGeometryElement pathLength get ec
+P SVGGeometryElement getPointAtLength method(1) ecw
+P SVGGeometryElement getTotalLength method(0) ecw
+P SVGGeometryElement isPointInFill method(0) ecw
+P SVGGeometryElement isPointInStroke method(0) ecw
+P SVGGeometryElement constructor constructor -cw
+Y SVGGeometryElement Symbol.toStringTag const=SVGGeometryElement -c-
+I SVGGradientElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGGradientElement': Illegal constructor window=-cw tag=SVGGradientElement protoParent=SVGElement
+S SVGGradientElement SVG_SPREADMETHOD_UNKNOWN const=0 e--
+S SVGGradientElement SVG_SPREADMETHOD_PAD const=1 e--
+S SVGGradientElement SVG_SPREADMETHOD_REFLECT const=2 e--
+S SVGGradientElement SVG_SPREADMETHOD_REPEAT const=3 e--
+P SVGGradientElement gradientUnits get ec
+P SVGGradientElement gradientTransform get ec
+P SVGGradientElement spreadMethod get ec
+P SVGGradientElement href get ec
+P SVGGradientElement SVG_SPREADMETHOD_UNKNOWN const=0 e--
+P SVGGradientElement SVG_SPREADMETHOD_PAD const=1 e--
+P SVGGradientElement SVG_SPREADMETHOD_REFLECT const=2 e--
+P SVGGradientElement SVG_SPREADMETHOD_REPEAT const=3 e--
+P SVGGradientElement constructor constructor -cw
+Y SVGGradientElement Symbol.toStringTag const=SVGGradientElement -c-
+I SVGGraphicsElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGGraphicsElement': Illegal constructor window=-cw tag=SVGGraphicsElement protoParent=SVGElement
+P SVGGraphicsElement transform get ec
+P SVGGraphicsElement nearestViewportElement get ec
+P SVGGraphicsElement farthestViewportElement get ec
+P SVGGraphicsElement requiredExtensions get ec
+P SVGGraphicsElement systemLanguage get ec
+P SVGGraphicsElement getBBox method(0) ecw
+P SVGGraphicsElement getCTM method(0) ecw
+P SVGGraphicsElement getScreenCTM method(0) ecw
+P SVGGraphicsElement constructor constructor -cw
+Y SVGGraphicsElement Symbol.toStringTag const=SVGGraphicsElement -c-
+I SVGImageElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGImageElement': Illegal constructor window=-cw tag=SVGImageElement protoParent=SVGGraphicsElement
+P SVGImageElement x get ec
+P SVGImageElement y get ec
+P SVGImageElement width get ec
+P SVGImageElement height get ec
+P SVGImageElement preserveAspectRatio get ec
+P SVGImageElement decoding get/set ec
+P SVGImageElement crossOrigin get/set ec
+P SVGImageElement href get ec
+P SVGImageElement decode method(0) ecw
+P SVGImageElement constructor constructor -cw
+Y SVGImageElement Symbol.toStringTag const=SVGImageElement -c-
+I SVGLength parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGLength': Illegal constructor window=-cw tag=SVGLength protoParent=Object.prototype
+S SVGLength SVG_LENGTHTYPE_UNKNOWN const=0 e--
+S SVGLength SVG_LENGTHTYPE_NUMBER const=1 e--
+S SVGLength SVG_LENGTHTYPE_PERCENTAGE const=2 e--
+S SVGLength SVG_LENGTHTYPE_EMS const=3 e--
+S SVGLength SVG_LENGTHTYPE_EXS const=4 e--
+S SVGLength SVG_LENGTHTYPE_PX const=5 e--
+S SVGLength SVG_LENGTHTYPE_CM const=6 e--
+S SVGLength SVG_LENGTHTYPE_MM const=7 e--
+S SVGLength SVG_LENGTHTYPE_IN const=8 e--
+S SVGLength SVG_LENGTHTYPE_PT const=9 e--
+S SVGLength SVG_LENGTHTYPE_PC const=10 e--
+P SVGLength unitType get ec
+P SVGLength value get/set ec
+P SVGLength valueInSpecifiedUnits get/set ec
+P SVGLength valueAsString get/set ec
+P SVGLength SVG_LENGTHTYPE_UNKNOWN const=0 e--
+P SVGLength SVG_LENGTHTYPE_NUMBER const=1 e--
+P SVGLength SVG_LENGTHTYPE_PERCENTAGE const=2 e--
+P SVGLength SVG_LENGTHTYPE_EMS const=3 e--
+P SVGLength SVG_LENGTHTYPE_EXS const=4 e--
+P SVGLength SVG_LENGTHTYPE_PX const=5 e--
+P SVGLength SVG_LENGTHTYPE_CM const=6 e--
+P SVGLength SVG_LENGTHTYPE_MM const=7 e--
+P SVGLength SVG_LENGTHTYPE_IN const=8 e--
+P SVGLength SVG_LENGTHTYPE_PT const=9 e--
+P SVGLength SVG_LENGTHTYPE_PC const=10 e--
+P SVGLength convertToSpecifiedUnits method(1) ecw
+P SVGLength newValueSpecifiedUnits method(2) ecw
+P SVGLength constructor constructor -cw
+Y SVGLength Symbol.toStringTag const=SVGLength -c-
+I SVGLengthList parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGLengthList': Illegal constructor window=-cw tag=SVGLengthList protoParent=Object.prototype
+P SVGLengthList length get ec
+P SVGLengthList numberOfItems get ec
+P SVGLengthList appendItem method(1) ecw
+P SVGLengthList clear method(0) ecw
+P SVGLengthList getItem method(1) ecw
+P SVGLengthList initialize method(1) ecw
+P SVGLengthList insertItemBefore method(2) ecw
+P SVGLengthList removeItem method(1) ecw
+P SVGLengthList replaceItem method(2) ecw
+P SVGLengthList constructor constructor -cw
+Y SVGLengthList Symbol.toStringTag const=SVGLengthList -c-
+Y SVGLengthList Symbol.iterator Array.prototype.values -cw
+I SVGLineElement parent=SVGGeometryElement length=0 new=TypeError:Failed to construct 'SVGLineElement': Illegal constructor window=-cw tag=SVGLineElement protoParent=SVGGeometryElement
+P SVGLineElement x1 get ec
+P SVGLineElement y1 get ec
+P SVGLineElement x2 get ec
+P SVGLineElement y2 get ec
+P SVGLineElement constructor constructor -cw
+Y SVGLineElement Symbol.toStringTag const=SVGLineElement -c-
+I SVGLinearGradientElement parent=SVGGradientElement length=0 new=TypeError:Failed to construct 'SVGLinearGradientElement': Illegal constructor window=-cw tag=SVGLinearGradientElement protoParent=SVGGradientElement
+P SVGLinearGradientElement x1 get ec
+P SVGLinearGradientElement y1 get ec
+P SVGLinearGradientElement x2 get ec
+P SVGLinearGradientElement y2 get ec
+P SVGLinearGradientElement constructor constructor -cw
+Y SVGLinearGradientElement Symbol.toStringTag const=SVGLinearGradientElement -c-
+I SVGMPathElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGMPathElement': Illegal constructor window=-cw tag=SVGMPathElement protoParent=SVGElement
+P SVGMPathElement href get ec
+P SVGMPathElement constructor constructor -cw
+Y SVGMPathElement Symbol.toStringTag const=SVGMPathElement -c-
+I SVGMarkerElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGMarkerElement': Illegal constructor window=-cw tag=SVGMarkerElement protoParent=SVGElement
+S SVGMarkerElement SVG_MARKERUNITS_UNKNOWN const=0 e--
+S SVGMarkerElement SVG_MARKERUNITS_USERSPACEONUSE const=1 e--
+S SVGMarkerElement SVG_MARKERUNITS_STROKEWIDTH const=2 e--
+S SVGMarkerElement SVG_MARKER_ORIENT_UNKNOWN const=0 e--
+S SVGMarkerElement SVG_MARKER_ORIENT_AUTO const=1 e--
+S SVGMarkerElement SVG_MARKER_ORIENT_ANGLE const=2 e--
+P SVGMarkerElement refX get ec
+P SVGMarkerElement refY get ec
+P SVGMarkerElement markerUnits get ec
+P SVGMarkerElement markerWidth get ec
+P SVGMarkerElement markerHeight get ec
+P SVGMarkerElement orientType get ec
+P SVGMarkerElement orientAngle get ec
+P SVGMarkerElement viewBox get ec
+P SVGMarkerElement preserveAspectRatio get ec
+P SVGMarkerElement SVG_MARKERUNITS_UNKNOWN const=0 e--
+P SVGMarkerElement SVG_MARKERUNITS_USERSPACEONUSE const=1 e--
+P SVGMarkerElement SVG_MARKERUNITS_STROKEWIDTH const=2 e--
+P SVGMarkerElement SVG_MARKER_ORIENT_UNKNOWN const=0 e--
+P SVGMarkerElement SVG_MARKER_ORIENT_AUTO const=1 e--
+P SVGMarkerElement SVG_MARKER_ORIENT_ANGLE const=2 e--
+P SVGMarkerElement setOrientToAngle method(1) ecw
+P SVGMarkerElement setOrientToAuto method(0) ecw
+P SVGMarkerElement constructor constructor -cw
+Y SVGMarkerElement Symbol.toStringTag const=SVGMarkerElement -c-
+I SVGMaskElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGMaskElement': Illegal constructor window=-cw tag=SVGMaskElement protoParent=SVGElement
+P SVGMaskElement maskUnits get ec
+P SVGMaskElement maskContentUnits get ec
+P SVGMaskElement x get ec
+P SVGMaskElement y get ec
+P SVGMaskElement width get ec
+P SVGMaskElement height get ec
+P SVGMaskElement requiredExtensions get ec
+P SVGMaskElement systemLanguage get ec
+P SVGMaskElement constructor constructor -cw
+Y SVGMaskElement Symbol.toStringTag const=SVGMaskElement -c-
+I SVGMatrix parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGMatrix': Illegal constructor window=-cw tag=SVGMatrix protoParent=Object.prototype
+P SVGMatrix a get/set ec
+P SVGMatrix b get/set ec
+P SVGMatrix c get/set ec
+P SVGMatrix d get/set ec
+P SVGMatrix e get/set ec
+P SVGMatrix f get/set ec
+P SVGMatrix flipX method(0) ecw
+P SVGMatrix flipY method(0) ecw
+P SVGMatrix inverse method(0) ecw
+P SVGMatrix multiply method(1) ecw
+P SVGMatrix rotate method(1) ecw
+P SVGMatrix rotateFromVector method(2) ecw
+P SVGMatrix scale method(1) ecw
+P SVGMatrix scaleNonUniform method(2) ecw
+P SVGMatrix skewX method(1) ecw
+P SVGMatrix skewY method(1) ecw
+P SVGMatrix translate method(2) ecw
+P SVGMatrix constructor constructor -cw
+Y SVGMatrix Symbol.toStringTag const=SVGMatrix -c-
+I SVGMetadataElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGMetadataElement': Illegal constructor window=-cw tag=SVGMetadataElement protoParent=SVGElement
+P SVGMetadataElement constructor constructor -cw
+Y SVGMetadataElement Symbol.toStringTag const=SVGMetadataElement -c-
+I SVGNumber parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGNumber': Illegal constructor window=-cw tag=SVGNumber protoParent=Object.prototype
+P SVGNumber value get/set ec
+P SVGNumber constructor constructor -cw
+Y SVGNumber Symbol.toStringTag const=SVGNumber -c-
+I SVGNumberList parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGNumberList': Illegal constructor window=-cw tag=SVGNumberList protoParent=Object.prototype
+P SVGNumberList length get ec
+P SVGNumberList numberOfItems get ec
+P SVGNumberList appendItem method(1) ecw
+P SVGNumberList clear method(0) ecw
+P SVGNumberList getItem method(1) ecw
+P SVGNumberList initialize method(1) ecw
+P SVGNumberList insertItemBefore method(2) ecw
+P SVGNumberList removeItem method(1) ecw
+P SVGNumberList replaceItem method(2) ecw
+P SVGNumberList constructor constructor -cw
+Y SVGNumberList Symbol.toStringTag const=SVGNumberList -c-
+Y SVGNumberList Symbol.iterator Array.prototype.values -cw
+I SVGPathElement parent=SVGGeometryElement length=0 new=TypeError:Failed to construct 'SVGPathElement': Illegal constructor window=-cw tag=SVGPathElement protoParent=SVGGeometryElement
+P SVGPathElement constructor constructor -cw
+Y SVGPathElement Symbol.toStringTag const=SVGPathElement -c-
+I SVGPatternElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGPatternElement': Illegal constructor window=-cw tag=SVGPatternElement protoParent=SVGElement
+P SVGPatternElement patternUnits get ec
+P SVGPatternElement patternContentUnits get ec
+P SVGPatternElement patternTransform get ec
+P SVGPatternElement x get ec
+P SVGPatternElement y get ec
+P SVGPatternElement width get ec
+P SVGPatternElement height get ec
+P SVGPatternElement viewBox get ec
+P SVGPatternElement preserveAspectRatio get ec
+P SVGPatternElement href get ec
+P SVGPatternElement requiredExtensions get ec
+P SVGPatternElement systemLanguage get ec
+P SVGPatternElement constructor constructor -cw
+Y SVGPatternElement Symbol.toStringTag const=SVGPatternElement -c-
+I SVGPoint parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGPoint': Illegal constructor window=-cw tag=SVGPoint protoParent=Object.prototype
+P SVGPoint x get/set ec
+P SVGPoint y get/set ec
+P SVGPoint matrixTransform method(1) ecw
+P SVGPoint constructor constructor -cw
+Y SVGPoint Symbol.toStringTag const=SVGPoint -c-
+I SVGPointList parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGPointList': Illegal constructor window=-cw tag=SVGPointList protoParent=Object.prototype
+P SVGPointList length get ec
+P SVGPointList numberOfItems get ec
+P SVGPointList appendItem method(1) ecw
+P SVGPointList clear method(0) ecw
+P SVGPointList getItem method(1) ecw
+P SVGPointList initialize method(1) ecw
+P SVGPointList insertItemBefore method(2) ecw
+P SVGPointList removeItem method(1) ecw
+P SVGPointList replaceItem method(2) ecw
+P SVGPointList constructor constructor -cw
+Y SVGPointList Symbol.toStringTag const=SVGPointList -c-
+Y SVGPointList Symbol.iterator Array.prototype.values -cw
+I SVGPolygonElement parent=SVGGeometryElement length=0 new=TypeError:Failed to construct 'SVGPolygonElement': Illegal constructor window=-cw tag=SVGPolygonElement protoParent=SVGGeometryElement
+P SVGPolygonElement points get ec
+P SVGPolygonElement animatedPoints get ec
+P SVGPolygonElement constructor constructor -cw
+Y SVGPolygonElement Symbol.toStringTag const=SVGPolygonElement -c-
+I SVGPolylineElement parent=SVGGeometryElement length=0 new=TypeError:Failed to construct 'SVGPolylineElement': Illegal constructor window=-cw tag=SVGPolylineElement protoParent=SVGGeometryElement
+P SVGPolylineElement points get ec
+P SVGPolylineElement animatedPoints get ec
+P SVGPolylineElement constructor constructor -cw
+Y SVGPolylineElement Symbol.toStringTag const=SVGPolylineElement -c-
+I SVGPreserveAspectRatio parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGPreserveAspectRatio': Illegal constructor window=-cw tag=SVGPreserveAspectRatio protoParent=Object.prototype
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_UNKNOWN const=0 e--
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_NONE const=1 e--
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMINYMIN const=2 e--
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMIDYMIN const=3 e--
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMAXYMIN const=4 e--
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMINYMID const=5 e--
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMIDYMID const=6 e--
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMAXYMID const=7 e--
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMINYMAX const=8 e--
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMIDYMAX const=9 e--
+S SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMAXYMAX const=10 e--
+S SVGPreserveAspectRatio SVG_MEETORSLICE_UNKNOWN const=0 e--
+S SVGPreserveAspectRatio SVG_MEETORSLICE_MEET const=1 e--
+S SVGPreserveAspectRatio SVG_MEETORSLICE_SLICE const=2 e--
+P SVGPreserveAspectRatio align get/set ec
+P SVGPreserveAspectRatio meetOrSlice get/set ec
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_UNKNOWN const=0 e--
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_NONE const=1 e--
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMINYMIN const=2 e--
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMIDYMIN const=3 e--
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMAXYMIN const=4 e--
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMINYMID const=5 e--
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMIDYMID const=6 e--
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMAXYMID const=7 e--
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMINYMAX const=8 e--
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMIDYMAX const=9 e--
+P SVGPreserveAspectRatio SVG_PRESERVEASPECTRATIO_XMAXYMAX const=10 e--
+P SVGPreserveAspectRatio SVG_MEETORSLICE_UNKNOWN const=0 e--
+P SVGPreserveAspectRatio SVG_MEETORSLICE_MEET const=1 e--
+P SVGPreserveAspectRatio SVG_MEETORSLICE_SLICE const=2 e--
+P SVGPreserveAspectRatio constructor constructor -cw
+Y SVGPreserveAspectRatio Symbol.toStringTag const=SVGPreserveAspectRatio -c-
+I SVGRadialGradientElement parent=SVGGradientElement length=0 new=TypeError:Failed to construct 'SVGRadialGradientElement': Illegal constructor window=-cw tag=SVGRadialGradientElement protoParent=SVGGradientElement
+P SVGRadialGradientElement cx get ec
+P SVGRadialGradientElement cy get ec
+P SVGRadialGradientElement r get ec
+P SVGRadialGradientElement fx get ec
+P SVGRadialGradientElement fy get ec
+P SVGRadialGradientElement fr get ec
+P SVGRadialGradientElement constructor constructor -cw
+Y SVGRadialGradientElement Symbol.toStringTag const=SVGRadialGradientElement -c-
+I SVGRect parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGRect': Illegal constructor window=-cw tag=SVGRect protoParent=Object.prototype
+P SVGRect x get/set ec
+P SVGRect y get/set ec
+P SVGRect width get/set ec
+P SVGRect height get/set ec
+P SVGRect constructor constructor -cw
+Y SVGRect Symbol.toStringTag const=SVGRect -c-
+I SVGRectElement parent=SVGGeometryElement length=0 new=TypeError:Failed to construct 'SVGRectElement': Illegal constructor window=-cw tag=SVGRectElement protoParent=SVGGeometryElement
+P SVGRectElement x get ec
+P SVGRectElement y get ec
+P SVGRectElement width get ec
+P SVGRectElement height get ec
+P SVGRectElement rx get ec
+P SVGRectElement ry get ec
+P SVGRectElement constructor constructor -cw
+Y SVGRectElement Symbol.toStringTag const=SVGRectElement -c-
+I SVGSVGElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGSVGElement': Illegal constructor window=-cw tag=SVGSVGElement protoParent=SVGGraphicsElement
+S SVGSVGElement SVG_ZOOMANDPAN_UNKNOWN const=0 e--
+S SVGSVGElement SVG_ZOOMANDPAN_DISABLE const=1 e--
+S SVGSVGElement SVG_ZOOMANDPAN_MAGNIFY const=2 e--
+P SVGSVGElement x get ec
+P SVGSVGElement y get ec
+P SVGSVGElement width get ec
+P SVGSVGElement height get ec
+P SVGSVGElement currentScale get/set ec
+P SVGSVGElement currentTranslate get ec
+P SVGSVGElement viewBox get ec
+P SVGSVGElement preserveAspectRatio get ec
+P SVGSVGElement zoomAndPan get/set ec
+P SVGSVGElement SVG_ZOOMANDPAN_UNKNOWN const=0 e--
+P SVGSVGElement SVG_ZOOMANDPAN_DISABLE const=1 e--
+P SVGSVGElement SVG_ZOOMANDPAN_MAGNIFY const=2 e--
+P SVGSVGElement animationsPaused method(0) ecw
+P SVGSVGElement checkEnclosure method(2) ecw
+P SVGSVGElement checkIntersection method(2) ecw
+P SVGSVGElement createSVGAngle method(0) ecw
+P SVGSVGElement createSVGLength method(0) ecw
+P SVGSVGElement createSVGMatrix method(0) ecw
+P SVGSVGElement createSVGNumber method(0) ecw
+P SVGSVGElement createSVGPoint method(0) ecw
+P SVGSVGElement createSVGRect method(0) ecw
+P SVGSVGElement createSVGTransform method(0) ecw
+P SVGSVGElement createSVGTransformFromMatrix method(1) ecw
+P SVGSVGElement deselectAll method(0) ecw
+P SVGSVGElement forceRedraw method(0) ecw
+P SVGSVGElement getCurrentTime method(0) ecw
+P SVGSVGElement getElementById method(1) ecw
+P SVGSVGElement getEnclosureList method(2) ecw
+P SVGSVGElement getIntersectionList method(2) ecw
+P SVGSVGElement pauseAnimations method(0) ecw
+P SVGSVGElement setCurrentTime method(1) ecw
+P SVGSVGElement suspendRedraw method(1) ecw
+P SVGSVGElement unpauseAnimations method(0) ecw
+P SVGSVGElement unsuspendRedraw method(1) ecw
+P SVGSVGElement unsuspendRedrawAll method(0) ecw
+P SVGSVGElement constructor constructor -cw
+Y SVGSVGElement Symbol.toStringTag const=SVGSVGElement -c-
+I SVGScriptElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGScriptElement': Illegal constructor window=-cw tag=SVGScriptElement protoParent=SVGElement
+P SVGScriptElement type get/set ec
+P SVGScriptElement href get ec
+P SVGScriptElement async get/set ec
+P SVGScriptElement constructor constructor -cw
+Y SVGScriptElement Symbol.toStringTag const=SVGScriptElement -c-
+I SVGSetElement parent=SVGAnimationElement length=0 new=TypeError:Failed to construct 'SVGSetElement': Illegal constructor window=-cw tag=SVGSetElement protoParent=SVGAnimationElement
+P SVGSetElement constructor constructor -cw
+Y SVGSetElement Symbol.toStringTag const=SVGSetElement -c-
+I SVGStopElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGStopElement': Illegal constructor window=-cw tag=SVGStopElement protoParent=SVGElement
+P SVGStopElement offset get ec
+P SVGStopElement constructor constructor -cw
+Y SVGStopElement Symbol.toStringTag const=SVGStopElement -c-
+I SVGStringList parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGStringList': Illegal constructor window=-cw tag=SVGStringList protoParent=Object.prototype
+P SVGStringList length get ec
+P SVGStringList numberOfItems get ec
+P SVGStringList appendItem method(1) ecw
+P SVGStringList clear method(0) ecw
+P SVGStringList getItem method(1) ecw
+P SVGStringList initialize method(1) ecw
+P SVGStringList insertItemBefore method(2) ecw
+P SVGStringList removeItem method(1) ecw
+P SVGStringList replaceItem method(2) ecw
+P SVGStringList constructor constructor -cw
+Y SVGStringList Symbol.toStringTag const=SVGStringList -c-
+Y SVGStringList Symbol.iterator Array.prototype.values -cw
+I SVGStyleElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGStyleElement': Illegal constructor window=-cw tag=SVGStyleElement protoParent=SVGElement
+P SVGStyleElement type get/set ec
+P SVGStyleElement media get/set ec
+P SVGStyleElement title get/set ec
+P SVGStyleElement sheet get ec
+P SVGStyleElement disabled get/set ec
+P SVGStyleElement constructor constructor -cw
+Y SVGStyleElement Symbol.toStringTag const=SVGStyleElement -c-
+I SVGSwitchElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGSwitchElement': Illegal constructor window=-cw tag=SVGSwitchElement protoParent=SVGGraphicsElement
+P SVGSwitchElement constructor constructor -cw
+Y SVGSwitchElement Symbol.toStringTag const=SVGSwitchElement -c-
+I SVGSymbolElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGSymbolElement': Illegal constructor window=-cw tag=SVGSymbolElement protoParent=SVGGraphicsElement
+P SVGSymbolElement viewBox get ec
+P SVGSymbolElement preserveAspectRatio get ec
+P SVGSymbolElement constructor constructor -cw
+Y SVGSymbolElement Symbol.toStringTag const=SVGSymbolElement -c-
+I SVGTSpanElement parent=SVGTextPositioningElement length=0 new=TypeError:Failed to construct 'SVGTSpanElement': Illegal constructor window=-cw tag=SVGTSpanElement protoParent=SVGTextPositioningElement
+P SVGTSpanElement constructor constructor -cw
+Y SVGTSpanElement Symbol.toStringTag const=SVGTSpanElement -c-
+I SVGTextContentElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGTextContentElement': Illegal constructor window=-cw tag=SVGTextContentElement protoParent=SVGGraphicsElement
+S SVGTextContentElement LENGTHADJUST_UNKNOWN const=0 e--
+S SVGTextContentElement LENGTHADJUST_SPACING const=1 e--
+S SVGTextContentElement LENGTHADJUST_SPACINGANDGLYPHS const=2 e--
+P SVGTextContentElement textLength get ec
+P SVGTextContentElement lengthAdjust get ec
+P SVGTextContentElement LENGTHADJUST_UNKNOWN const=0 e--
+P SVGTextContentElement LENGTHADJUST_SPACING const=1 e--
+P SVGTextContentElement LENGTHADJUST_SPACINGANDGLYPHS const=2 e--
+P SVGTextContentElement getCharNumAtPosition method(0) ecw
+P SVGTextContentElement getComputedTextLength method(0) ecw
+P SVGTextContentElement getEndPositionOfChar method(1) ecw
+P SVGTextContentElement getExtentOfChar method(1) ecw
+P SVGTextContentElement getNumberOfChars method(0) ecw
+P SVGTextContentElement getRotationOfChar method(1) ecw
+P SVGTextContentElement getStartPositionOfChar method(1) ecw
+P SVGTextContentElement getSubStringLength method(2) ecw
+P SVGTextContentElement selectSubString method(2) ecw
+P SVGTextContentElement constructor constructor -cw
+Y SVGTextContentElement Symbol.toStringTag const=SVGTextContentElement -c-
+I SVGTextElement parent=SVGTextPositioningElement length=0 new=TypeError:Failed to construct 'SVGTextElement': Illegal constructor window=-cw tag=SVGTextElement protoParent=SVGTextPositioningElement
+P SVGTextElement constructor constructor -cw
+Y SVGTextElement Symbol.toStringTag const=SVGTextElement -c-
+I SVGTextPathElement parent=SVGTextContentElement length=0 new=TypeError:Failed to construct 'SVGTextPathElement': Illegal constructor window=-cw tag=SVGTextPathElement protoParent=SVGTextContentElement
+S SVGTextPathElement TEXTPATH_METHODTYPE_UNKNOWN const=0 e--
+S SVGTextPathElement TEXTPATH_METHODTYPE_ALIGN const=1 e--
+S SVGTextPathElement TEXTPATH_METHODTYPE_STRETCH const=2 e--
+S SVGTextPathElement TEXTPATH_SPACINGTYPE_UNKNOWN const=0 e--
+S SVGTextPathElement TEXTPATH_SPACINGTYPE_AUTO const=1 e--
+S SVGTextPathElement TEXTPATH_SPACINGTYPE_EXACT const=2 e--
+S SVGTextPathElement TEXTPATH_SIDETYPE_UNKNOWN const=0 e--
+S SVGTextPathElement TEXTPATH_SIDETYPE_LEFT const=1 e--
+S SVGTextPathElement TEXTPATH_SIDETYPE_RIGHT const=2 e--
+P SVGTextPathElement startOffset get ec
+P SVGTextPathElement method get ec
+P SVGTextPathElement spacing get ec
+P SVGTextPathElement href get ec
+P SVGTextPathElement TEXTPATH_METHODTYPE_UNKNOWN const=0 e--
+P SVGTextPathElement TEXTPATH_METHODTYPE_ALIGN const=1 e--
+P SVGTextPathElement TEXTPATH_METHODTYPE_STRETCH const=2 e--
+P SVGTextPathElement TEXTPATH_SPACINGTYPE_UNKNOWN const=0 e--
+P SVGTextPathElement TEXTPATH_SPACINGTYPE_AUTO const=1 e--
+P SVGTextPathElement TEXTPATH_SPACINGTYPE_EXACT const=2 e--
+P SVGTextPathElement TEXTPATH_SIDETYPE_UNKNOWN const=0 e--
+P SVGTextPathElement TEXTPATH_SIDETYPE_LEFT const=1 e--
+P SVGTextPathElement TEXTPATH_SIDETYPE_RIGHT const=2 e--
+P SVGTextPathElement side get ec
+P SVGTextPathElement constructor constructor -cw
+Y SVGTextPathElement Symbol.toStringTag const=SVGTextPathElement -c-
+I SVGTextPositioningElement parent=SVGTextContentElement length=0 new=TypeError:Failed to construct 'SVGTextPositioningElement': Illegal constructor window=-cw tag=SVGTextPositioningElement protoParent=SVGTextContentElement
+P SVGTextPositioningElement x get ec
+P SVGTextPositioningElement y get ec
+P SVGTextPositioningElement dx get ec
+P SVGTextPositioningElement dy get ec
+P SVGTextPositioningElement rotate get ec
+P SVGTextPositioningElement constructor constructor -cw
+Y SVGTextPositioningElement Symbol.toStringTag const=SVGTextPositioningElement -c-
+I SVGTitleElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGTitleElement': Illegal constructor window=-cw tag=SVGTitleElement protoParent=SVGElement
+P SVGTitleElement constructor constructor -cw
+Y SVGTitleElement Symbol.toStringTag const=SVGTitleElement -c-
+I SVGTransform parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGTransform': Illegal constructor window=-cw tag=SVGTransform protoParent=Object.prototype
+S SVGTransform SVG_TRANSFORM_UNKNOWN const=0 e--
+S SVGTransform SVG_TRANSFORM_MATRIX const=1 e--
+S SVGTransform SVG_TRANSFORM_TRANSLATE const=2 e--
+S SVGTransform SVG_TRANSFORM_SCALE const=3 e--
+S SVGTransform SVG_TRANSFORM_ROTATE const=4 e--
+S SVGTransform SVG_TRANSFORM_SKEWX const=5 e--
+S SVGTransform SVG_TRANSFORM_SKEWY const=6 e--
+P SVGTransform type get ec
+P SVGTransform matrix get ec
+P SVGTransform angle get ec
+P SVGTransform SVG_TRANSFORM_UNKNOWN const=0 e--
+P SVGTransform SVG_TRANSFORM_MATRIX const=1 e--
+P SVGTransform SVG_TRANSFORM_TRANSLATE const=2 e--
+P SVGTransform SVG_TRANSFORM_SCALE const=3 e--
+P SVGTransform SVG_TRANSFORM_ROTATE const=4 e--
+P SVGTransform SVG_TRANSFORM_SKEWX const=5 e--
+P SVGTransform SVG_TRANSFORM_SKEWY const=6 e--
+P SVGTransform setMatrix method(1) ecw
+P SVGTransform setRotate method(3) ecw
+P SVGTransform setScale method(2) ecw
+P SVGTransform setSkewX method(1) ecw
+P SVGTransform setSkewY method(1) ecw
+P SVGTransform setTranslate method(2) ecw
+P SVGTransform constructor constructor -cw
+Y SVGTransform Symbol.toStringTag const=SVGTransform -c-
+I SVGTransformList parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGTransformList': Illegal constructor window=-cw tag=SVGTransformList protoParent=Object.prototype
+P SVGTransformList length get ec
+P SVGTransformList numberOfItems get ec
+P SVGTransformList appendItem method(1) ecw
+P SVGTransformList clear method(0) ecw
+P SVGTransformList consolidate method(0) ecw
+P SVGTransformList createSVGTransformFromMatrix method(1) ecw
+P SVGTransformList getItem method(1) ecw
+P SVGTransformList initialize method(1) ecw
+P SVGTransformList insertItemBefore method(2) ecw
+P SVGTransformList removeItem method(1) ecw
+P SVGTransformList replaceItem method(2) ecw
+P SVGTransformList constructor constructor -cw
+Y SVGTransformList Symbol.toStringTag const=SVGTransformList -c-
+Y SVGTransformList Symbol.iterator Array.prototype.values -cw
+I SVGUnitTypes parent=Function.prototype length=0 new=TypeError:Failed to construct 'SVGUnitTypes': Illegal constructor window=-cw tag=SVGUnitTypes protoParent=Object.prototype
+S SVGUnitTypes SVG_UNIT_TYPE_UNKNOWN const=0 e--
+S SVGUnitTypes SVG_UNIT_TYPE_USERSPACEONUSE const=1 e--
+S SVGUnitTypes SVG_UNIT_TYPE_OBJECTBOUNDINGBOX const=2 e--
+P SVGUnitTypes SVG_UNIT_TYPE_UNKNOWN const=0 e--
+P SVGUnitTypes SVG_UNIT_TYPE_USERSPACEONUSE const=1 e--
+P SVGUnitTypes SVG_UNIT_TYPE_OBJECTBOUNDINGBOX const=2 e--
+P SVGUnitTypes constructor constructor -cw
+Y SVGUnitTypes Symbol.toStringTag const=SVGUnitTypes -c-
+I SVGUseElement parent=SVGGraphicsElement length=0 new=TypeError:Failed to construct 'SVGUseElement': Illegal constructor window=-cw tag=SVGUseElement protoParent=SVGGraphicsElement
+P SVGUseElement x get ec
+P SVGUseElement y get ec
+P SVGUseElement width get ec
+P SVGUseElement height get ec
+P SVGUseElement href get ec
+P SVGUseElement constructor constructor -cw
+Y SVGUseElement Symbol.toStringTag const=SVGUseElement -c-
+I SVGViewElement parent=SVGElement length=0 new=TypeError:Failed to construct 'SVGViewElement': Illegal constructor window=-cw tag=SVGViewElement protoParent=SVGElement
+S SVGViewElement SVG_ZOOMANDPAN_UNKNOWN const=0 e--
+S SVGViewElement SVG_ZOOMANDPAN_DISABLE const=1 e--
+S SVGViewElement SVG_ZOOMANDPAN_MAGNIFY const=2 e--
+P SVGViewElement viewBox get ec
+P SVGViewElement preserveAspectRatio get ec
+P SVGViewElement zoomAndPan get/set ec
+P SVGViewElement SVG_ZOOMANDPAN_UNKNOWN const=0 e--
+P SVGViewElement SVG_ZOOMANDPAN_DISABLE const=1 e--
+P SVGViewElement SVG_ZOOMANDPAN_MAGNIFY const=2 e--
+P SVGViewElement constructor constructor -cw
+Y SVGViewElement Symbol.toStringTag const=SVGViewElement -c-
+TOSTRING function SVGCircleElement() { [native code] }
+T a SVGAElement
+T altGlyph SVGElement
+T altGlyphDef SVGElement
+T altGlyphItem SVGElement
+T animate SVGAnimateElement
+T animateColor SVGElement
+T animateMotion SVGAnimateMotionElement
+T animateTransform SVGAnimateTransformElement
+T circle SVGCircleElement
+T clipPath SVGClipPathElement
+T color-profile SVGElement
+T cursor SVGElement
+T defs SVGDefsElement
+T desc SVGDescElement
+T discard SVGElement
+T ellipse SVGEllipseElement
+T feBlend SVGFEBlendElement
+T feColorMatrix SVGFEColorMatrixElement
+T feComponentTransfer SVGFEComponentTransferElement
+T feComposite SVGFECompositeElement
+T feConvolveMatrix SVGFEConvolveMatrixElement
+T feDiffuseLighting SVGFEDiffuseLightingElement
+T feDisplacementMap SVGFEDisplacementMapElement
+T feDistantLight SVGFEDistantLightElement
+T feDropShadow SVGFEDropShadowElement
+T feFlood SVGFEFloodElement
+T feFuncA SVGFEFuncAElement
+T feFuncB SVGFEFuncBElement
+T feFuncG SVGFEFuncGElement
+T feFuncR SVGFEFuncRElement
+T feGaussianBlur SVGFEGaussianBlurElement
+T feImage SVGFEImageElement
+T feMerge SVGFEMergeElement
+T feMergeNode SVGFEMergeNodeElement
+T feMorphology SVGFEMorphologyElement
+T feOffset SVGFEOffsetElement
+T fePointLight SVGFEPointLightElement
+T feSpecularLighting SVGFESpecularLightingElement
+T feSpotLight SVGFESpotLightElement
+T feTile SVGFETileElement
+T feTurbulence SVGFETurbulenceElement
+T filter SVGFilterElement
+T font SVGElement
+T font-face SVGElement
+T font-face-format SVGElement
+T font-face-name SVGElement
+T font-face-src SVGElement
+T font-face-uri SVGElement
+T foreignObject SVGForeignObjectElement
+T g SVGGElement
+T glyph SVGElement
+T glyphRef SVGElement
+T hatch SVGElement
+T hatchpath SVGElement
+T hkern SVGElement
+T image SVGImageElement
+T line SVGLineElement
+T linearGradient SVGLinearGradientElement
+T marker SVGMarkerElement
+T mask SVGMaskElement
+T mesh SVGElement
+T meshgradient SVGElement
+T meshpatch SVGElement
+T meshrow SVGElement
+T metadata SVGMetadataElement
+T missing-glyph SVGElement
+T mpath SVGMPathElement
+T path SVGPathElement
+T pattern SVGPatternElement
+T polygon SVGPolygonElement
+T polyline SVGPolylineElement
+T radialGradient SVGRadialGradientElement
+T rect SVGRectElement
+T script SVGScriptElement
+T set SVGSetElement
+T solidcolor SVGElement
+T stop SVGStopElement
+T style SVGStyleElement
+T svg SVGSVGElement
+T switch SVGSwitchElement
+T symbol SVGSymbolElement
+T text SVGTextElement
+T textPath SVGTextPathElement
+T title SVGTitleElement
+T tref SVGElement
+T tspan SVGTSpanElement
+T unknown SVGElement
+T use SVGUseElement
+T view SVGViewElement
+T vkern SVGElement
+T CIRCLE SVGElement
+T clippath SVGElement
+T foreignobject SVGElement
+T div SVGElement
+R circle.cx: [object SVGAnimatedLength]
+R circle.cx.baseVal: [object SVGLength]
+R circle.cx === circle.cx: true
+R circle.cx.baseVal === circle.cx.baseVal: true
+R circle.className: [object SVGAnimatedString]
+R circle.transform: [object SVGAnimatedTransformList]
+R circle.transform.baseVal: [object SVGTransformList]
+R svg.viewBox: [object SVGAnimatedRect]
+R svg.viewBox.baseVal: [object SVGRect]
+R svg.createSVGPoint(): [object SVGPoint]
+R svg.createSVGMatrix(): [object SVGMatrix]
+R svg.createSVGRect(): [object SVGRect]
+R svg.createSVGLength(): [object SVGLength]
+R svg.createSVGTransform(): [object SVGTransform]
+R SVGPoint === DOMPoint: false
+R SVGMatrix === DOMMatrix: false
+R SVGRect === DOMRect: false

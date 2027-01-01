@@ -1,49 +1,132 @@
 fill 0 0 800 600 #ffffff
-fill 8 96 784 1 #808080
-fill 8 97 784 1 #808080
+fill 8 120 784 1 #808080
+fill 8 121 784 1 #808080
 text " " 9 23 #000000
 control 0 9 31 160 20
 control 1 171 31 160 20
-control 2 397 31 160 20
-control 3 397 51 160 20
-text "View in Gopher client" 575 45 #0000ff
-fill 575 46 136 1 #0000ff
-text " | " 711 45 #000000
-text "HELP! with" 723 45 #0000ff
-fill 723 46 68 1 #0000ff
-text "proxy" 615 65 #0000ff
-fill 615 66 36 1 #0000ff
-text " | " 651 65 #000000
-text "www.floodgap.com" 663 65 #0000ff
-fill 663 66 128 1 #0000ff
-text "Welcome to Floodgap Systems' official gopher server." 27 121 #000000
-text "Floodgap has served the gopher community since 1999" 27 143 #000000
-text "(formerly gopher.ptloma.edu)." 27 165 #000000
-text " " 27 187 #000000
-text "We run Bucktooth 0.2.9 on xinetd as our server system." 27 209 #000000
-text "gopher.floodgap.com is an IBM Power 520 Express with a 2-way" 27 231 #000000
-text "4.2GHz POWER6 CPU and 8GB of RAM, running AIX 6.1 +patches." 27 253 #000000
-text "Send gopher@floodgap.com your questions and suggestions." 27 275 #000000
-text " " 27 297 #000000
-text "***********************************************************" 27 319 #000000
-text "**              OVER 20 YEARS SERVING YOU!               **" 27 341 #000000
-text "**               Plain text is beautiful!                **" 27 363 #000000
-text "***********************************************************" 27 385 #000000
-text " " 27 407 #000000
-image 9 417 16 16
-text "Does this gopher menu look correct?" 27 429 #0000ff
-fill 27 430 280 1 #0000ff
-text "(plus using the Floodgap Public Gopher Proxy)" 27 451 #000000
-image 9 461 16 16
-text "Are you running a bot? Are we blocking you?" 27 473 #0000ff
-fill 27 474 344 1 #0000ff
-text "Please read this document. Please don't cost us money." 27 495 #000000
-text "(blocklist updated 27 April 2026)" 27 517 #000000
-image 9 527 16 16
-text "Super-Dimensional Fortress: SDF Gopherspace" 27 539 #0000ff
-fill 27 540 344 1 #0000ff
-text "Get your own Gopherspace and shell account!" 27 561 #000000
-text " " 27 583 #000000
-text "--- Getting started with Gopher -------------------------------" 27 605 #000000
+fill 334 31 359 1 #ffffff
+fill 333 31 1 1 #ffffff/81
+fill 693 31 1 1 #ffffff/81
+fill 334 32 359 1 #ffffff
+fill 333 32 1 1 #ffffff/238
+fill 693 32 1 1 #ffffff/238
+fill 333 33 361 1 #ffffff
+fill 333 34 361 1 #ffffff
+fill 333 35 361 1 #ffffff
+fill 333 36 361 1 #ffffff
+fill 333 37 361 1 #ffffff
+fill 333 38 361 1 #ffffff
+fill 333 39 361 1 #ffffff
+fill 333 40 361 1 #ffffff
+fill 333 41 361 1 #ffffff
+fill 333 42 361 1 #ffffff
+fill 333 43 361 1 #ffffff
+fill 333 44 361 1 #ffffff
+fill 333 45 361 1 #ffffff
+fill 333 46 361 1 #ffffff
+fill 333 47 361 1 #ffffff
+fill 333 48 361 1 #ffffff
+fill 333 49 361 1 #ffffff
+fill 333 50 361 1 #ffffff
+fill 333 51 361 1 #ffffff
+fill 334 52 359 1 #ffffff
+fill 333 52 1 1 #ffffff/238
+fill 693 52 1 1 #ffffff/238
+fill 334 53 359 1 #ffffff
+fill 333 53 1 1 #ffffff/81
+fill 693 53 1 1 #ffffff/81
+fill 333 31 1 1 #767676/81
+fill 334 31 359 1 #767676
+fill 693 31 1 1 #767676/81
+fill 333 32 1 1 #767676/238
+fill 334 32 1 1 #767676/34
+fill 692 32 1 1 #767676/34
+fill 693 32 1 1 #767676/238
+fill 333 33 1 1 #767676
+fill 693 33 1 1 #767676
+fill 333 34 1 1 #767676
+fill 693 34 1 1 #767676
+fill 333 35 1 1 #767676
+fill 693 35 1 1 #767676
+fill 333 36 1 1 #767676
+fill 693 36 1 1 #767676
+fill 333 37 1 1 #767676
+fill 693 37 1 1 #767676
+fill 333 38 1 1 #767676
+fill 693 38 1 1 #767676
+fill 333 39 1 1 #767676
+fill 693 39 1 1 #767676
+fill 333 40 1 1 #767676
+fill 693 40 1 1 #767676
+fill 333 41 1 1 #767676
+fill 693 41 1 1 #767676
+fill 333 42 1 1 #767676
+fill 693 42 1 1 #767676
+fill 333 43 1 1 #767676
+fill 693 43 1 1 #767676
+fill 333 44 1 1 #767676
+fill 693 44 1 1 #767676
+fill 333 45 1 1 #767676
+fill 693 45 1 1 #767676
+fill 333 46 1 1 #767676
+fill 693 46 1 1 #767676
+fill 333 47 1 1 #767676
+fill 693 47 1 1 #767676
+fill 333 48 1 1 #767676
+fill 693 48 1 1 #767676
+fill 333 49 1 1 #767676
+fill 693 49 1 1 #767676
+fill 333 50 1 1 #767676
+fill 693 50 1 1 #767676
+fill 333 51 1 1 #767676
+fill 693 51 1 1 #767676
+fill 333 52 1 1 #767676/238
+fill 334 52 1 1 #767676/34
+fill 692 52 1 1 #767676/34
+fill 693 52 1 1 #767676/238
+fill 333 53 1 1 #767676/81
+fill 334 53 359 1 #767676
+fill 693 53 1 1 #767676/81
+control 2 337 34 353 17 ink 00000000 placeholder 00757575
+control 3 534 54 160 20
+text "View in Gopher" 728 45 #0000ff
+fill 728 46 72 1 #0000ff
+text "client" 708 65 #0000ff
+fill 708 66 36 1 #0000ff
+text " | " 744 65 #000000
+text "HELP! with" 756 65 #0000ff
+fill 756 66 44 1 #0000ff
+text "proxy" 780 85 #0000ff
+fill 780 86 20 1 #0000ff
+text "www.floodgap.com" 696 105 #0000ff
+fill 696 106 104 1 #0000ff
+text "Welcome to Floodgap Systems' official gopher server." 27 145 #000000
+text "Floodgap has served the gopher community since 1999" 27 167 #000000
+text "(formerly gopher.ptloma.edu)." 27 189 #000000
+text " " 27 211 #000000
+text "We run Bucktooth 0.2.9 on xinetd as our server system." 27 233 #000000
+text "gopher.floodgap.com is an IBM Power 520 Express with a 2-way" 27 255 #000000
+text "4.2GHz POWER6 CPU and 8GB of RAM, running AIX 6.1 +patches." 27 277 #000000
+text "Send gopher@floodgap.com your questions and suggestions." 27 299 #000000
+text " " 27 321 #000000
+text "***********************************************************" 27 343 #000000
+text "**              OVER 20 YEARS SERVING YOU!               **" 27 365 #000000
+text "**               Plain text is beautiful!                **" 27 387 #000000
+text "***********************************************************" 27 409 #000000
+text " " 27 431 #000000
+image 9 441 16 16
+text "Does this gopher menu look correct?" 27 453 #0000ff
+fill 27 454 280 1 #0000ff
+text "(plus using the Floodgap Public Gopher Proxy)" 27 475 #000000
+image 9 485 16 16
+text "Are you running a bot? Are we blocking you?" 27 497 #0000ff
+fill 27 498 344 1 #0000ff
+text "Please read this document. Please don't cost us money." 27 519 #000000
+text "(blocklist updated 27 April 2026)" 27 541 #000000
+image 9 551 16 16
+text "Super-Dimensional Fortress: SDF Gopherspace" 27 563 #0000ff
+fill 27 564 344 1 #0000ff
+text "Get your own Gopherspace and shell account!" 27 585 #000000
+text " " 27 607 #000000
 -- 3000
 fill 0 3000 800 600 #ffffff

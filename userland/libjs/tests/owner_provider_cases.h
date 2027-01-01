@@ -110,7 +110,7 @@ static OwnerProviderCase owner_provider_state(os64_js_runtime_t *runtime,JSOwner
 }
 static void owner_provider_register(OwnerProviderCase *s)
 {
-    os64_js_module_loader_t loader={s,owner_provider_resolve,owner_provider_source};
+    os64_js_module_loader_t loader={s,owner_provider_resolve,owner_provider_source,NULL,NULL};
     s->check(js_owner_runtime_set_module_loader(s->runtime,OS64_JS_ABI_ID,owner_provider_ticket(s),&loader,s->outer)==OS64_JS_OK &&
         js_owner_runtime_set_import_base(s->runtime,OS64_JS_ABI_ID,owner_provider_ticket(s),owner_provider_base,s,s->outer)==OS64_JS_OK,
         "checked providers: checked registration publishes no raw realm or context");

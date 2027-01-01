@@ -126,8 +126,9 @@ cells or pixels.
   link and an `href` that is empty or white space are not listed; an SVG
   `style` is SVG's.
 - **Anchors**: every `id` and every old-style `<a name>`, the names a
-  fragment is matched against, with the match made on the DECODED fragment
-  (round 7: a heading with a space in its name).
+  fragment is matched against: the fragment as the address spells it, then
+  its percent-decoding (HTML's two tries; round 7: a heading with a space
+  in its name is reached by the second).
 - **Forms**: every `form`, with its `id`, its resolved action (or the
   refusal: unresolvable, too long), its method, its enctype, its
   `accept-charset`, its `novalidate`, and its listed controls.
@@ -188,7 +189,9 @@ resolves, as the URL Standard's parser does and every browser follows: a
 path in UTF-8 (controls, space, `"<>`\`{}` and anything past ASCII), a
 query in the document's encoding (a windows-1252 page's query is
 windows-1252, and a character it cannot hold is `&#NNN;`, escaped), a
-fragment left as written for the matcher. An opaque address (`mailto:`,
+fragment in UTF-8 with the URL parser's fragment set escaped (controls,
+space, `"<>` and the backtick, and anything past ASCII), an escape the page
+wrote kept as written. An opaque address (`mailto:`,
 `data:`, `javascript:`) keeps its punctuation and spaces. `os64/url.h`
 refuses such bytes, rightly, for an address a PERSON types — the page's
 rule lives here. So does the reading of `file:///path`: its EMPTY host is
@@ -321,7 +324,8 @@ data at all; `mailto:` GET puts the entry list in the header query and
 **G. Links and fragment navigation** (§4.6, §7.4.2.2). One door:
 `page_activate` on a link. The resolved URL compared to the document URL
 WITHOUT fragment decides fetch or move; `#` is the top; `#top` is the top
-when no anchor claims it; a match is made against the decoded fragment.
+when no anchor claims it; a match is made against the fragment as spelled,
+then decoded.
 
 **H. Value sanitization** (§4.10.5.1, per input type). One door:
 `page_control_value(control)`, which every other family calls and nothing
@@ -422,7 +426,7 @@ const os64_page_form_t  *os64_page_form(const os64_page_t *, int32_t i);
 int32_t                  os64_page_ncontrols(const os64_page_t *);
 const os64_page_control_t *os64_page_control(const os64_page_t *, int32_t i);
 int32_t                  os64_page_control_for(const os64_page_t *, const os64_html_node_t *); // -1: not a control
-const os64_html_node_t  *os64_page_anchor(const os64_page_t *, const char *decoded_fragment); // exact lookup; NULL if absent or incomplete
+const os64_html_node_t  *os64_page_anchor(const os64_page_t *, const char *name); // exact lookup of a name as given; NULL if absent or incomplete
 os64_page_reason_t os64_page_resolve_fragment(const os64_page_t *, const char *, const os64_html_node_t **); // navigation result, including top and refusal
 
 // Live values belong to shared node state. A resize does not rebuild the
@@ -484,15 +488,16 @@ sweep runs here as it runs in libhtml).
 
 ## Fragment and geometry handoff
 
-`os64_page_resolve_fragment` selects a destination node from the decoded
-fragment. IDs take precedence over legacy names, with tree order breaking
-ties within each group. Decoding a NUL refuses a reference with `BAD_ACTION`,
-because the fragment API uses terminated strings; the prefix is never a
-substitute target. Opaque URLs lowercase their scheme while preserving
+`os64_page_resolve_fragment` selects a destination node from the fragment
+as the address spells it, then from its percent-decoding (HTML § Find a
+potential indicated element). IDs take precedence over legacy names, with
+tree order breaking ties within each group. A decoding that holds a NUL
+names nothing, because no name holds one; the prefix is never a substitute
+target. Opaque URLs lowercase their scheme while preserving
 payload bytes and case. Failure to retain the canonical document URL fails
 construction, so an unnormalized fallback cannot turn a local move into a
-fetch. An empty fragment means the top; case-insensitive
-`top` is a fallback only when no node claims the spelling. A nonempty lookup
+fetch. An empty fragment means the top; a decoding that is `top` in any
+case is a fallback only when no node claims either spelling. A nonempty lookup
 on an incomplete model refuses with `NO_MEMORY`, because even a positive
 partial-index match might have lost to an omitted ID. The older
 `os64_page_anchor` lookup returns NULL on incomplete models; navigation uses

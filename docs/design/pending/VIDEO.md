@@ -17,7 +17,7 @@ product video, or a link straight to the file.
 
 | In this arc | Named, and left for a later one |
 |---|---|
-| MP4 / H.264 (8-bit 4:2:0) with AAC or no sound | Media Source Extensions (script-fed streams: the big video sites) |
+| MP4 / H.264 (8-bit 4:2:0) with AAC or no sound | Media Source Extensions (script-fed streams: the big video sites; built since, MEDIA_SOURCE.md) |
 | the picture in its box, at frame pace, in step with the sound | WebM, VP9; AV1 (a second decoder port, dav1d) |
 | `poster`, `videoWidth`/`videoHeight`, `object-fit` | captions drawn over the picture |
 | `<video controls>` over the picture; a page for a linked video file | `drawImage(video)` into a canvas, `requestVideoFrameCallback` |
@@ -878,7 +878,10 @@ interrupts off is heard.
   never touch the picture table) and asks for a new address's picture in
   the media turn (`posters_turn`), so a poster set or changed by script is
   fetched as any picture: it is one of the page's pictures in the record
-  and in its picture memory. A replaced poster's old picture stays in the
+  and in its picture memory. The request is `no-cors` whatever the video's
+  `crossorigin` says, as HTML has it and Firefox 161 does; the Chrome
+  agent's follows the word, as Chrome 159's does (`poster_cors` in the
+  preset, DIVERGENCES). A replaced poster's old picture stays in the
   page's picture table, as an `<img>`'s replaced source does (DEBTS).
   `/tests/pages/video-poster.html`; the flag's cases are
   `tools/test_dom_media.inc`'s poster cases.

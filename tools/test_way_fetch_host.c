@@ -30,6 +30,7 @@
 #include "os64/io.h"
 #include "os64/os64.h"
 #include "way/cache.h"
+#include "way/sandbox.h"
 #include "way/way.h"
 
 // ── The heap ────────────────────────────────────────────────────────────
@@ -111,9 +112,11 @@ typedef struct {
     size_t served;
     char request[32768];        // a request with an 8 KB Cookie line fits
     size_t reqlen;
+    int dial;                   // which of the case's dials made it, from 1
 } conn_t;
 static conn_t s_conns[8];
 static char s_last_request[8][32768];  // per host index: what it was last asked
+static char s_dial_request[8][4096];   // per dial of a case, the first eight: how its request begins
 static int s_conn_peer[8];
 
 int64_t os64_dial(const char *dialstring)
@@ -138,6 +141,7 @@ int64_t os64_dial(const char *dialstring)
                 s_conns[h].open = true;
                 s_conns[h].reply = p->replies[p->next++];
                 s_conns[h].len = strlen(s_conns[h].reply);
+                s_conns[h].dial = s_dials;
                 s_conn_peer[h] = i;
                 return 100 + h;
             }
@@ -174,6 +178,8 @@ int64_t os64_write_for(int32_t h, const void *buf, size_t n, uint64_t ms)
     // What the host was last asked, as it is asked: a connection libfetch
     // keeps is not closed when its fetch is.
     memcpy(s_last_request[s_conn_peer[h - 100]], c->request, sizeof(c->request));
+    if (c->dial >= 1 && c->dial <= 8)
+        snprintf(s_dial_request[c->dial - 1], sizeof(s_dial_request[0]), "%s", c->request);
     return (int64_t)n;
 }
 
@@ -325,6 +331,7 @@ static void fresh(void)
     s_npeers = 0;
     s_dials = 0;
     memset(s_last_request, 0, sizeof(s_last_request));
+    memset(s_dial_request, 0, sizeof(s_dial_request));
     s_clock = D;
 }
 
@@ -547,6 +554,52 @@ static void partitioned(void)
     free(w.bytes);
 }
 
+// A request with no jar sends no cookies, so its reply is an anonymous
+// request's (a worker's script with its credentials omitted, here a
+// script's request, which a kept entry from another origin may answer): it is not
+// served what a credentialed request kept, and what it keeps answers no
+// credentialed request.
+static void credentials_keyed(void)
+{
+    const char *year = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nCache-Control: max-age=31536000\r\n\r\n";
+    char with[160], without[160];
+    snprintf(with, sizeof(with), "%sYES", year);
+    snprintf(without, sizeof(without), "%sNOP", year);
+    fresh();
+    script("u.test", with);
+    script("u.test", without);
+    way_origin_t page;
+    way_origin_of("https://page.test/", 0, &page);
+    way_whole_t w;
+    expect("credentials: a credentialed request keeps its reply",
+           whole("http://u.test/w.js", &w, NULL) && w.kept && body_is(&w, "YES"), NULL);
+    free(w.bytes);
+    os64_fetch_options_t opt;
+    way_hooks_t hooks;
+    for (int pass = 0; pass < 2; pass++) {
+        memset(&opt, 0, sizeof(opt));
+        opt.method = OS64_FETCH_METHOD_GET;
+        memset(&hooks, 0, sizeof(hooks));
+        hooks.cache = s_cache;
+        way_metadata_request(&hooks.metadata, &page, WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
+        int before = s_dials;
+        bool got = way_fetch_whole(&hooks, "http://u.test/w.js", &opt, 1 << 20, &w);
+        if (pass == 0)
+            expect("credentials: an anonymous request is not served it, and keeps its own",
+                   got && w.served == WAY_SERVED_NETWORK && s_dials == before + 1 && body_is(&w, "NOP") && w.kept,
+                   NULL);
+        else
+            expect("credentials: and is served its own again without asking",
+                   got && w.served == WAY_SERVED_KEPT && s_dials == before && body_is(&w, "NOP"), NULL);
+        free(w.bytes);
+    }
+    int before = s_dials;
+    expect("credentials: the credentialed request is still served its own",
+           whole("http://u.test/w.js", &w, NULL) && w.served == WAY_SERVED_KEPT && s_dials == before &&
+               body_is(&w, "YES"), NULL);
+    free(w.bytes);
+}
+
 // An entry a script's request kept, varying on what that request sent,
 // is not this path's to serve: these requests do not say what they sent
 // (Codex #425 rd1).
@@ -577,6 +630,172 @@ static void varied_entries(void)
            whole_picture("https://one.test/", "http://u.test/v.png", &w) && w.served == WAY_SERVED_NETWORK &&
                s_dials > before && w.len == 3 && memcmp(w.bytes, "NEW", 3) == 0, NULL);
     free(w.bytes);
+}
+
+// A same-origin request (a worker's script) follows a redirect within the
+// origin that asked and stops at one that leaves it: the 3xx is its
+// answer, and the other origin is never asked (Fetch § 4.1).
+static void same_origin_redirects(void)
+{
+    fresh();
+    script("page.test", "HTTP/1.1 302 Found\r\nLocation: http://page.test/b.js\r\nContent-Length: 0\r\n\r\n");
+    script("page.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    os64_fetch_options_t opt;
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    way_hooks_t hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    way_origin_t page;
+    way_origin_of("http://page.test/", 0, &page);
+    way_metadata_request(&hooks.metadata, &page, WAY_DEST_WORKER, WAY_MODE_SAME_ORIGIN);
+    way_whole_t w;
+    expect("same-origin: a redirect within the origin is followed",
+           way_fetch_whole(&hooks, "http://page.test/a.js", &opt, 1 << 20, &w) && w.status == 200 &&
+               body_is(&w, "ok"), NULL);
+    free(w.bytes);
+
+    fresh();
+    script("page.test", "HTTP/1.1 302 Found\r\nLocation: http://other.test/w.js\r\nContent-Length: 0\r\n\r\n");
+    script("other.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno");
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    way_metadata_request(&hooks.metadata, &page, WAY_DEST_WORKER, WAY_MODE_SAME_ORIGIN);
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    (void)way_fetch_whole(&hooks, "http://page.test/a.js", &opt, 1 << 20, &w);
+    expect("same-origin: a redirect off the origin is the answer", w.status == 302, NULL);
+    expect("same-origin: ...and the other origin is never asked", s_dials == 1, NULL);
+    free(w.bytes);
+
+    // A kept entry a permanent redirect took off the origin, kept for a
+    // page's classic script, is no same-origin request's answer: the
+    // network is asked, and its redirect is the answer.
+    fresh();
+    script("page.test", "HTTP/1.1 301 Moved\r\nLocation: http://other.test/w.js\r\nContent-Length: 0\r\n\r\n");
+    script("other.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: max-age=600\r\n\r\nno");
+    script("page.test", "HTTP/1.1 301 Moved\r\nLocation: http://other.test/w.js\r\nContent-Length: 0\r\n\r\n");
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    way_metadata_request(&hooks.metadata, &page, WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    expect("same-origin kept: a classic script's request keeps the other origin's answer",
+           way_fetch_whole(&hooks, "http://page.test/w.js", &opt, 1 << 20, &w) && w.kept && body_is(&w, "no"), NULL);
+    free(w.bytes);
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    way_metadata_request(&hooks.metadata, &page, WAY_DEST_WORKER, WAY_MODE_SAME_ORIGIN);
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    int before = s_dials;
+    (void)way_fetch_whole(&hooks, "http://page.test/w.js", &opt, 1 << 20, &w);
+    expect("same-origin kept: a worker's request is not served it, and its redirect is the answer",
+           w.served == WAY_SERVED_NETWORK && w.status == 301 && s_dials == before + 1, NULL);
+    free(w.bytes);
+}
+
+// A request for a script, a worker's own (WAY_DEST_WORKER) or a page's.
+static bool script_asked(const char *url, bool worker, way_whole_t *w)
+{
+    way_hooks_t hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    way_origin_t page;
+    way_origin_of("http://page.test/", 0, &page);
+    way_metadata_request(&hooks.metadata, &page, worker ? WAY_DEST_WORKER : WAY_DEST_SCRIPT,
+                         worker ? WAY_MODE_SAME_ORIGIN : WAY_MODE_NO_CORS);
+    os64_fetch_options_t opt;
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    return way_fetch_whole(&hooks, url, &opt, 1 << 20, w);
+}
+
+// A worker is held to what its own response asks for (TRUSTED_TYPES.md
+// § 5.3), so its script's request answers the final response's policies,
+// and is served from the cache only a reply known to have named none.
+static void worker_policies(void)
+{
+#define REQUIRES "Content-Security-Policy: require-trusted-types-for 'script'\r\n"
+#define KEPT_OK "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: max-age=600\r\n"
+    way_whole_t w;
+    fresh();
+    script("page.test", KEPT_OK REQUIRES "\r\nok");
+    script("page.test", KEPT_OK REQUIRES "\r\nre");
+    expect("policies: a page's script answers none", script_asked("http://page.test/w.js", false, &w) && w.kept &&
+                                                         w.policies == NULL, NULL);
+    free(w.bytes);
+    int before = s_dials;
+    expect("policies: a worker's is not served the kept reply that named one, and answers the network's",
+           script_asked("http://page.test/w.js", true, &w) && w.served == WAY_SERVED_NETWORK &&
+               s_dials == before + 1 && body_is(&w, "re") && way_csp_requires(w.policies), NULL);
+    way_csp_release(w.policies);
+    free(w.bytes);
+    before = s_dials;
+    expect("policies: a page's script still is", script_asked("http://page.test/w.js", false, &w) &&
+                                                     w.served == WAY_SERVED_KEPT && s_dials == before, NULL);
+    free(w.bytes);
+
+    fresh();
+    script("page.test", KEPT_OK "\r\nok");
+    expect("no policy: a worker's script is kept", script_asked("http://page.test/w.js", true, &w) && w.kept &&
+                                                       w.policies == NULL, NULL);
+    free(w.bytes);
+    before = s_dials;
+    expect("no policy: and served to the next", script_asked("http://page.test/w.js", true, &w) &&
+                                                    w.served == WAY_SERVED_KEPT && s_dials == before &&
+                                                    w.policies == NULL, NULL);
+    free(w.bytes);
+
+    // Kept by a request that did not listen: what it named is not known.
+    fresh();
+    script("page.test", KEPT_OK "\r\nok");
+    script("page.test", KEPT_OK "\r\nre");
+    (void)script_asked("http://page.test/w.js", true, &w);
+    free(w.bytes);
+    const way_cache_key_t key = {"http page.test", true, "http://page.test/w.js"};
+    way_entry_t e;
+    uint8_t *body = NULL;
+    size_t len = 0;
+    bool found = way_cache_find(s_cache, &key, &e, &body, &len, NULL, 1 << 20);
+    expect("unheard: the entry says its response was heard, and is kept again saying it was not",
+           found && e.no_policy && (e.no_policy = false, way_cache_put(s_cache, &e, NULL, body, len)), NULL);
+    free(body);
+    before = s_dials;
+    expect("unheard: a worker's request asks the network", script_asked("http://page.test/w.js", true, &w) &&
+                                                               w.served == WAY_SERVED_NETWORK && s_dials == before + 1,
+           NULL);
+    free(w.bytes);
+
+    // A redirect's policies are not the script's, and a 304's are.
+    fresh();
+    script("page.test", "HTTP/1.1 302 Found\r\nLocation: http://page.test/b.js\r\n" REQUIRES
+                        "Content-Length: 0\r\n\r\n");
+    script("page.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    expect("policies: a redirect's are let go", script_asked("http://page.test/a.js", true, &w) &&
+                                                    body_is(&w, "ok") && w.policies == NULL, NULL);
+    free(w.bytes);
+    fresh();
+    script("page.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nETag: \"1\"\r\nCache-Control: no-cache\r\n\r\nok");
+    script("page.test", "HTTP/1.1 304 Not Modified\r\nETag: \"1\"\r\n" REQUIRES "\r\n");
+    script("page.test", KEPT_OK "\r\nre");
+    (void)script_asked("http://page.test/w.js", true, &w);
+    free(w.bytes);
+    expect("policies: a 304's are the answer's", script_asked("http://page.test/w.js", true, &w) &&
+                                                     w.served == WAY_SERVED_CONFIRMED && way_csp_requires(w.policies),
+           NULL);
+    way_csp_release(w.policies);
+    free(w.bytes);
+    before = s_dials;
+    expect("policies: and the entry is a worker's no more", script_asked("http://page.test/w.js", true, &w) &&
+                                                                w.served == WAY_SERVED_NETWORK && w.policies == NULL,
+           NULL);
+    free(w.bytes);
+#undef REQUIRES
+#undef KEPT_OK
 }
 
 static void redirect_restrictions(void)
@@ -833,6 +1052,76 @@ static void sounds_are_pages_for_a_face_that_plays_them(void)
         os64_fetch_close(o.fetch);
 }
 
+// THE HEAD'S OPENER POLICY is the final response's (way_head_t), or the
+// redirect's own when the load stops there and shows it; a redirect
+// followed is not read, and a response on an address that is not
+// potentially trustworthy has none. Loopback addresses are trustworthy
+// over http, which is what lets the scripted peers carry it.
+static way_coop_t opened_policy(const char *url, bool *opened)
+{
+    way_session_t session = {.name="fixture", .agent="fixture", .accept="text/html"};
+    way_leg_t leg = way_leg(&session);
+    way_opening_t o;
+    os64_fetch_status_t why;
+    *opened = way_open(&leg, url, NULL, &o, &why);
+    if (!*opened)
+        return WAY_COOPS;
+    way_coop_t coop = o.head.opener_policy;
+    os64_fetch_close(o.fetch);
+    return coop;
+}
+
+static void opener_policy_heads(void)
+{
+    static const char kSo[] = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+                              "Cross-Origin-Opener-Policy: same-origin\r\nContent-Length: 2\r\n\r\nhi";
+    static const char kNone[] = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nhi";
+    bool opened;
+
+    fresh();
+    script("127.0.0.1", kSo);
+    expect("opener policy: the final head's", opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_SAME_ORIGIN,
+           NULL);
+    fresh();
+    script("coop.test", kSo);
+    expect("opener policy: none on an address not trustworthy",
+           opened_policy("http://coop.test/", &opened) == WAY_COOP_UNSAFE_NONE && opened, NULL);
+
+    // A redirect's lines are not the page's, either way round.
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2/\r\n"
+                        "Cross-Origin-Opener-Policy: same-origin\r\nContent-Length: 0\r\n\r\n");
+    script("127.0.0.2", kNone);
+    expect("opener policy: a redirect followed is not read",
+           opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_UNSAFE_NONE && opened, NULL);
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2/\r\nContent-Length: 0\r\n\r\n");
+    script("127.0.0.2", kSo);
+    expect("opener policy: the head after a redirect",
+           opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_SAME_ORIGIN, NULL);
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2/\r\n"
+                        "Cross-Origin-Opener-Policy: same-origin-allow-popups\r\nContent-Length: 0\r\n\r\n");
+    script("127.0.0.2", kSo);
+    expect("opener policy: the redirect's lines emptied, the final's taken",
+           opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_SAME_ORIGIN, NULL);
+
+    // A redirect with no Location is the page shown, and its lines are.
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                        "Cross-Origin-Opener-Policy: same-origin-allow-popups\r\nContent-Length: 2\r\n\r\nhi");
+    expect("opener policy: a redirect shown is read",
+           opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_SAME_ORIGIN_ALLOW_POPUPS, NULL);
+
+    // Two lines are one list, which is no policy.
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+                        "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Opener-Policy: same-origin\r\n"
+                        "Content-Length: 2\r\n\r\nhi");
+    expect("opener policy: two lines", opened_policy("http://127.0.0.1/", &opened) == WAY_COOP_UNSAFE_NONE && opened,
+           NULL);
+}
+
 // A picture asked for by itself is a page for a face that shows pictures,
 // its body left unread for the face; for one that does not, it is not a
 // page and the sentence says how to keep it.
@@ -918,6 +1207,16 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
         way_script_cookies(jar, "https://s.test/", true, got, sizeof(got), &whole);
         expect("cookies: a page's script sees and sets Secure cookies only over its own encrypted arrival",
                hidden && seen && strcmp(got, "token=secret") == 0, got);
+        // A document at an address of no web scheme (a blob: one of the
+        // site's origin, Chrome 159's row C1 in the frames-f3 kit's
+        // chrome_f316b.txt) reads none and its write reaches no jar.
+        way_jar_hear(jar, &site, true, "plain=1", 7, 100);
+        way_script_cookies(jar, "blob:https://s.test/0b", true, got, sizeof(got), &whole);
+        bool none = strcmp(got, "") == 0;
+        way_script_cookie(jar, "blob:https://s.test/0b", true, "w=blob", 6);
+        way_script_cookies(jar, "https://s.test/", true, got, sizeof(got), &whole);
+        expect("cookies: a blob: document's script reads none and sets none",
+               none && strstr(got, "w=blob") == NULL && strstr(got, "plain=1") != NULL, got);
         way_jar_free(jar);
     }
     {
@@ -947,6 +1246,7 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
         static way_session_t r_session = {.name="fixture", .agent="fixture", .accept="text/html"};
         static const char kOk[] = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nok";
         uint32_t counts[4];
+        bool crossed[4];
         for (int c = 0; c < 4; c++) {
             fresh();
             if (c == 0) {
@@ -970,6 +1270,7 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
             os64_fetch_status_t rwhy;
             bool ropened = way_open(&r_leg, "http://r.test/one", NULL, &ro, &rwhy);
             counts[c] = ropened ? ro.head.redirects : 99;
+            crossed[c] = ropened && ro.head.crossed;
             if (ropened)
                 os64_fetch_close(ro.fetch);
         }
@@ -977,6 +1278,8 @@ static void pictures_are_pages_for_a_face_that_shows_them(void)
                counts[0] == 2, NULL);
         expect("redirectCount: a chain that left the origin, even to come back, counts 0", counts[1] == 0, NULL);
         expect("redirectCount: no redirect counts 0", counts[2] == 0, NULL);
+        expect("crossed: only the chain that left the origin did", !crossed[0] && crossed[1] && !crossed[2] && !crossed[3],
+               NULL);
         expect("redirectCount: a last redirect that was not followed leaves the count of those that were",
                counts[3] == 1, NULL);
     }
@@ -1119,6 +1422,24 @@ static void pieces_make_the_same_page(void)
 
 static const way_identity_t kWho = {.hints = "sec-ch-ua: \"Fixture\";v=\"1\"\r\n", .language = "en-US,en;q=0.9"};
 
+// A whole body through hooks that describe the script at `url`, asked for
+// by a page's script element or by a worker's importScripts.
+static bool whole_script(const char *url, bool from_worker, way_whole_t *out)
+{
+    way_hooks_t hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    hooks.identity = &kWho;
+    way_origin_t o;
+    way_origin_of("http://127.0.0.1/w.js", 0, &o);
+    way_metadata_request(&hooks.metadata, &o, WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
+    hooks.metadata.from_worker = from_worker;
+    os64_fetch_options_t opt;
+    memset(&opt, 0, sizeof(opt));
+    return way_fetch_whole(&hooks, url, &opt, 1 << 20, out);
+}
+
 // A whole body through hooks that describe a picture asked for by the page
 // at `page`.
 static bool whole_picture(const char *page, const char *url, way_whole_t *out)
@@ -1249,6 +1570,34 @@ static void who_is_asking(void)
            s_last_request[1]);
     expect("who: asked again, same-origin again", has(s_last_request[0], "Sec-Fetch-Site: same-origin\r\n"),
            s_last_request[0]);
+
+    // A worker's import sends no client hints on the hop a redirect takes
+    // to another host, nor when it is asked again after that host's 304;
+    // the same script asked for by a page sends them on both. Each address
+    // is a loopback one, so trustworthy: what leaves them off is who asks.
+    for (int worker = 0; worker < 2; worker++) {
+        fresh();
+        script("127.0.0.1", kOld);
+        script("127.0.0.1",
+               "HTTP/1.1 301 Moved Permanently\r\nLocation: http://127.0.0.2/y\r\nContent-Length: 0\r\n\r\n");
+        script("127.0.0.2", "HTTP/1.1 304 Not Modified\r\n\r\n");
+        script("127.0.0.1", "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nTHEM");
+        expect("who: a script", whole_script("http://127.0.0.1/x.js", worker != 0, &w), NULL);
+        free(w.bytes);
+        expect(worker ? "who: a worker's import has no hints" : "who: a page's script has the hints",
+               has(s_last_request[0], "Sec-Fetch-Dest: script\r\n") && has(s_last_request[0], "sec-ch-ua") == !worker,
+               s_last_request[0]);
+        expect("who: the script asked again", whole_script("http://127.0.0.1/x.js", worker != 0, &w) &&
+               body_is(&w, "THEM"), NULL);
+        free(w.bytes);
+        expect(worker ? "who: a worker's import has none on the hop that leaves"
+                      : "who: a page's script has them on the hop that leaves",
+               has(s_last_request[1], "Sec-Fetch-Site: cross-site\r\n") && has(s_last_request[1], "sec-ch-ua") == !worker,
+               s_last_request[1]);
+        expect(worker ? "who: nor asked again after the 304" : "who: and asked again after the 304",
+               has(s_last_request[0], "Sec-Fetch-Site: same-origin\r\n") &&
+                   has(s_last_request[0], "sec-ch-ua") == !worker, s_last_request[0]);
+    }
 }
 
 // ── How it asks: the preset's Accept, order and Connection line ─────────
@@ -1327,6 +1676,168 @@ static void how_it_asks(void)
                !has(s_last_request[0], "Connection"), s_last_request[0]);
 }
 
+static way_leg_t frame_leg(way_session_t *session, const char *parent);
+
+// What a case's hops asked, one after another: "METHOD host Origin", "-"
+// for none, " fresh" for the preset's Cache-Control.
+static const char *hops_asked(void)
+{
+    static char out[1024];
+    size_t n = 0;
+    out[0] = '\0';
+    for (int i = 0; i < s_dials && i < 8; i++) {
+        const char *r = s_dial_request[i], *host = strstr(r, "\r\nHost: "), *origin = strstr(r, "\r\nOrigin: ");
+        host = host != NULL ? host + 8 : "?";
+        n += (size_t)snprintf(out + n, sizeof(out) - n, "%s%.*s %.*s ", n ? ", " : "", (int)strcspn(r, " "), r,
+                              (int)strcspn(host, "\r"), host);
+        n += (size_t)snprintf(out + n, sizeof(out) - n, "%.*s%s", origin != NULL ? (int)strcspn(origin + 10, "\r") : 1,
+                              origin != NULL ? origin + 10 : "-",
+                              strstr(r, "\r\nCache-Control: max-age=0\r\n") != NULL ? " fresh" : "");
+    }
+    return out;
+}
+
+#define SENDS_ON(code, where) "HTTP/1.1 " code " On\r\nLocation: " where "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+#define LANDS "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: 2\r\n\r\nhi"
+
+// THE Origin A FORM'S POST CARRIES, hop by hop (ORIGIN.md § 11): the
+// document's while the load stays on the origin asked for, `null` from the
+// first hop off it, and none on a GET, the one a 301, 302 or 303 makes of
+// the POST too. The rows are Chrome 159's (the kit's origin_c1). The
+// preset's Cache-Control goes on every hop of what began as a POST.
+static void a_posts_origin(void)
+{
+#define NEAR "http://near.test"
+#define FAR  "http://far.test"
+    static const way_identity_t chromish = {.language = "en", .fresh_cache_control = "max-age=0"};
+    static const struct { const char *name, *url; struct { const char *host, *reply; } hops[4]; const char *want; } rows[] = {
+        {"to its own host", NEAR "/s", {{"near.test", LANDS}}, "POST near.test " NEAR " fresh"},
+        {"to another site", FAR "/s", {{"far.test", LANDS}}, "POST far.test " NEAR " fresh"},
+        {"to a sibling", "http://www.near.test/s", {{"www.near.test", LANDS}}, "POST www.near.test " NEAR " fresh"},
+#define MADE_A_GET(code) \
+        {code " to its own host", NEAR "/s", {{"near.test", SENDS_ON(code, "/t")}, {"near.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, GET near.test - fresh"}, \
+        {code " to another site", NEAR "/s", {{"near.test", SENDS_ON(code, FAR "/t")}, {"far.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, GET far.test - fresh"}, \
+        {code " from another site and back", FAR "/s", {{"far.test", SENDS_ON(code, NEAR "/t")}, {"near.test", LANDS}}, \
+         "POST far.test " NEAR " fresh, GET near.test - fresh"}
+        MADE_A_GET("301"), MADE_A_GET("302"), MADE_A_GET("303"),
+#define STAYS_A_POST(code) \
+        {code " to its own host", NEAR "/s", {{"near.test", SENDS_ON(code, "/t")}, {"near.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, POST near.test " NEAR " fresh"}, \
+        {code " to another site", NEAR "/s", {{"near.test", SENDS_ON(code, FAR "/t")}, {"far.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, POST far.test null fresh"}, \
+        {code " to a sibling", NEAR "/s", \
+         {{"near.test", SENDS_ON(code, "http://www.near.test/t")}, {"www.near.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, POST www.near.test null fresh"}, \
+        {code " from a sibling to its own host", "http://www.near.test/s", \
+         {{"www.near.test", SENDS_ON(code, NEAR "/t")}, {"near.test", LANDS}}, \
+         "POST www.near.test " NEAR " fresh, POST near.test null fresh"}, \
+        {code " at another site, staying there", FAR "/s", {{"far.test", SENDS_ON(code, "/t")}, {"far.test", LANDS}}, \
+         "POST far.test " NEAR " fresh, POST far.test " NEAR " fresh"}, \
+        {code " from another site and back", FAR "/s", {{"far.test", SENDS_ON(code, NEAR "/t")}, {"near.test", LANDS}}, \
+         "POST far.test " NEAR " fresh, POST near.test null fresh"}, \
+        {code " away and back to where it was asked", NEAR "/s", \
+         {{"near.test", SENDS_ON(code, FAR "/t")}, {"far.test", SENDS_ON(code, NEAR "/u")}, {"near.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, POST far.test null fresh, POST near.test null fresh"}, \
+        {code " away, then a 303 back", NEAR "/s", \
+         {{"near.test", SENDS_ON(code, FAR "/t")}, {"far.test", SENDS_ON("303", NEAR "/u")}, {"near.test", LANDS}}, \
+         "POST near.test " NEAR " fresh, POST far.test null fresh, GET near.test - fresh"}
+        STAYS_A_POST("307"), STAYS_A_POST("308"),
+    };
+    static way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    way_origin_t near, sandboxed;
+    way_origin_of(NEAR "/form", 0, &near);
+    way_origin_of("data:text/html,", 7, &sandboxed);
+    os64_page_request_t form = {.method = OS64_PAGE_METHOD_POST, .body = "a=1", .body_len = 3,
+                                .content_type = "application/x-www-form-urlencoded"};
+    way_page_t page = {0};
+    os64_fetch_status_t why;
+    char name[160];
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+        for (int frame = 0; frame < 2; frame++) {
+            fresh();
+            for (size_t h = 0; h < 4 && rows[i].hops[h].host != NULL; h++)
+                script(rows[i].hops[h].host, rows[i].hops[h].reply);
+            way_leg_t leg = frame ? frame_leg(&session, NEAR "/form") : way_leg(&session);
+            leg.identity = &chromish;
+            if (!frame)
+                way_metadata_navigation(&leg.metadata, WAY_BY_PAGE, &near);
+            bool loaded = way_load(&leg, rows[i].url, &form, &page, &why);
+            way_page_clear(&page);
+            snprintf(name, sizeof(name), "origin: a %s's POST, %s", frame ? "frame" : "page", rows[i].name);
+            const char *asked = loaded ? hops_asked() : leg.status;
+            expect(name, strcmp(asked, rows[i].want) == 0, asked);
+        }
+    // Who asked, on one hop.
+    static const struct { const char *name; int by; bool get, plain; const char *want; } askers[] = {
+        {"a person's press", 0, false, false, "POST near.test " NEAR " fresh"},
+        {"an opaque document", 1, false, false, "POST near.test null fresh"},
+        {"nobody's document", 2, false, false, "POST near.test - fresh"},
+        {"a GET form", 0, true, false, "GET near.test -"},
+        {"a preset with no line of its own", 0, false, true, "POST near.test " NEAR},
+    };
+    for (size_t i = 0; i < sizeof(askers) / sizeof(askers[0]); i++) {
+        fresh();
+        script("near.test", LANDS);
+        way_leg_t leg = way_leg(&session);
+        leg.identity = askers[i].plain ? NULL : &chromish;
+        if (askers[i].by != 2)
+            way_metadata_navigation(&leg.metadata, WAY_BY_PERSON, askers[i].by ? &sandboxed : &near);
+        // What an earlier load of the leg left does not reach this one.
+        leg.metadata.posted = askers[i].get;
+        os64_page_request_t get = {.method = OS64_PAGE_METHOD_GET};
+        bool loaded = way_load(&leg, NEAR "/s", askers[i].get ? &get : &form, &page, &why);
+        way_page_clear(&page);
+        snprintf(name, sizeof(name), "origin: %s", askers[i].name);
+        const char *asked = loaded ? hops_asked() : leg.status;
+        expect(name, strcmp(asked, askers[i].want) == 0, asked);
+    }
+    // Under what policy: the asker's, whatever word a redirect says (Chrome
+    // 159, the kit's rs307).
+    static const struct { const char *name; way_policy_t policy; const char *url;
+                          struct { const char *host, *reply; } hops[3]; const char *want; } hides[] = {
+        {"no-referrer, to its own host", WAY_POLICY_NO_REFERRER, NEAR "/s", {{"near.test", LANDS}},
+         "POST near.test null fresh"},
+        {"no-referrer, to another site", WAY_POLICY_NO_REFERRER, FAR "/s", {{"far.test", LANDS}},
+         "POST far.test null fresh"},
+        {"same-origin, to its own host", WAY_POLICY_SAME_ORIGIN, NEAR "/s", {{"near.test", LANDS}},
+         "POST near.test " NEAR " fresh"},
+        {"same-origin, to another site", WAY_POLICY_SAME_ORIGIN, FAR "/s", {{"far.test", LANDS}},
+         "POST far.test null fresh"},
+        {"unsafe-url, to another site", WAY_POLICY_UNSAFE_URL, FAR "/s", {{"far.test", LANDS}},
+         "POST far.test " NEAR " fresh"},
+        {"a 307 says no-referrer", WAY_POLICY_UNSAFE_URL, NEAR "/s",
+         {{"near.test", "HTTP/1.1 307 On\r\nLocation: /t\r\nReferrer-Policy: no-referrer\r\n"
+                        "Connection: close\r\nContent-Length: 0\r\n\r\n"}, {"near.test", LANDS}},
+         "POST near.test " NEAR " fresh, POST near.test " NEAR " fresh"},
+        {"a 307 says unsafe-url after no-referrer", WAY_POLICY_NO_REFERRER, NEAR "/s",
+         {{"near.test", "HTTP/1.1 307 On\r\nLocation: /t\r\nReferrer-Policy: unsafe-url\r\n"
+                        "Connection: close\r\nContent-Length: 0\r\n\r\n"}, {"near.test", LANDS}},
+         "POST near.test null fresh, POST near.test null fresh"},
+    };
+    for (size_t i = 0; i < sizeof(hides) / sizeof(hides[0]); i++) {
+        fresh();
+        for (size_t h = 0; h < 3 && hides[i].hops[h].host != NULL; h++)
+            script(hides[i].hops[h].host, hides[i].hops[h].reply);
+        way_leg_t leg = way_leg(&session);
+        leg.identity = &chromish;
+        leg.policy = hides[i].policy;
+        way_metadata_navigation(&leg.metadata, WAY_BY_PAGE, &near);
+        bool loaded = way_load(&leg, hides[i].url, &form, &page, &why);
+        way_page_clear(&page);
+        snprintf(name, sizeof(name), "origin: under %s", hides[i].name);
+        const char *asked = loaded ? hops_asked() : leg.status;
+        expect(name, strcmp(asked, hides[i].want) == 0, asked);
+    }
+#undef NEAR
+#undef FAR
+#undef MADE_A_GET
+#undef STAYS_A_POST
+#undef SENDS_ON
+#undef LANDS
+}
+
 // THE COOKIES A LOAD LEFT OUT, noted where a face reads them: a page's
 // leg (way_open) and a fetch's hooks (way_fetch_whole). A jar of a site's
 // 3 KB sends it whole and notes nothing; one of 10 KB sends the newest
@@ -1380,9 +1891,9 @@ static void cookies_left_out(void)
 // A FRAME'S LOAD (way_leg_t.frame): mixed content stopped at the first
 // request and at a redirect before it is dialled, the final head's framing
 // judged before its body is handed over (a redirect's own lines not
-// counted), lines too long or too many read as unread, no save offered,
-// and the frame's own Accept and Fetch Metadata. A page's leg reads none of
-// it.
+// counted), lines too long or too many read as unread, a file offered to
+// save as a page's is, whatever its framing lines say, and the frame's own
+// Accept and Fetch Metadata. A page's leg reads no framing.
 static way_frame_load_t s_frame;
 
 static way_leg_t frame_leg(way_session_t *session, const char *parent)
@@ -1390,6 +1901,7 @@ static way_leg_t frame_leg(way_session_t *session, const char *parent)
     memset(&s_frame, 0xA5, sizeof(s_frame));    // way_open sets what it answers
     way_origin_of(parent, 0, &s_frame.chain[0]);
     s_frame.n = 1;
+    s_frame.prohibits_mixed = false;
     way_leg_t leg = way_leg(session);
     leg.frame = &s_frame;
     way_metadata_frame(&leg.metadata, &s_frame.chain[0]);
@@ -1429,6 +1941,30 @@ static void frames_judged(void)
            !frame_open(&leg, "http://127.0.0.1/f") && s_frame.verdict == WAY_FRAME_MIXED &&
                strcmp(s_frame.at, "http://b.test/f") == 0 && peer("b.test")->next == 0 &&
                strstr(leg.status, "encrypted page") != NULL, leg.status);
+
+    // An opaque parent made for an https page (a page its response
+    // sandboxes): the chain cannot say it prohibits, the caller does, at the
+    // first request and at a redirect; unsaid, the frame goes.
+    fresh();
+    leg = frame_leg(&session, "data:text/html,x");
+    s_frame.prohibits_mixed = true;
+    dials = s_dials;
+    expect("frame: an http frame under an opaque parent said to prohibit is mixed at once",
+           s_frame.chain[0].opaque && !frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_MIXED &&
+               s_dials == dials, leg.status);
+    fresh();
+    script("127.0.0.1", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\nContent-Length: 0\r\n\r\n");
+    script("b.test", PAGE_REPLY(""));
+    leg = frame_leg(&session, "data:text/html,x");
+    s_frame.prohibits_mixed = true;
+    expect("frame: and its hop to http is mixed, and not followed",
+           !frame_open(&leg, "http://127.0.0.1/f") && s_frame.verdict == WAY_FRAME_MIXED &&
+               peer("b.test")->next == 0, leg.status);
+    fresh();
+    script("b.test", PAGE_REPLY(""));
+    leg = frame_leg(&session, "data:text/html,x");
+    expect("frame: unsaid, an opaque parent prohibits nothing",
+           frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_ALLOWED, leg.status);
 
     // The final head's framing.
     static const struct {
@@ -1500,13 +2036,169 @@ static void frames_judged(void)
            s_frame.verdict == WAY_FRAME_UNREADABLE && s_frame.lines_len <= sizeof(s_frame.lines) &&
            s_frame.omitted_len == strlen("Content-Security-Policy\r\n"), leg.status);
 
-    // Not a page: no save offered.
+    // Not a page: a save is offered, and framing is a document's rule, not a
+    // file's.
+#define FILE_REPLY(lines) "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\n" lines "Content-Length: 2\r\n\r\nPK"
+    static const struct { const char *name, *reply; } files[] = {
+        {"frame: a reply that is no page offers its save", FILE_REPLY("")},
+        {"frame: and does so past X-Frame-Options", FILE_REPLY("X-Frame-Options: DENY\r\n")},
+        {"frame: and past frame-ancestors", FILE_REPLY("Content-Security-Policy: frame-ancestors 'none'\r\n")},
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        fresh();
+        script("b.test", files[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        expect(files[i].name, !frame_open(&leg, "http://b.test/f") && s_frame.verdict == WAY_FRAME_ALLOWED &&
+               strcmp(leg.offer.url, "http://b.test/f") == 0 && strcmp(leg.offer.type, "application/zip") == 0 &&
+               strstr(leg.status, "that is application/zip, not a page") != NULL, leg.status);
+    }
+    // A 204 or 205 is no file, whatever type it names: a frame may be refused
+    // by its framing lines, and with none of those there is nothing to save.
+    static const struct { const char *name, *reply; int32_t status; } empties[] = {
+        {"a 204", "HTTP/1.1 204 No Content\r\nContent-Type: application/zip\r\n\r\n", 204},
+        {"a 205", "HTTP/1.1 205 Reset Content\r\nContent-Type: application/zip\r\nContent-Length: 0\r\n\r\n", 205},
+        {"a 204 that forbids framing",
+         "HTTP/1.1 204 No Content\r\nContent-Type: application/zip\r\nX-Frame-Options: DENY\r\n\r\n", 0},
+        {"a 205 that forbids framing", "HTTP/1.1 205 Reset Content\r\nContent-Type: application/zip\r\n"
+         "X-Frame-Options: DENY\r\nContent-Length: 0\r\n\r\n", 0},
+    };
+    for (size_t i = 0; i < sizeof(empties) / sizeof(empties[0]); i++) {
+        fresh();
+        script("b.test", empties[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        char name[120];
+        snprintf(name, sizeof(name), "frame: %s of a file's type is no file", empties[i].name);
+        expect(name, !frame_open(&leg, "http://b.test/f") && leg.no_content == empties[i].status &&
+               leg.offer.url[0] == '\0' && leg.offer.type[0] == '\0' &&
+               s_frame.verdict == (empties[i].status != 0 ? WAY_FRAME_ALLOWED : WAY_FRAME_XFO_DENY), leg.status);
+    }
+    // The offer's size is the file's own, as the final head gives it: not
+    // that of a body sent under a coding, nor one made up when none is said.
+    static const struct { const char *name, *reply; int64_t length; } sizes[] = {
+        {"frame: a file's offer says its size", FILE_REPLY(""), 2},
+        {"frame: a body sent under a coding is not the file's size", FILE_REPLY("Content-Encoding: gzip\r\n"), -1},
+        {"frame: a head with no length gives no size",
+         "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nConnection: close\r\n\r\nPK", -1},
+        {"frame: an empty file's size is said",
+         "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 0\r\n\r\n", 0},
+        {"frame: a page has no offer, and no size of one", PAGE_REPLY(""), -1},
+    };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        fresh();
+        script("b.test", sizes[i].reply);
+        leg = frame_leg(&session, "http://a.test/p");
+        leg.offer.length = 77;
+        (void)frame_open(&leg, "http://b.test/f");
+        expect(sizes[i].name, leg.offer.length == sizes[i].length, leg.status);
+    }
+    // After a redirect the offer is the address that answered.
     fresh();
-    script("b.test", "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 2\r\n\r\nPK");
+    script("a.test", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\nContent-Length: 0\r\n\r\n");
+    script("b.test", FILE_REPLY(""));
     leg = frame_leg(&session, "http://a.test/p");
-    expect("frame: a reply that is no page offers no save", !frame_open(&leg, "http://b.test/f") &&
-           leg.offer.url[0] == '\0' && strstr(leg.status, "not a page") != NULL &&
-           strstr(leg.status, "os64get") == NULL, leg.status);
+    expect("frame: a file after a redirect is offered at the address that answered", !frame_open(&leg, "http://a.test/go") &&
+           strcmp(leg.offer.url, "http://b.test/f") == 0, leg.status);
+    fresh();
+    script("a.test", "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\n"
+                     "Content-Disposition: attachment; filename=go.txt\r\nContent-Length: 0\r\n\r\n");
+    script("b.test", FILE_REPLY(""));
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: and by no name the redirect's own head gave", !frame_open(&leg, "http://a.test/go") &&
+           leg.offer.file && leg.offer.disposition[0] == '\0', leg.status);
+    // A POST's file has no address to save from: its type alone says so.
+    os64_page_request_t sent = {.method = OS64_PAGE_METHOD_POST, .body = "a=1", .body_len = 3,
+                                .content_type = "application/x-www-form-urlencoded"};
+    way_opening_t post_opening;
+    os64_fetch_status_t post_why;
+    fresh();
+    script("b.test", FILE_REPLY(""));
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("frame: a POST's file is offered at no address, its type said",
+           !way_open(&leg, "http://b.test/f", &sent, &post_opening, &post_why) && leg.offer.url[0] == '\0' &&
+           strcmp(leg.offer.type, "application/zip") == 0, leg.status);
+
+    // SENT AS AN ATTACHMENT: of a type that is a page, a file all the same,
+    // in a frame and in a page's own load, judged before the framing rule.
+    // The final head says it, never a redirect's.
+#define SENT_REPLY(type, lines) "HTTP/1.1 200 OK\r\n" type lines "Content-Length: 2\r\n\r\nhi"
+#define SENT_HTML "Content-Type: text/html\r\n"
+#define SENT_GO(lines) "HTTP/1.1 302 Found\r\nLocation: http://b.test/f\r\n" lines "Content-Length: 0\r\n\r\n"
+    static char sent_long[WAY_DISPOSITION_MAX + 200];
+    int sent_at = snprintf(sent_long, sizeof(sent_long),
+                           "HTTP/1.1 200 OK\r\n" SENT_HTML "Content-Disposition: attachment; filename=");
+    memset(sent_long + sent_at, 'n', WAY_DISPOSITION_MAX);
+    strcpy(sent_long + sent_at + WAY_DISPOSITION_MAX, "\r\nContent-Length: 2\r\n\r\nhi");
+    static const struct { const char *name, *go, *reply; bool file; const char *type, *line, *says; } sents[] = {
+        {"HTML", NULL, SENT_REPLY(SENT_HTML, "Content-Disposition: attachment; filename=a.html\r\n"), true, "text/html",
+         "attachment; filename=a.html", "that is text/html, sent as an attachment"},
+        {"HTML, forbidding framing", NULL,
+         SENT_REPLY(SENT_HTML, "X-Frame-Options: DENY\r\nContent-Disposition: attachment\r\n"), true, "text/html",
+         "attachment", "that is text/html, sent as an attachment"},
+        {"text", NULL, SENT_REPLY("Content-Type: text/plain\r\n", "Content-Disposition: attachment\r\n"), true,
+         "text/plain", "attachment", "that is text/plain, sent as an attachment"},
+        {"a reply of no type", NULL, SENT_REPLY("", "Content-Disposition: attachment\r\n"), true, "", "attachment",
+         "that is a file, sent as an attachment"},
+        {"by a line too long to keep", NULL, sent_long, true, "text/html", "",
+         "that is text/html, sent as an attachment"},
+        {"HTML, after a redirect", SENT_GO(""), SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"), true,
+         "text/html", "attachment", "that is text/html, sent as an attachment"},
+        {"inline", NULL, SENT_REPLY(SENT_HTML, "Content-Disposition: inline; filename=a.html\r\n"), false, "", NULL, NULL},
+        {"HTML after a redirect that said attachment", SENT_GO("Content-Disposition: attachment\r\n"),
+         SENT_REPLY(SENT_HTML, ""), false, "", NULL, NULL},
+        {"HTML with a redirect's status and no Location", NULL,
+         "HTTP/1.1 302 Found\r\n" SENT_HTML "Content-Disposition: attachment\r\nContent-Length: 2\r\n\r\nhi", true,
+         "text/html", "attachment", "that is text/html, sent as an attachment"},
+    };
+    for (size_t i = 0; i < sizeof(sents) / sizeof(sents[0]); i++) {
+        for (int framed_leg = 0; framed_leg < 2; framed_leg++) {
+            fresh();
+            if (sents[i].go != NULL)
+                script("a.test", sents[i].go);
+            script("b.test", sents[i].reply);
+            leg = framed_leg ? frame_leg(&session, "http://a.test/p") : way_leg(&session);
+            way_opening_t o;
+            os64_fetch_status_t sent_why;
+            bool opened = way_open(&leg, sents[i].go != NULL ? "http://a.test/go" : "http://b.test/f", NULL, &o, &sent_why);
+            char name[200];
+            snprintf(name, sizeof(name), "attachment: %s, in %s", sents[i].name, framed_leg ? "a frame" : "a page's load");
+            expect(name, opened == !sents[i].file && leg.offer.file == sents[i].file &&
+                   leg.offer.attachment == sents[i].file &&
+                   strcmp(leg.offer.url, sents[i].file ? "http://b.test/f" : "") == 0 &&
+                   strcmp(leg.offer.type, sents[i].type) == 0 &&
+                   (!sents[i].file || (strcmp(leg.offer.disposition, sents[i].line) == 0 &&
+                                       strstr(leg.status, sents[i].says) != NULL)), leg.status);
+            if (opened)
+                os64_fetch_close(o.fetch);
+        }
+    }
+    fresh();
+    script("b.test", SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"));
+    leg = way_leg(&session);
+    {
+        bool shown = way_open(&leg, "http://b.test/f", &sent, &post_opening, &post_why);
+        expect("attachment: a POST's, which cannot be asked for again, is shown", shown && !leg.offer.file, leg.status);
+        if (shown)
+            os64_fetch_close(post_opening.fetch);
+    }
+    fresh();
+    script("b.test", "HTTP/1.1 204 No Content\r\nContent-Disposition: attachment\r\n\r\n");
+    leg = way_leg(&session);
+    expect("attachment: a 204 has nothing to save",
+           !way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why) && !leg.offer.file &&
+           leg.no_content == 204, leg.status);
+    // A leg used again: nothing of the file it met is the next load's.
+    fresh();
+    script("b.test", SENT_REPLY(SENT_HTML, "Content-Disposition: attachment\r\n"));
+    script("b.test", SENT_REPLY(SENT_HTML, ""));
+    leg = way_leg(&session);
+    {
+        bool first = way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why), was = leg.offer.file;
+        bool second = way_open(&leg, "http://b.test/f", NULL, &post_opening, &post_why);
+        expect("attachment: the leg's next load is judged by its own head",
+               !first && was && second && !leg.offer.file && !leg.offer.attachment, leg.status);
+        if (second)
+            os64_fetch_close(post_opening.fetch);
+    }
 
     // The frame's own Accept, and its Fetch Metadata to a trustworthy host.
     static const way_identity_t framed = {
@@ -1640,6 +2332,538 @@ static void frames_redirects_and_guards(void)
                s_frame.omitted_len == strlen("X-Frame-Options\r\n"), leg.status);
 }
 
+// THE HEAD'S SANDBOX (way_head_t.sandbox): what the final response's
+// Content-Security-Policy lines refuse, or the redirect's own when the load
+// stops there and shows it, and never a followed redirect's. A line too
+// long to read is the whole word. A frame's leg reads it as a page's does,
+// a redirect it shows included.
+// A DOCUMENT IS NEVER MADE FROM THE CACHE: an entry the cache holds for
+// the page's address neither stops way_open from asking the network nor
+// lends it the stored head, and way_open asks with no validator, so a 304
+// stands in for no stored document: one a server sends anyway is shown as
+// itself (F3.19's design, Amendment 1 A).
+static uint32_t opened_sandbox(way_leg_t *leg, const char *url, bool *opened)
+{
+    way_opening_t o;
+    os64_fetch_status_t why;
+    *opened = way_open(leg, url, NULL, &o, &why);
+    if (!*opened)
+        return 0xffffffffu;
+    uint32_t word = o.head.sandbox;
+    way_csp_release(o.head.csp);
+    os64_fetch_close(o.fetch);
+    return word;
+}
+
+// THE HEAD'S POLICIES (way_head_t.csp): the ones Trusted Types reads, from
+// the same head as the sandbox word, in the order of its lines. Written
+// here as one string: "e" or "r" for the disposition, the text, "|".
+static const char *opened_policies(way_leg_t *leg, const char *url)
+{
+    static char out[512];
+    way_opening_t o;
+    os64_fetch_status_t why;
+    snprintf(out, sizeof(out), "not opened");
+    if (!way_open(leg, url, NULL, &o, &why))
+        return out;
+    out[0] = '\0';
+    way_csp_policy_t p;
+    for (size_t i = 0; way_csp_at(o.head.csp, i, &p); i++) {
+        size_t at = strlen(out);
+        snprintf(out + at, sizeof(out) - at, "%c %.*s|", p.enforce ? 'e' : 'r', (int)p.text_len,
+                 p.text != NULL ? p.text : "");
+    }
+    way_csp_release(o.head.csp);
+    os64_fetch_close(o.fetch);
+    return out;
+}
+
+static void policy_heads(void)
+{
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    way_leg_t leg;
+#define TT "require-trusted-types-for 'script'"
+#define POLICIES(what, want)                                                                         \
+    do {                                                                                             \
+        const char *got = opened_policies(&leg, "http://tt.test/");                                  \
+        expect("policies: " what, strcmp(got, want) == 0, got);                                      \
+    } while (0)
+    fresh();
+    script("tt.test", PAGE_REPLY("Content-Security-Policy: img-src *\r\n"));
+    leg = way_leg(&session);
+    POLICIES("a head naming neither directive has none", "");
+    // Chrome 159 hears a response's enforced policies before its report-only
+    // ones, whatever order the lines were sent in: chrome_hand_policies.txt,
+    // "a report-only require sent before an enforced one" 3 and 4 (the
+    // enforced one's event is the first of the two), and "report-only and
+    // enforced lines in turn" 3 to 14.
+    fresh();
+    script("tt.test", PAGE_REPLY("Content-Security-Policy: " TT "\r\n"
+                                 "Content-Security-Policy-Report-Only: trusted-types a\r\n"
+                                 "Content-Security-Policy: img-src *, trusted-types b\r\n"));
+    leg = way_leg(&session);
+    POLICIES("every line, both names, the enforced ones first", "e " TT "|e trusted-types b|r trusted-types a|");
+
+    // A followed redirect's are not the page's; a redirect shown lends its own.
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nLocation: http://tt2.test/\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 0\r\n\r\n");
+    script("tt2.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    POLICIES("a redirect followed is not read", "");
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nLocation: http://tt2.test/\r\n"
+                      "Content-Security-Policy: trusted-types a\r\nContent-Length: 0\r\n\r\n");
+    script("tt2.test", "HTTP/1.1 302 Found\r\nLocation: http://tt3.test/\r\n"
+                       "Content-Security-Policy: trusted-types b\r\nContent-Length: 0\r\n\r\n");
+    script("tt3.test", PAGE_REPLY("Content-Security-Policy: trusted-types c\r\n"));
+    leg = way_leg(&session);
+    POLICIES("the final head's alone after two hops", "e trusted-types c|");
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 2\r\n\r\nhi");
+    leg = way_leg(&session);
+    POLICIES("a redirect shown is read", "e " TT "|");
+    fresh();
+    script("tt.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    POLICIES("a frame's redirect shown is read", "e " TT "|");
+
+    // Every way a load ends without a page lets its lists go (the sanitizer
+    // is the check), and the leg's next load starts with none.
+    fresh();
+    script("tt.test", "HTTP/1.1 204 No Content\r\nContent-Security-Policy: " TT "\r\n\r\n");
+    script("tt.test", "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\n"
+                      "Content-Security-Policy: " TT "\r\nContent-Length: 2\r\n\r\nhi");
+    script("tt.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    POLICIES("no content is no page", "not opened");
+    POLICIES("a file to save is no page", "not opened");
+    POLICIES("the leg's next load starts with none", "");
+
+    // The whole-page load, whose page asks no policy.
+    fresh();
+    script("tt.test", PAGE_REPLY("Content-Security-Policy: " TT "\r\n"));
+    leg = way_leg(&session);
+    way_page_t page;
+    memset(&page, 0, sizeof(page));
+    os64_fetch_status_t why;
+    expect("policies: the whole-page load reads the page and keeps no list",
+           way_load(&leg, "http://tt.test/", NULL, &page, &why) && page.doc != NULL, leg.status);
+    way_page_clear(&page);
+
+    // A line too long to read closes the list: one more enforced policy.
+    static char long_line[12000], value[9000];
+    memset(value, 'x', sizeof(value) - 1);
+    value[sizeof(value) - 1] = '\0';
+    snprintf(long_line, sizeof(long_line), PAGE_REPLY("Content-Security-Policy: %s\r\n"), value);
+    fresh();
+    script("tt.test", long_line);
+    leg = way_leg(&session);
+    POLICIES("a line too long to read closes the list", "e |");
+#undef POLICIES
+#undef TT
+}
+
+// THE HEAD'S PERMISSIONS (way_head_t.permissions): the head the page is made
+// from alone says whether its document hears `unload`.
+static void permission_heads(void)
+{
+    static const char kGiven[] = "Permissions-Policy: unload=(self)\r\n";
+    static const char kTaken[] = "Permissions-Policy: unload=()\r\n";
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    // `first` answers pp.test: a redirect (`to` true) with `lines`, or a
+    // page. `last` is the lines of the page the redirect leads to. A
+    // redirect with no Location is itself the page.
+    static const struct {
+        const char *name, *first, *last;
+        int kind;                   // 0 a page, 1 a redirect followed, 2 one shown
+        bool given;
+    } kRows[] = {
+        {"none", "", NULL, 0, false},
+        {"the page's own", kGiven, NULL, 0, true},
+        {"a redirect's are not the page's", kGiven, "", 1, false},
+        {"nor do they take the page's", kTaken, kGiven, 1, true},
+        {"a redirect shown is the page", kGiven, NULL, 2, true},
+    };
+    way_origin_t self;
+    way_origin_of("http://pp.test/", 0, &self);
+    for (size_t i = 0; i < 2 * sizeof(kRows) / sizeof(kRows[0]); i++) {
+        bool frame = i % 2 != 0;
+        const char *lines = kRows[i / 2].first, *last = kRows[i / 2].last;
+        char first[512], second[512], name[128];
+        if (kRows[i / 2].kind == 0)
+            snprintf(first, sizeof(first), PAGE_REPLY("%s"), lines);
+        else
+            snprintf(first, sizeof(first),
+                     "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n%s%sContent-Length: 2\r\n\r\nhi", lines,
+                     kRows[i / 2].kind == 1 ? "Location: http://pp.test/next\r\n" : "");
+        fresh();
+        script("pp.test", first);
+        if (last != NULL) {
+            snprintf(second, sizeof(second), PAGE_REPLY("%s"), last);
+            script("pp.test", second);
+        }
+        way_leg_t leg = frame ? frame_leg(&session, "http://a.test/p") : way_leg(&session);
+        way_opening_t o;
+        os64_fetch_status_t why;
+        // The second load of a leg starts with nothing heard: the words of
+        // the load before are put there by hand.
+        leg.permissions.unload.said = leg.permissions.unload.all = true;
+        leg.permissions_hop = leg.permissions;
+        bool opened = way_open(&leg, "http://pp.test/", NULL, &o, &why);
+        snprintf(name, sizeof(name), "permissions: %s, %s", kRows[i / 2].name, frame ? "a frame" : "a page");
+        expect(name, opened && way_permissions_unload(&o.head.permissions, &self, &self) == kRows[i / 2].given,
+               leg.status);
+        if (opened) {
+            way_csp_release(o.head.csp);
+            os64_fetch_close(o.fetch);
+        }
+    }
+}
+
+static void sandbox_heads(void)
+{
+    const uint32_t sa = WAY_SANDBOX_ALL & ~(WAY_SANDBOX_SCRIPTS | WAY_SANDBOX_AUTOMATIC);
+    const uint32_t sas = sa & ~WAY_SANDBOX_ORIGIN;
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    way_leg_t leg;
+    bool opened;
+
+    fresh();
+    script("sb.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    expect("sandbox: none without the header", opened_sandbox(&leg, "http://sb.test/", &opened) == 0 && opened,
+           leg.status);
+    fresh();
+    script("sb.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts\r\n"));
+    leg = way_leg(&session);
+    expect("sandbox: the final head's", opened_sandbox(&leg, "http://sb.test/", &opened) == sa, leg.status);
+    fresh();
+    script("sb.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts allow-same-origin\r\n"
+                                 "Content-Security-Policy-Report-Only: sandbox\r\n"
+                                 "Content-Security-Policy: img-src *; sandbox allow-scripts\r\n"));
+    leg = way_leg(&session);
+    expect("sandbox: every enforced line, Report-Only not", opened_sandbox(&leg, "http://sb.test/", &opened) == sa,
+           leg.status);
+
+    // A redirect's lines are not the page's, either way round.
+    fresh();
+    script("sb.test", "HTTP/1.1 302 Found\r\nLocation: http://sb2.test/\r\n"
+                      "Content-Security-Policy: sandbox\r\nContent-Length: 0\r\n\r\n");
+    script("sb2.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    expect("sandbox: a redirect followed is not read", opened_sandbox(&leg, "http://sb.test/", &opened) == 0 && opened,
+           leg.status);
+    fresh();
+    script("sb.test", "HTTP/1.1 302 Found\r\nLocation: http://sb2.test/\r\nContent-Length: 0\r\n\r\n");
+    script("sb2.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts\r\n"));
+    leg = way_leg(&session);
+    expect("sandbox: the head after a redirect", opened_sandbox(&leg, "http://sb.test/", &opened) == sa, leg.status);
+    fresh();
+    script("sb.test", "HTTP/1.1 302 Found\r\nLocation: http://sb2.test/\r\n"
+                      "Content-Security-Policy: sandbox\r\nContent-Length: 0\r\n\r\n");
+    script("sb2.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts allow-same-origin\r\n"));
+    leg = way_leg(&session);
+    expect("sandbox: the redirect's word emptied, the final's taken",
+           opened_sandbox(&leg, "http://sb.test/", &opened) == sas, leg.status);
+
+    // A redirect with no Location is the page shown, and its lines are.
+    fresh();
+    script("sb.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                      "Content-Security-Policy: sandbox allow-scripts\r\nContent-Length: 2\r\n\r\nhi");
+    leg = way_leg(&session);
+    expect("sandbox: a redirect shown is read", opened_sandbox(&leg, "http://sb.test/", &opened) == sa, leg.status);
+
+    // The next load on the same leg starts empty.
+    fresh();
+    script("sb.test", PAGE_REPLY("Content-Security-Policy: sandbox\r\n"));
+    script("sb.test", PAGE_REPLY(""));
+    leg = way_leg(&session);
+    (void)opened_sandbox(&leg, "http://sb.test/a", &opened);
+    expect("sandbox: the leg's next load starts with none",
+           opened_sandbox(&leg, "http://sb.test/b", &opened) == 0 && opened, leg.status);
+
+    // A line too long to read is the whole word.
+    static char long_csp[12000], value[9000];
+    memset(value, 'x', sizeof(value) - 1);
+    memcpy(value, "sandbox allow-scripts allow-same-origin ", 40);
+    value[sizeof(value) - 1] = '\0';
+    snprintf(long_csp, sizeof(long_csp), PAGE_REPLY("Content-Security-Policy: %s\r\n"), value);
+    fresh();
+    script("sb.test", long_csp);
+    leg = way_leg(&session);
+    expect("sandbox: a line too long to read is the whole word",
+           opened_sandbox(&leg, "http://sb.test/", &opened) == WAY_SANDBOX_ALL, leg.status);
+
+    // A frame's leg.
+    fresh();
+    script("b.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts\r\n"));
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("sandbox: a frame's head carries it", opened_sandbox(&leg, "http://b.test/f", &opened) == sa, leg.status);
+    // A frame shows a redirect with no Location as its final response, so
+    // that head's word is the frame's, and a followed redirect's is not.
+    fresh();
+    script("b.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n"
+                     "Content-Security-Policy: sandbox allow-scripts\r\nContent-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("sandbox: a frame's redirect shown is read", opened_sandbox(&leg, "http://b.test/f", &opened) == sa,
+           leg.status);
+    fresh();
+    script("b.test", "HTTP/1.1 302 Found\r\nLocation: http://b2.test/f\r\n"
+                     "Content-Security-Policy: sandbox\r\nContent-Length: 0\r\n\r\n");
+    script("b2.test", "HTTP/1.1 302 Found\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nhi");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("sandbox: a frame's redirect followed lends the one it shows nothing",
+           opened_sandbox(&leg, "http://b.test/f", &opened) == 0 && opened, leg.status);
+
+    // The cache holds the page's address, stored with no policy: the page is
+    // asked for again and the network's word is the head's.
+    fresh();
+    script("doc.test", "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: max-age=3600\r\n"
+                       "ETag: \"d1\"\r\nLast-Modified: Wed, 23 Sep 2026 20:36:58 GMT\r\nContent-Length: 2\r\n\r\nhi");
+    script("doc.test", PAGE_REPLY("Content-Security-Policy: sandbox allow-scripts\r\n"));
+    way_whole_t w;
+    bool kept = whole("http://doc.test/", &w, NULL);
+    free(w.bytes);
+    int dials = s_dials;
+    leg = way_leg(&session);
+    expect("sandbox: a page the cache holds is asked for again, the network's word taken",
+           kept && opened_sandbox(&leg, "http://doc.test/", &opened) == sa && s_dials == dials + 1, leg.status);
+    expect("sandbox: and asked with no validator, so no 304 stands in for its head",
+           strstr(s_last_request[0], "If-None-Match") == NULL &&
+               strstr(s_last_request[0], "If-Modified-Since") == NULL,
+           s_last_request[0]);
+    // A 304 the server sends anyway stands in for nothing stored: what is
+    // shown is that reply itself, its own head's word with it.
+    fresh();
+    script("doc.test", "HTTP/1.1 304 Not Modified\r\nContent-Security-Policy: sandbox allow-scripts\r\n\r\n");
+    leg = way_leg(&session);
+    expect("sandbox: a 304 to a page's load is shown as itself, its own word with it",
+           opened_sandbox(&leg, "http://doc.test/", &opened) == sa && opened, leg.status);
+}
+
+// A REPLY WITH NO CONTENT (way_leg_t.no_content): a final 204 or 205 is no
+// page, for a page's leg and a frame's, reached directly or by a redirect,
+// its body never handed over, even one a server sends after it; no save is
+// offered, `why` is OK, and the cookie it sets is kept. A frame's framing
+// is judged first, as HTML judges it. The next load of the same leg starts
+// with no mark, and way_load, a whole page's load (wend's), has nothing to
+// show and says why. A 200 after it is a page again.
+static size_t s_no_content_pieces;
+static void no_content_piece(void *ctx, const void *bytes, size_t n)
+{
+    (void)ctx;
+    (void)bytes;
+    s_no_content_pieces += n;
+}
+
+static void no_content_heads(void)
+{
+    static const os64_fetch_tap_t tap = {.piece = no_content_piece};
+    static const struct {
+        const char *name, *reply;
+        int32_t want;
+    } kHeads[] = {
+        {"a 204", "HTTP/1.1 204 No Content\r\n\r\n", 204},
+        {"a 205", "HTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\n\r\n", 205},
+        {"a 204 with a type and a body after it",
+         "HTTP/1.0 204 No Content\r\nContent-Type: text/html\r\n\r\n<p>a body after a 204</p>", 204},
+        {"a 204 that sets a cookie", "HTTP/1.1 204 No Content\r\nSet-Cookie: nc=kept; Path=/\r\n\r\n", 204},
+    };
+    way_jar_t *jar = way_jar_new();
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html", .jar = jar};
+    for (size_t i = 0; i < sizeof(kHeads) / sizeof(kHeads[0]); i++) {
+        fresh();
+        script("nc.test", kHeads[i].reply);
+        way_leg_t leg = way_leg(&session);
+        leg.tap = &tap;
+        s_no_content_pieces = 0;
+        way_opening_t o;
+        os64_fetch_status_t why = OS64_FETCH_DIAL_FAILED;
+        bool opened = way_open(&leg, "http://nc.test/n", NULL, &o, &why);
+        if (opened)
+            os64_fetch_close(o.fetch);
+        char name[160];
+        snprintf(name, sizeof(name), "no content: %s is no page, its body unread, nothing offered", kHeads[i].name);
+        expect(name, !opened && leg.no_content == kHeads[i].want && why == OS64_FETCH_OK &&
+                         s_no_content_pieces == 0 && leg.offer.url[0] == '\0' &&
+                         strstr(leg.status, "no content") != NULL, leg.status);
+    }
+    char got[256];
+    bool whole;
+    way_script_cookies(jar, "http://nc.test/", false, got, sizeof(got), &whole);
+    expect("no content: the cookie a 204 sets is kept", strcmp(got, "nc=kept") == 0, got);
+
+    // A redirect to a 204, and the next load on the same leg.
+    fresh();
+    script("nc.test", "HTTP/1.1 302 Found\r\nLocation: http://nc.test/n\r\nContent-Length: 0\r\n\r\n");
+    script("nc.test", "HTTP/1.1 204 No Content\r\n\r\n");
+    script("nc.test", "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nhi");
+    way_leg_t leg = way_leg(&session);
+    way_opening_t o;
+    os64_fetch_status_t why;
+    bool opened = way_open(&leg, "http://nc.test/r", NULL, &o, &why);
+    expect("no content: a redirect to a 204 ends at the 204", !opened && leg.no_content == 204 && why == OS64_FETCH_OK,
+           leg.status);
+    opened = way_open(&leg, "http://nc.test/p", NULL, &o, &why);
+    expect("no content: the leg's next load starts with no mark", opened && leg.no_content == 0 &&
+           o.head.status == 200, leg.status);
+    if (opened)
+        os64_fetch_close(o.fetch);
+
+    // A POST answered 204 is the same.
+    fresh();
+    script("nc.test", "HTTP/1.1 204 No Content\r\n\r\n");
+    leg = way_leg(&session);
+    os64_page_request_t request = {.method = OS64_PAGE_METHOD_POST, .body = "a=1", .body_len = 3,
+                                   .content_type = "application/x-www-form-urlencoded"};
+    opened = way_open(&leg, "http://nc.test/form", &request, &o, &why);
+    expect("no content: a POST's 204 too, with no word of saving", !opened && leg.no_content == 204 &&
+           strstr(leg.status, "POST") == NULL && leg.offer.url[0] == '\0', leg.status);
+
+    // A frame's: the 204, and a 204 refusing to be framed, which is the
+    // refusal.
+    fresh();
+    script("b.test", "HTTP/1.1 204 No Content\r\n\r\n");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("no content: a frame's 204 is allowed and no page", !frame_open(&leg, "http://b.test/f") &&
+           leg.no_content == 204 && s_frame.verdict == WAY_FRAME_ALLOWED, leg.status);
+    fresh();
+    script("b.test", "HTTP/1.1 204 No Content\r\nX-Frame-Options: DENY\r\n\r\n");
+    leg = frame_leg(&session, "http://a.test/p");
+    expect("no content: a frame's 204 that refuses framing is refused first", !frame_open(&leg, "http://b.test/f") &&
+           leg.no_content == 0 && s_frame.verdict == WAY_FRAME_XFO_DENY, leg.status);
+
+    // A whole page's load has nothing to show.
+    fresh();
+    script("nc.test", "HTTP/1.1 204 No Content\r\n\r\n");
+    leg = way_leg(&session);
+    way_page_t page;
+    memset(&page, 0, sizeof(page));
+    bool loaded = way_load(&leg, "http://nc.test/n", NULL, &page, &why);
+    expect("no content: way_load has nothing to show and says so", !loaded && page.doc == NULL &&
+           leg.no_content == 204 && strstr(leg.status, "204 No Content") != NULL, leg.status);
+    way_page_clear(&page);
+    way_jar_free(jar);
+}
+
+// THE REFERER ON THE WIRE, HOP BY HOP, and the words a load answers with:
+// a whole body's (way_whole_t.referrer_policy), kept beside its cache entry,
+// and a document's (way_head_t.referrer_policy, .referrer). The rules are
+// origin.c's own tests; this is that each fetch asks them.
+#define HOP302(to, lines) "HTTP/1.1 302 Found\r\nLocation: " to "\r\n" lines "Content-Length: 0\r\n\r\n"
+#define KEPT_FOR(lines) "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: max-age=600\r\n" lines "\r\nok"
+#define NO_WORD WAY_POLICY_UNSAID
+
+static bool referred(const char *url, way_policy_t policy, way_whole_t *w)
+{
+    way_hooks_t hooks;
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.jar = s_jar;
+    hooks.cache = s_cache;
+    snprintf(hooks.referrer, sizeof(hooks.referrer), "http://page.test/p?q#f");
+    hooks.policy = policy;
+    way_origin_t page;
+    way_origin_of("http://page.test/", 0, &page);
+    way_metadata_request(&hooks.metadata, &page, WAY_DEST_SCRIPT, WAY_MODE_NO_CORS);
+    os64_fetch_options_t opt;
+    memset(&opt, 0, sizeof(opt));
+    opt.method = OS64_FETCH_METHOD_GET;
+    bool got = way_fetch_whole(&hooks, url, &opt, 1 << 20, w);
+    free(w->bytes);
+    w->bytes = NULL;
+    return got;
+}
+
+static void referrers_on_the_wire(void)
+{
+    way_whole_t w;
+    fresh();
+    script("a.test", HOP302("http://page.test/x.js", ""));
+    script("page.test", KEPT_FOR(""));
+    expect("referrer: a page's request", referred("http://a.test/x.js", 0, &w) &&
+               has(s_last_request[0], "\r\nReferer: http://page.test/\r\n"), s_last_request[0]);
+    expect("referrer: home again under what the far hop was sent",
+           has(s_last_request[1], "\r\nReferer: http://page.test/\r\n"), s_last_request[1]);
+    expect("referrer: a reply with no word says none", w.referrer_policy == NO_WORD, NULL);
+
+    fresh();
+    script("page.test", HOP302("http://a.test/x.js", "Referrer-Policy: unsafe-url\r\n"));
+    script("a.test", HOP302("http://b.test/x.js", "Referrer-Policy: no-referrer\r\n"));
+    script("b.test", KEPT_FOR("Referrer-Policy: origin\r\n"));
+    expect("referrer: a redirect's word is the next hop's", referred("http://page.test/x.js", 0, &w) &&
+               has(s_last_request[1], "\r\nReferer: http://page.test/p?q\r\n"), s_last_request[1]);
+    expect("referrer: and the next redirect's the one after", !has(s_last_request[2], "Referer:"), s_last_request[2]);
+    expect("referrer: the reply's own word is the last head's", w.referrer_policy == WAY_POLICY_ORIGIN, NULL);
+
+    fresh();
+    script("a.test", KEPT_FOR(""));
+    expect("referrer: the request's own policy", referred("http://a.test/x.js", WAY_POLICY_NO_REFERRER, &w) &&
+               !has(s_last_request[0], "Referer:"), s_last_request[0]);
+
+    // Kept with the entry, and a 304's word is the entry's from then on.
+    fresh();
+    script("a.test", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nETag: \"1\"\r\nCache-Control: no-cache\r\n"
+                     "Referrer-Policy: origin\r\n\r\nok");
+    script("a.test", "HTTP/1.1 304 Not Modified\r\nETag: \"1\"\r\nCache-Control: no-cache\r\n\r\n");
+    script("a.test", "HTTP/1.1 304 Not Modified\r\nETag: \"1\"\r\nCache-Control: max-age=600\r\n"
+                     "Referrer-Policy: same-origin\r\n\r\n");
+    expect("referrer: a kept reply's word", referred("http://a.test/x.js", 0, &w) && w.kept, NULL);
+    expect("referrer: a 304 with none leaves it", referred("http://a.test/x.js", 0, &w) &&
+               w.served == WAY_SERVED_CONFIRMED && w.referrer_policy == WAY_POLICY_ORIGIN, NULL);
+    expect("referrer: a 304's word replaces it", referred("http://a.test/x.js", 0, &w) &&
+               w.served == WAY_SERVED_CONFIRMED && w.referrer_policy == WAY_POLICY_SAME_ORIGIN, NULL);
+    expect("referrer: and is served from disk", referred("http://a.test/x.js", 0, &w) &&
+               w.served == WAY_SERVED_KEPT && w.referrer_policy == WAY_POLICY_SAME_ORIGIN, NULL);
+
+    // A document's: its own policy, and what its script reads as the page
+    // that sent the person here.
+    static const struct { const char *name, *line, *referrer; way_policy_t policy, word; } kPages[] = {
+        {"no line", "", "http://a.test/", 0, NO_WORD},
+        {"a line", "Referrer-Policy: no-referrer\r\n", "http://a.test/", 0, WAY_POLICY_NO_REFERRER},
+        {"two lines", "Referrer-Policy: origin\r\nReferrer-Policy: unsafe-url, what\r\n", "http://a.test/p", WAY_POLICY_UNSAFE_URL,
+         WAY_POLICY_UNSAFE_URL},
+        {"asked under no-referrer", "", "", WAY_POLICY_NO_REFERRER, NO_WORD},
+    };
+    way_session_t session = {.name = "fixture", .agent = "fixture", .accept = "text/html"};
+    for (size_t i = 0; i < sizeof(kPages) / sizeof(kPages[0]); i++) {
+        static char reply[512];
+        snprintf(reply, sizeof(reply), PAGE_REPLY("%s"), kPages[i].line);
+        fresh();
+        script("rp.test", reply);
+        way_leg_t leg = way_leg(&session);
+        snprintf(leg.referrer, sizeof(leg.referrer), "http://a.test/p");
+        leg.policy = kPages[i].policy;
+        way_opening_t o;
+        os64_fetch_status_t why;
+        bool opened = way_open(&leg, "http://rp.test/", NULL, &o, &why);
+        expect(kPages[i].name, opened && o.head.referrer_policy == kPages[i].word &&
+                                   strcmp(o.head.referrer, kPages[i].referrer) == 0, opened ? o.head.referrer : leg.status);
+        if (opened) {
+            way_csp_release(o.head.csp);
+            os64_fetch_close(o.fetch);
+        }
+    }
+    // A redirect that loosens the policy goes on the wire and not to script.
+    fresh();
+    script("a.test", HOP302("http://rp.test/", "Referrer-Policy: unsafe-url\r\n"));
+    script("rp.test", PAGE_REPLY(""));
+    way_leg_t leg = way_leg(&session);
+    snprintf(leg.referrer, sizeof(leg.referrer), "http://a.test/p");
+    way_opening_t o;
+    os64_fetch_status_t why;
+    bool opened = way_open(&leg, "http://a.test/", NULL, &o, &why);
+    expect("referrer: a loosened word on the wire alone", opened && o.head.referrer_policy == NO_WORD &&
+               has(s_last_request[1], "\r\nReferer: http://a.test/p\r\n") && strcmp(o.head.referrer, "http://a.test/") == 0,
+           s_last_request[1]);
+    if (opened) {
+        way_csp_release(o.head.csp);
+        os64_fetch_close(o.fetch);
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1653,20 +2877,30 @@ int main(void)
     pieces_make_the_same_page();
     pictures_are_pages_for_a_face_that_shows_them();
     sounds_are_pages_for_a_face_that_plays_them();
+    opener_policy_heads();
     whole_without_memory();
     options_left_alone();
     validator_identity();
     restrictive_304();
     kept_bodies();
     partitioned();
+    credentials_keyed();
     varied_entries();
     redirect_restrictions();
+    same_origin_redirects();
+    worker_policies();
     field_too_long();
     who_is_asking();
     how_it_asks();
+    a_posts_origin();
     cookies_left_out();
     frames_judged();
     frames_redirects_and_guards();
+    no_content_heads();
+    sandbox_heads();
+    policy_heads();
+    permission_heads();
+    referrers_on_the_wire();
     fetch_pool_drain();
     way_cache_close(s_cache);
     way_jar_free(s_jar);

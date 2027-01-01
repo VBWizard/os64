@@ -1,0 +1,37 @@
+# What a native answers, as the engine takes it back (port/strict_native.h
+# says why): js_call_c_function and js_c_function_data_call return through
+# JS_NATIVE_ANSWER. Under OS64_JS_STRICT_NATIVE, which only the DOM host's
+# sanitized profile defines, a JS_EXCEPTION with no exception pending stops
+# the host and names the native. Without it the macro is the value itself,
+# and the include takes the place of a blank line so no line moves: the
+# engine every other build compiles is the engine without this patch,
+# byte for byte (tools/test_js_prepare.py holds that).
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -49,7 +49,7 @@
+ #ifdef OS64_JS_TARGET
+ #include "allocator.h"
+ #endif
+-
++#include "strict_native.h"
+ #define OPTIMIZE         1
+ #define SHORT_OPCODES    1
+ #if defined(__EMSCRIPTEN__)
+@@ -7182,7 +7182,7 @@
+     rt->settings_current = previous_current;
+     rt->native_caller_context = previous_caller;
+     rt->native_call_contexts = previous;
+-    return result;
++    return JS_NATIVE_ANSWER(ctx, result, s->func, s->magic);
+ }
+
+ JSValue JS_NewCFunctionData(JSContext *ctx, JSCFunctionData *func,
+@@ -20720,7 +20720,7 @@
+     rt->settings_current = previous_current;
+     rt->native_caller_context = previous_caller;
+     rt->native_call_contexts = previous;
+-    return ret_val;
++    return JS_NATIVE_ANSWER(ctx, ret_val, func.generic, p->u.cfunc.magic);
+ }
+
+ static JSValue js_call_bound_function(JSContext *ctx, JSValueConst func_obj,

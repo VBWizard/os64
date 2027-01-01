@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frames-nocontent's frame, still loading</title>
+<!-- frames-nocontent.html's frame that is still loading when it sends
+     itself to a 204: its sheet arrives late (pages_serve.py's ?delay), so
+     at its DOMContentLoaded its window's load is still owed. It logs what
+     it hears in L, and runs (kt). -->
+<p id="x">the frame's document, still loading</p>
+<script>
+window.kt = 0; setInterval(function () { kt++; }, 10);
+window.L = [];
+document.addEventListener('readystatechange', function () { L.push('rs:' + document.readyState); });
+addEventListener('load', function () { L.push('load'); });
+addEventListener('DOMContentLoaded', function () {
+    L.push('dcl');
+    location.href = 'frames-nocontent.html?status=204';
+});
+</script>
+<link rel="stylesheet" href="frames-nocontent-held.css?delay=2500">

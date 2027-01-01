@@ -11,35 +11,40 @@
  * shows, or a document of its own (implementation.c), which HTML gives no
  * browsing context. For the window's document:
  *
- *   - readyState is its readiness, moved by the host's own dispatches and
- *     nothing else (os64_dom_readiness_after): "loading" until
- *     DOMContentLoaded at the document makes it "interactive", and load at
- *     window "complete", readystatechange fired at the document just before
- *     each (d_readiness_moved). The host says where it stood when the
- *     binding was made (options.readiness);
- *   - visibilityState is "visible" and hidden false: the window shows the
- *     page, and nothing here learns of a desktop minimizing it, so
- *     visibilitychange never fires (DEBTS.md);
+ *   - readyState is its readiness, moved by the host: "loading" until it
+ *     says the parse is over (os64_dom_interactive), and "complete" when it
+ *     dispatches load at window (os64_dom_readiness_after), each with
+ *     readystatechange fired at the document, load's just before it
+ *     (d_readiness_moved); or moved to "complete" when the host says the
+ *     document aborted (os64_dom_abort), which fires nothing. The host
+ *     says where it stood when the binding was made (options.readiness);
+ *   - visibilityState and hidden are what the host last said
+ *     (os64_dom_set_hidden), "visible" and false to begin with, and the
+ *     host dispatches visibilitychange with the change: yonder does as it
+ *     leaves a page, and says nothing of a desktop minimizing its window
+ *     (DEBTS.md);
  *   - prerendering is false and wasDiscarded false: yonder neither
  *     prerenders a page nor discards one to bring back later, so
  *     prerenderingchange never fires;
  *   - referrer is the Referer the document's own request carried, as the
  *     host gives it (options.referrer), "" for none;
- *   - activeElement is the element the host says has focus in it
- *     (options.focus), else its body, else its document element, else
- *     null; hasFocus() is whether the host says the document has the
- *     system's focus. A departed window document has neither: activeElement
- *     is null and hasFocus() is false without consulting the host;
+ *   - activeElement is the binding's focused element (focus.c), else the
+ *     element the host says has focus in it (options.focus: in an
+ *     ancestor document, the iframe holding a frame's focus), else its
+ *     body, else its document element, else null; hasFocus() is whether
+ *     the host says the document has the system's focus. A departed
+ *     window document has neither: activeElement is null and hasFocus()
+ *     is false without consulting the host;
  *   - currentScript is the script element the host says is running
  *     (os64_dom_set_current_script), null between scripts;
  *   - URL and documentURI are its address, as location reads it; domain is
  *     its origin's host ("" for an opaque origin), and setting it runs
  *     HTML's checks and then changes nothing, since every window's agent
- *     cluster is origin-keyed (browsing.c's originAgentCluster). Without
- *     the public-suffix list (DEBTS), the check refuses a one-label
- *     domain, every one of which is a suffix the list names, and lets a
- *     longer public suffix (co.uk) through, which only changes whether a
- *     SecurityError is thrown;
+ *     cluster is origin-keyed (browsing.c's originAgentCluster). The check
+ *     does not ask the public-suffix list (libway's way/suffix.h; DEBTS):
+ *     it refuses a one-label domain and lets a longer public suffix
+ *     (co.uk) through, which only changes whether a SecurityError is
+ *     thrown;
  *   - compatMode is "BackCompat" in quirks mode, else "CSS1Compat";
  *     characterSet, charset and inputEncoding the encoding the parser
  *     decoded it with, by its Encoding Standard name; contentType
@@ -195,8 +200,8 @@ static bool focus_read(os64_dom_t *dom, const os64_html_node_t **focused)
 
 const os64_html_node_t *d_focused(os64_dom_t *dom)
 {
-    const os64_html_node_t *focused;
-    (void)focus_read(dom, &focused);
+    const os64_html_node_t *focused = d_delivery_active(dom) ? d_focus_now(dom) : NULL;
+    if (focused == NULL) (void)focus_read(dom, &focused);
     return focused;
 }
 
@@ -204,7 +209,7 @@ const os64_html_node_t *d_focused(os64_dom_t *dom)
  * the document, so a focused element inside a shadow tree shows as its
  * outermost host; else the document, whose answer is its body, else its
  * element, else null. A departed window document answers null; it no longer
- * queries the host. Only an active window document has anything focused. */
+ * reads the focus. Only an active window document has anything focused. */
 static JSValue active_element(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document, bool window)
 {
     const os64_html_node_t *focused = window ? d_focused(dom) : NULL;
@@ -225,17 +230,25 @@ static bool ascii_digits_and_dots(const char *text)
  * after WebIDL converts the value: a document with no browsing context, or
  * an opaque origin, is a SecurityError; so is a value that is neither the
  * origin's host nor a suffix of it at a dot (an IP address has none) that
- * could be a registrable domain, which without the public-suffix list
- * means one of more than one label. Then the document's agent cluster is
+ * could be a registrable domain, which this check takes to mean one of
+ * more than one label, without asking the public-suffix list libway
+ * carries (DEBTS). Then the document's agent cluster is
  * origin-keyed, and setting it changes nothing. */
 static JSValue domain_set(os64_dom_t *dom, JSContext *ctx, bool window, JSValueConst value)
 {
     DString given = {0};
     if (!d_string(dom, ctx, value, &given)) return JS_EXCEPTION;
+    /* A sandboxed document may not set its domain, allow-same-origin or
+     * not: no token lifts the flag. */
+    if (window && d_sandboxed(dom, WAY_SANDBOX_DOMAIN)) {
+        d_string_free(dom, &given);
+        d_sandbox_refused(dom, WAY_SANDBOX_DOMAIN, "document.domain's setter (a sandboxed document)");
+        return d_error(ctx, "SecurityError", "A sandboxed document may not set its domain");
+    }
     for (size_t i = 0; i < given.length; i++)
         if (given.data[i] >= 'A' && given.data[i] <= 'Z') given.data[i] += 'a' - 'A';
     way_origin_t origin;
-    way_origin_of(dom->url != NULL ? dom->url : "about:blank", 0, &origin);
+    d_document_origin(dom, &origin);
     bool allowed = false;
     if (window && !origin.opaque) {
         size_t host = os64_strlen(origin.host);
@@ -293,8 +306,8 @@ static JSValue document_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         static const char *const kStates[] = {"loading", "interactive", "complete"};
         return JS_NewString(ctx, kStates[window ? dom->readiness : d_made_readiness(dom, document)]);
     }
-    case P_VISIBILITY_STATE: return JS_NewString(ctx, window ? "visible" : "hidden");
-    case P_HIDDEN: return JS_NewBool(ctx, !window);
+    case P_VISIBILITY_STATE: return JS_NewString(ctx, window && !dom->hidden ? "visible" : "hidden");
+    case P_HIDDEN: return JS_NewBool(ctx, !window || dom->hidden);
     case P_REFERRER: return JS_NewString(ctx, window && dom->referrer != NULL ? dom->referrer : "");
     case P_ACTIVE_ELEMENT: return active_element(dom, ctx, document, window);
     case P_HAS_FOCUS: {
@@ -314,7 +327,7 @@ static JSValue document_member(JSContext *ctx, JSValueConst self, int argc, JSVa
         /* A document of its own has its maker's origin (DOM § 4.5), which
          * is the window's. */
         way_origin_t origin;
-        way_origin_of(dom->url != NULL ? dom->url : "about:blank", 0, &origin);
+        d_document_origin(dom, &origin);
         return JS_NewString(ctx, origin.opaque ? "" : origin.host);
     }
     case P_URL: return JS_NewString(ctx, window && dom->url != NULL ? dom->url : "about:blank");
@@ -380,12 +393,10 @@ int d_document_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         if (d_accessor(dom, ctx, prototype, kAttributes[i].name, document_member, kAttributes[i].magic,
                        kAttributes[i].writable) < 0)
             return -1;
-    if (d_method_named(dom, ctx, prototype, "hasFocus", document_member, 0, P_HAS_FOCUS) < 0 ||
-        d_method_named(dom, ctx, prototype, "clear", document_member, 0, P_CLEAR) < 0)
-        return -1;
-    return d_event_handler(dom, ctx, prototype, D_EVENT_READYSTATECHANGE) < 0 ||
-           d_event_handler(dom, ctx, prototype, D_EVENT_VISIBILITYCHANGE) < 0 ||
-           d_event_handler(dom, ctx, prototype, D_EVENT_PRERENDERINGCHANGE) < 0 ? -1 : 0;
+    /* onreadystatechange, onvisibilitychange and onprerenderingchange are
+     * event.c's, with the rest of Document's handlers. */
+    return d_method(dom, ctx, prototype, "hasFocus", document_member, 0, P_HAS_FOCUS) < 0 ||
+        d_method(dom, ctx, prototype, "clear", document_member, 0, P_CLEAR) < 0 ? -1 : 0;
 }
 
 /* document.body's setter (HTML § 3.1.4, the body element), every page's: a
@@ -419,18 +430,34 @@ JSValue d_body_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *docu
     return done < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
-/* READINESS. The rule is os64_dom_readiness_after's; the move, and the
- * readystatechange before the event that made it, are here. */
+/* READINESS. The parse's end moves it by a call of its own, since scripts
+ * run between that and DOMContentLoaded; load's dispatch moves it as it
+ * begins (os64_dom_readiness_after). The move, and its readystatechange,
+ * are here. */
 
-os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os64_html_document_t *doc,
-                                              const os64_html_node_t *node, const char *type)
+os64_dom_readiness_t os64_dom_readiness_after(os64_dom_readiness_t now, const os64_html_node_t *node,
+                                              const char *type)
 {
-    if (type == NULL) return now;
-    if (node == NULL && os64_strcmp(type, "load") == 0) return OS64_DOM_COMPLETE;
-    if (now == OS64_DOM_LOADING && doc != NULL && node == doc->document &&
-        os64_strcmp(type, "DOMContentLoaded") == 0)
-        return OS64_DOM_INTERACTIVE;
-    return now;
+    return type != NULL && node == NULL && os64_strcmp(type, "load") == 0 ? OS64_DOM_COMPLETE : now;
+}
+
+bool os64_dom_abort(os64_dom_t *dom)
+{
+    if (dom == NULL || dom->readiness == OS64_DOM_COMPLETE) return false;
+    dom->readiness = OS64_DOM_COMPLETE;
+    /* Queued as d_performance_loaded queues it: only an entry there is. */
+    dom->navigation_queued = dom->navigation_entry != NULL;
+    return true;
+}
+
+void os64_dom_leaving(os64_dom_t *dom)
+{
+    if (dom != NULL) dom->leaving = true;
+}
+
+void os64_dom_set_hidden(os64_dom_t *dom, bool hidden)
+{
+    if (dom != NULL) dom->hidden = hidden;
 }
 
 static JSValue readystatechange_event(os64_dom_t *dom, JSContext *ctx, void *arg)
@@ -439,16 +466,32 @@ static JSValue readystatechange_event(os64_dom_t *dom, JSContext *ctx, void *arg
     return d_event_new(dom, ctx, "readystatechange", false, false, true);
 }
 
-bool d_readiness_moved(os64_dom_t *dom, const os64_html_node_t *node, const char *type,
-                       os64_js_outcome_t *outcome)
+static bool readiness_to(os64_dom_t *dom, os64_dom_readiness_t next, os64_js_outcome_t *outcome)
 {
-    os64_dom_readiness_t next = os64_dom_readiness_after(dom->readiness, dom->document, node, type);
     if (next == dom->readiness) return false;
     dom->readiness = next;
     if (dom->options.modern && os64_dom_listens(dom, "readystatechange"))
         d_host_dispatch(dom, dom->document->document, NULL, "readystatechange", readystatechange_event, NULL,
                         NULL, outcome);
     return true;
+}
+
+bool d_readiness_moved(os64_dom_t *dom, const os64_html_node_t *node, const char *type,
+                       os64_js_outcome_t *outcome)
+{
+    return readiness_to(dom, os64_dom_readiness_after(dom->readiness, node, type), outcome);
+}
+
+bool os64_dom_interactive(os64_dom_t *dom, os64_js_outcome_t *outcome)
+{
+    if (outcome == NULL) return false;
+    os64_memset(outcome, 0, sizeof(*outcome));
+    if (dom == NULL || dom->readiness != OS64_DOM_LOADING) return false;
+    if (dom->closed) {
+        outcome->status = OS64_JS_FAILED_RUNTIME;
+        return false;
+    }
+    return readiness_to(dom, OS64_DOM_INTERACTIVE, outcome);
 }
 
 void os64_dom_set_current_script(os64_dom_t *dom, const os64_html_node_t *script)

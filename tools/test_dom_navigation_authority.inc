@@ -38,6 +38,23 @@ static void navigation_consume(void *opaque,const DNavigationRequest *request)
     check(d_browsing_context_discard(request->target_context,request->target_generation,&out)==OS64_JS_BUSY,
           "navigation: delivery loan excludes target replacement/discard");
 }
+/* A host that reopens `nav_doc`: prepare makes the reopen parser the
+ * open steps' emptying needs (html.h, A REOPEN), and the commit is
+ * counted. */
+static unsigned nav_reopens;
+static os64_html_document_t *nav_doc;
+static os64_html_parser_t *nav_parser;
+static os64_dom_insertion_t nav_insertion(void *opaque) { (void)opaque; return OS64_DOM_INSERTION_NONE; }
+static int64_t nav_prepare(void *opaque)
+{
+    (void)opaque;
+    os64_html_options_t options=os64_html_options_default();
+    int64_t status=OS64_HTML_NO_MEMORY;
+    nav_parser=os64_html_parser_for_reopen(nav_doc,&options,&status);
+    return nav_parser!=NULL ? OS64_HTML_OK : status;
+}
+static void nav_commit(void *opaque,const char *url,bool muted) { (void)opaque;(void)url;(void)muted;nav_reopens++; }
+static const os64_dom_reopen_t kNavReopen={nav_insertion,nav_prepare,nav_commit,NULL,NULL,NULL};
 static JSValue navigation_scoped_body(JSContext *ctx,void *opaque)
 {
     (void)opaque;
@@ -76,18 +93,40 @@ static void dom_navigation_authority_cases(void)
         check(d_navigation_policy(f.cluster,&host,&out)==OS64_JS_ADMISSION_REFUSED&&f.cluster->bytes==before,
             "navigation: policy allocation refusal preserves charge");cut_disarm(&binding_cut);
         check(d_navigation_policy(f.cluster,&host,&out)==OS64_JS_OK,"navigation: host policy installed");
+        /* The request's restrictions are the source's sandbox word, written
+         * over whatever the host's snapshot put there. */
+        f.bindings[0]->options.sandbox=WAY_SANDBOX_DOWNLOADS;
         realm_script(ce_realms[0],"B.loc.href={toString(){base.href='https://converted.test/base/';return 'next'}}",
             "navigation: conversion updates entry base before resolution");
+        f.bindings[0]->options.sandbox=0;
         check(n.seen.source==f.bindings[0]&&n.seen.entry==f.bindings[0]&&n.seen.target==f.bindings[1]&&
-              !strcmp(n.seen.url,"https://converted.test/base/next")&&n.seen.snapshot.restrictions==0x1234,
+              !strcmp(n.seen.url,"https://converted.test/base/next")&&n.seen.snapshot.restrictions==WAY_SANDBOX_DOWNLOADS,
               "navigation: source/base/target and snapshot recorded independently");
         os64_dom_navigation_t old;
-        d_navigate(f.bindings[1],OS64_DOM_NAVIGATE_URL,NULL,NULL,"https://unattributed.test/",0);
+        d_navigate(f.bindings[1],OS64_DOM_NAVIGATE_URL,"https://unattributed.test/",0);
         check(!os64_dom_take_navigation(f.bindings[1],&old),"navigation: attributed request cannot escape legacy consumer");
         check(d_navigation_dispatch(c[1],navigation_consume,&n,&out)&&n.deliveries==1,
               "navigation: admitted request dispatches once");
         check(!d_navigation_dispatch(c[1],navigation_consume,&n,&out)&&n.deliveries==1,
               "navigation: successful request is consumed");
+        /* A javascript: address may not be asked of another origin's
+         * document, by href or replace(), whatever the scheme's case: a
+         * SecurityError before the host's policy hears of it, nothing
+         * queued (Chrome 159). One of the same origin is asked as any
+         * other address is, by assign() too. */
+        unsigned js_snapshots=n.snapshots,js_authorizations=n.authorizations;
+        realm_script(ce_realms[0],"denied(()=>B.loc.href='javascript:1');denied(()=>B.loc.href='JavaScript:void 0');"
+            "denied(()=>B.loc.replace('javascript:1'))","navigation: a javascript: address across origins throws");
+        check(n.snapshots==js_snapshots&&n.authorizations==js_authorizations&&
+              !d_navigation_dispatch(c[1],navigation_consume,&n,&out),
+              "navigation: a javascript: address across origins queues nothing, the policy unasked");
+        realm_script(ce_realms[0],"C.loc.href='javascript:1'","navigation: a javascript: address of the same origin");
+        check(n.snapshots==js_snapshots+1&&d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&
+              !strcmp(n.seen.url,"javascript:1"),
+              "navigation: a same-origin javascript: address is asked and dispatched as any other");
+        realm_script(ce_realms[0],"C.loc.assign('javascript:2')","navigation: a same-origin assign to javascript:");
+        check(d_navigation_dispatch(c[2],navigation_consume,&n,&out)&&!strcmp(n.seen.url,"javascript:2"),
+              "navigation: a same-origin assign() to a javascript: address is untouched");
         check(os64_js_realm_task_begin(ce_realms[0],OS64_JS_ABI_ID,"navigation roles",&out)==OS64_JS_OK,
               "navigation: outer accounting task A");
         JSValue result=JS_UNDEFINED;
@@ -145,6 +184,25 @@ static void dom_navigation_authority_cases(void)
               "navigation: bounded slot reuse");
         check(f.cluster->bytes==charge&&d_navigation_dispatch(c[4],navigation_consume,&n,&out)&&
               !strcmp(n.seen.url,"https://destination.test/three"),"navigation: bounded last-successful request wins");
+        /* document.open() on a top-level window's own document leaves the
+         * request waiting on its context: the open steps stop a child's
+         * navigation, and a top-level window's goes on, as in Chrome 159
+         * (window.c open_steps; chrome_f315.txt topopen). yonder's root
+         * refuses open() after its parse (DEBTS.md), so this is the case
+         * that holds the rule. */
+        nav_doc=f.bindings[3]->document;
+        f.bindings[3]->options.reopen=&kNavReopen;
+        realm_script(ce_realms[0],"D.loc.href='https://destination.test/before-open'",
+              "navigation: a request waits on a top-level window's context");
+        realm_script(ce_realms[3],"document.open();assert(!document.documentElement)",
+              "navigation: the top-level window reopens its own document");
+        f.bindings[3]->options.reopen=NULL;
+        if(nav_parser!=NULL)(void)os64_html_parser_abandon(nav_parser);
+        nav_parser=NULL;
+        check(nav_reopens==1&&d_navigation_dispatch(c[3],navigation_consume,&n,&out)&&
+              !strcmp(n.seen.url,"https://destination.test/before-open"),
+              "navigation: document.open() leaves the request waiting on a top-level window's context");
+        nav_reopens=0;
         ce_close(&f);
     }
     for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++)

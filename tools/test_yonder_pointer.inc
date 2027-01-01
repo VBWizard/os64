@@ -12,10 +12,10 @@ static void pointer_move(int x, int y, unsigned buttons)
 {
     pointer_window(OS64_GUI_EVENT_MOUSE_MOVE,x,y,0,buttons);
 }
-/* An iframe's click: a stand-in (a box with no Page: frames off, or an
- * iframe refused a Page, a sandboxed one) opens its source after the DOM
- * click, a script's navigation and a cancel or removal taking precedence;
- * with frames on, a framed iframe (a box with a Page, laid out or not,
+/* An iframe's click, sandboxed or not: a stand-in (a box with no Page:
+ * frames off) opens its source after the DOM click, a script's navigation
+ * and a cancel or removal taking precedence; with frames on, a framed
+ * iframe (a box with a Page, laid out or not,
  * loading or not) is in no link, and its click opens nothing but what the
  * parent's script asks. */
 static void pointer_frame_cases(void)
@@ -34,9 +34,9 @@ static void pointer_frame_cases(void)
             "document.getElementById('out').textContent=String(++n);%s};</script>",sandboxed ? " sandbox" : "",handlers[i]);
         loop_page(html);
         check(loop_settle() && g.page.tree!=NULL,"pointer frame: fixture arrives");
-        bool framed=s_frames_switch && !sandboxed;
+        bool framed=s_frames_switch;
         check(framed ? g.page.first_child!=NULL : g.page.first_child==NULL,
-              "pointer frame: an iframe has a Page with frames on unless it is sandboxed");
+              "pointer frame: an iframe has a Page with frames on, a sandboxed one included");
         input_click_at("f");
         check(probe_text_is("out","1"),"pointer frame: exactly one DOM click");
         if(framed && i!=4) {
@@ -66,7 +66,7 @@ static void pointer_frame_cases(void)
         loop_page(sandboxed ? "<iframe id=f sandbox src=#destination></iframe><p id=destination>here</p>"
                             : "<iframe id=f src=#destination></iframe><p id=destination>here</p>");
         check(loop_settle() && g.page.tree!=NULL,"pointer frame: same-document source arrives");
-        bool framed=s_frames_switch && !sandboxed;
+        bool framed=s_frames_switch;
         input_click_at("f");
         if(framed)
             check(!g.stream.active && strstr(g.page.way.url,"#destination")==NULL && scripts_live(),
@@ -121,9 +121,9 @@ static void pointer_disabled_fieldsets(void)
 }
 static void pointer_link_policy(void)
 {
-    /* Mode 3 is an iframe, mode 4 a sandboxed one, which is a stand-in in
-     * both modes: with frames on, mode 3 is a frame and opens nothing,
-     * and mode 4 keeps the stand-in's downgrade judged. */
+    /* Mode 3 is an iframe, mode 4 a sandboxed one: with frames off each
+     * is a stand-in whose downgrade is judged, and with frames on each is
+     * a frame and opens nothing. */
     for (int mode=0;mode<5;mode++) {
         loop_asked=loop_final="https://fixture.test/page";
         loop_encrypted=true;
@@ -138,7 +138,7 @@ static void pointer_link_policy(void)
         check(loop_settle() && g.page.tree!=NULL,"pointer: encrypted link fixture arrives");
         if(mode==1) { now_ms+=200;script_turn(); }
         if(mode!=1) input_click_at("link");
-        if(mode==3 && s_frames_switch) {
+        if(mode>=3 && s_frames_switch) {
             check(g.page.first_child!=NULL && g.asker!=ASK_REQUEST && !g.stream.active,
                   "pointer: a framed iframe's click asks nothing and opens nothing, frames on");
         } else if(mode==1 || mode==2) {
@@ -162,8 +162,9 @@ static void pointer_chrome_motion(void)
 {
     for (int capture=0;capture<2;capture++) {
         char html[1000];snprintf(html,sizeof(html),"<!doctype html><style>body{margin:0}#pad{width:100px;height:80px}</style>"
-            "<div id=pad></div><p id=out></p><script>var p=document.getElementById('pad'),log=[];"
-            "function note(e){log.push(e.type+':'+(e.target.id||'window'));"
+            "<div id=pad></div><p id=out></p><p id=left>-</p><script>var p=document.getElementById('pad'),log=[];"
+            "document.documentElement.onpointerleave=()=>document.getElementById('left').textContent='left';"
+            "function note(e){log.push(e.type+':'+(e.target===window?'window':e.target.id||e.target.nodeName));"
             "document.getElementById('out').textContent=log.join('|')}"
             "window.onpointermove=window.onmousemove=note;"
             "p.onpointerout=p.onpointerleave=p.onmouseout=p.onmouseleave=note;"
@@ -176,6 +177,9 @@ static void pointer_chrome_motion(void)
         pointer_move(40,610,0);
         check(probe_text_is("out","pointermove:pad|mousemove:pad|pointerout:pad|pointerleave:pad|mouseout:pad|mouseleave:pad"),
               "pointer: idle chrome motion emits viewport exit boundaries without window move events");
+        /* Leaving the view leaves <html> too (kit frames-f3/click
+         * CLICK2_STATE.md § B2): the sample from outside hits nothing. */
+        check(probe_text_is("left","left"),"pointer: idle motion past the view's edge leaves <html>");
         pointer_move(10,10,0);
         check(strstr(probe_text_of("out"),"mouseleave:pad|pointermove:pad|mousemove:pad")!=NULL,
               "pointer: viewport reentry resumes movement");
@@ -184,14 +188,245 @@ static void pointer_chrome_motion(void)
         pointer_move(40,-10,1);
         check(strstr(probe_text_of("out"),capture ?
               "pointermove:pad|mousemove:pad|pointermove:pad|mousemove:pad" :
-              "pointermove:window|mousemove:window|pointermove:window|mousemove:window")!=NULL,
-              "pointer: active captured and uncaptured drags retain outside movement");
+              "pointermove:HTML|mousemove:HTML|pointermove:HTML|mousemove:HTML")!=NULL,
+              "pointer: active captured and uncaptured drags retain outside movement, an uncaptured one at <html>");
         pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,40,-10,0,0);
+        probe_drop();
+    }
+}
+/* ONE INPUT, ONE STAMP (CLOCKS.md § 4): every DOM event a person's press
+ * makes carries the instant yonder took it, so the pointer's, the mouse's
+ * and the click's timeStamps agree, while what the input causes (a field's
+ * `input`) is stamped when it is made. The clock moves a millisecond at
+ * every read, so a second read would show. */
+static void pointer_clock_cases(void)
+{
+    probe_page("<!doctype html><style>body{margin:0}#pad{width:100px;height:80px}</style>"
+        "<div id=pad></div><input id=t><p id=out>-</p><script>var pad=document.getElementById('pad'),s={};"
+        "for(let type of ['pointerdown','mousedown','pointerup','mouseup','click'])"
+        "pad.addEventListener(type,e=>{s[type]=e.timeStamp;verdict()});"
+        "var t=document.getElementById('t');for(let type of ['keydown','keypress','input'])"
+        "t.addEventListener(type,e=>{s[type]=e.timeStamp;verdict()});"
+        "function verdict(){document.getElementById('out').textContent="
+        "s.pointerdown===s.mousedown&&s.pointerup===s.mouseup&&s.mouseup===s.click&&s.pointerdown<s.pointerup"
+        "&&s.keydown===s.keypress&&s.input>s.keydown&&s.pointerdown>0&&s.pointerdown<=performance.now()"
+        "?'one stamp':JSON.stringify(s)}</script>",true);
+    check(script_turn(),"pointer clock: page initializes");
+    now_step=1;
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN,10,10,0,1);
+    inputs_run();
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,10,10,0,0);
+    inputs_run();
+    os64_ui_set_focus(&g.ui,probe_field("t")->w);
+    os64_gui_event_t key={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii='a'}};
+    window_event(NULL,&key);
+    inputs_run();
+    now_step=0;
+    check(probe_text_is("out","one stamp"),"pointer clock: one input's events share its stamp; what it causes is later");
+    if(!probe_text_is("out","one stamp")) fprintf(stderr,"pointer clock: %s\n",probe_text_of("out"));
+    probe_drop();
+}
+/* A script run on the page by a javascript: address and a turn: the cases
+ * have no frames, and this file is built by hosts without the frames
+ * helpers. */
+static void pointer_page_js(const char *code)
+{
+    char address[1024];
+    snprintf(address,sizeof(address),"javascript:void(function(){%s}())",code);
+    if (yonder_scripts_address(g.page.scripts,address,NULL)) (void)script_turn();
+}
+/* ONE INPUT, ONE STAMP with Modern Web off (CLOCKS.md § 4): a mouse's
+ * events are yonder's own input queue's, and a release's mouseup and click
+ * still share its instant. What moves under a resting pointer is no input
+ * of the person's and is stamped as it is made: a scroll made outside any
+ * window event, as a script's is, never with the instant of the input
+ * before it, and the pointer entering the
+ * window (the window's news), whose mouseout and mouseover are made one
+ * after the other. What an input causes is stamped as it is made too: a
+ * field's focus, which a Tab gives it, comes after the Tab's keydown. The
+ * clock moves a millisecond at every read. */
+static void pointer_clock_classic_cases(void)
+{
+    bool was_off=probe_modern_off;
+    probe_modern_off=true;
+    probe_page("<!doctype html><style>body{margin:0}div{height:300px}</style>"
+        "<div id=a></div><div id=b></div><div id=c></div><div style=height:2000px></div><p id=out>-</p>"
+        "<script>var s={};for(let id of ['a','b','c'])for(let type of ['mousedown','mouseup','click','mouseover','mouseout'])"
+        "document.getElementById(id).addEventListener(type,e=>{s[type+':'+id]=e.timeStamp});</script>",true);
+    check(script_turn(),"pointer clock classic: page initializes");
+    now_step=1;
+    pointer_move(10,10,0);
+    inputs_run();
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN,10,10,0,1);
+    inputs_run();
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,10,10,0,0);
+    inputs_run();
+    /* The pointer rests at 10,10: a scroll made outside any window event,
+     * as a script's is, puts b under it. */
+    scroll_to(0,300);
+    inputs_run();
+    /* The window's news: the pointer is over its content at 10,310, c. */
+    os64_gui_event_t entered={.type=OS64_GUI_EVENT_POINTER_STATE,.pointer={.x=10,.y=310,.inside=1}};
+    window_event(NULL,&entered);
+    inputs_run();
+    now_step=0;
+    pointer_page_js("document.getElementById('out').textContent="
+        "s['mouseup:a']===s['click:a']&&s['mousedown:a']<s['mouseup:a']"
+        "&&s['mouseover:b']>s['click:a']&&s['mouseout:b']<s['mouseover:c']?'stamped':JSON.stringify(s);");
+    check(probe_text_is("out","stamped"),
+          "pointer clock classic: a release's events share its stamp; a scroll's and the window's news are stamped as made");
+    if(!probe_text_is("out","stamped")) fprintf(stderr,"pointer clock classic: %s\n",probe_text_of("out"));
+    probe_drop();
+    /* What a key causes is stamped when it is made: the focus a Tab gives
+     * a field comes after the Tab's keydown. */
+    probe_page("<!doctype html><input id=f><p id=out>-</p>"
+        "<script>var s={};document.addEventListener('keydown',e=>{s.keydown=e.timeStamp});"
+        "document.getElementById('f').addEventListener('focus',e=>{s.focus=e.timeStamp});</script>",true);
+    check(script_turn(),"pointer clock classic: the field's page initializes");
+    os64_ui_set_focus(&g.ui,&g.view);
+    inputs_run();
+    g.running=true;
+    now_step=1;
+    os64_gui_event_t tab={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii='\t'}};
+    window_event(NULL,&tab);
+    inputs_run();
+    now_step=0;
+    pointer_page_js("document.getElementById('out').textContent="
+        "s.keydown>0&&s.focus>s.keydown?'stamped':JSON.stringify(s);");
+    check(probe_text_is("out","stamped"),"pointer clock classic: what a key causes is stamped as it is made");
+    if(!probe_text_is("out","stamped")) fprintf(stderr,"pointer clock classic: %s\n",probe_text_of("out"));
+    probe_drop();
+    probe_modern_off=was_off;
+}
+/* CLICK-1 (kit frames-f3/click DESIGN_STATE.md § C1.B and condition 2): a
+ * pointer over none of a page's elements is heard at <html>, never the
+ * window, and a press there still lets the focus go (FOCUS.md m10); a
+ * Space's click on a checkbox counts no click (T4: detail 0, pointerId -1,
+ * pointerType ""), as Chrome 159's does, and a mouse's click on it one. */
+static void pointer_chrome_targets(void)
+{
+    probe_page("<!doctype html><style>body{margin:0;height:100px}</style><input id=t><input id=c type=checkbox>"
+        "<p id=out>-</p><script>var log=[];function note(e){log.push(e.type+':'+"
+        "(e.target===window?'window':e.target.id||e.target.nodeName));document.getElementById('out').textContent=log.join('|')}"
+        "for(let t of ['pointermove','mousemove','pointerdown','mousedown','click'])addEventListener(t,note);"
+        "document.getElementById('c').addEventListener('click',e=>{log.push('box '+e.detail+' '+e.pointerId+' \"'+"
+        "e.pointerType+'\" '+e.isTrusted);document.getElementById('out').textContent=log.join('|')});"
+        "document.getElementById('t').focus();</script>",true);
+    check(script_turn(),"pointer targets: page initializes");
+    pointer_move(400,300,0);
+    check(probe_text_is("out","pointermove:HTML|mousemove:HTML"),"pointer targets: a move over no element is heard at <html>");
+    if(!probe_text_is("out","pointermove:HTML|mousemove:HTML")) fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
+    pointer_page_js("log=[];");
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN,400,300,0,1);
+    inputs_run();
+    pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,400,300,0,0);
+    inputs_run();
+    pointer_page_js("document.getElementById('out').textContent=log.join('|')+' '+"
+        "(document.activeElement===document.body?'body':document.activeElement.id);");
+    check(probe_text_is("out","pointerdown:HTML|mousedown:HTML|click:HTML body"),
+          "pointer targets: a press over no element is heard at <html> and lets the focus go");
+    if(!probe_text_is("out","pointerdown:HTML|mousedown:HTML|click:HTML body"))
+        fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
+    pointer_page_js("log=[];document.getElementById('c').focus();");
+    os64_ui_set_focus(&g.ui,probe_field("c")->w);
+    os64_gui_event_t space={.type=OS64_GUI_EVENT_KEY_DOWN,.key={.ascii=' '}};
+    window_event(NULL,&space);
+    os64_gui_event_t up={.type=OS64_GUI_EVENT_KEY_UP,.key={.ascii=' '}};
+    window_event(NULL,&up);
+    inputs_run();
+    check(strstr(probe_text_of("out"),"box 0 -1 \"\" true")!=NULL,"pointer targets: a Space's click counts no click");
+    if(strstr(probe_text_of("out"),"box 0 -1 \"\" true")==NULL) fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
+    /* The person's click on the same box with the mouse counts one click. */
+    pointer_page_js("log=[];");
+    ui_click_on("c");
+    inputs_run();
+    const char *box=strstr(probe_text_of("out"),"box ");
+    bool one=box!=NULL && strncmp(box,"box 1 ",6)==0 && strstr(box+4,"box ")==NULL;
+    check(one,"pointer targets: a mouse's click on a box counts one click");
+    if(!one) fprintf(stderr,"pointer targets: %s\n",probe_text_of("out"));
+    probe_drop();
+}
+/* A page that changes under a still pointer (kit frames-f3/click
+ * CLICK2_STATE.md §§ B8 to B10, Chrome 159's c2 capture, phases insert,
+ * anim and scroll): the re-hit a frame later sends the boundary events,
+ * with no sample between. */
+static void pointer_still_cases(void)
+{
+    static const struct { const char *change, *log, *name; } kCases[] = {
+        {"var d=document.createElement('div');d.id='new';d.className='box';area.appendChild(d)",
+         "over:area|out:area|over:new", "pointer: an element inserted under a still pointer is entered (B8)"},
+        {"area.style.transform='translateX(300px)'",
+         "over:area|out:area|over:body", "pointer: a box a transform moves from under the pointer is left (B9)"},
+        {"scrollTo(0,300)",
+         "over:area|out:area|over:low", "pointer: a scroll under a still pointer moves it to what is under it (B10)"},
+    };
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        char html[1400];
+        snprintf(html, sizeof(html), "<!doctype html><style>body{margin:0;height:3000px}"
+            ".box,#area{position:absolute;left:0;top:0;width:200px;height:100px}"
+            "#low{position:absolute;left:0;top:300px;width:200px;height:100px}</style>"
+            "<div id=area></div><div id=low></div><p id=out style='position:absolute;top:2000px'>-</p>"
+            "<script>var area=document.getElementById('area'),log=[];"
+            "for(const t of ['mouseover','mouseout'])document.addEventListener(t,e=>{"
+            "log.push(t.slice(5)+':'+(e.target.id||e.target.localName));"
+            "document.getElementById('out').textContent=log.join('|')});"
+            "setTimeout(()=>{%s},100);</script>", kCases[i].change);
+        probe_page(html, true);
+        script_turn(); pointer_move(10, 10, 0);
+        now_ms += 200;
+        for (int k = 0; k < 6; k++) { host_frame(); script_turn(); frame_close(); now_ms += 20; }
+        if (!probe_text_is("out", kCases[i].log)) fprintf(stderr, "%s: %s\n", kCases[i].name, probe_text_of("out"));
+        check(probe_text_is("out", kCases[i].log), kCases[i].name);
+        probe_drop();
+    }
+}
+/* A press on a disabled control (CLICK2_STATE.md § B13): its pointer
+ * events and no mouse press, release or click, and the focused element
+ * let go, nothing focused in its place. */
+static void pointer_disabled_press(void)
+{
+    /* The button disabled by its own attribute, by its fieldset (the
+     * c2 run's kind-dk4b), and a span inside a disabled button: each press
+     * is pointer events alone, and lets the focused field go. */
+    static const struct { const char *markup, *hit; } kinds[] = {
+        {"<button id=d disabled>d</button>", "d"},
+        {"<fieldset disabled style='margin:0;padding:0;border:0'><button id=d>d</button></fieldset>", "d"},
+        {"<button id=d disabled><span id=s style='display:block;width:100px;height:30px'>s</span></button>", "s"},
+    };
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+        char html[1400], want[96];
+        snprintf(html, sizeof(html),
+            "<!doctype html><style>body{margin:0}#t,#d{position:absolute;left:0;width:100px;height:30px}"
+            "#t{top:0}#d{top:100px;padding:0}</style><input id=t>%s"
+            "<p id=out style='position:absolute;top:300px'>-</p><script>var log=[];"
+            "function note(s){log.push(s);document.getElementById('out').textContent=log.join('|')}"
+            "for(const t of ['pointerdown','mousedown','pointerup','mouseup','click'])"
+            "document.addEventListener(t,e=>note(t+':'+e.target.id));"
+            "document.getElementById('t').onblur=()=>note('blur:t');</script>", kinds[k].markup);
+        snprintf(want, sizeof(want), "pointerdown:%s|blur:t|pointerup:%s|active:body", kinds[k].hit, kinds[k].hit);
+        probe_page(html, true);
+        script_turn();
+        pointer_page_js("document.getElementById('t').focus()");
+        inputs_run();
+        pointer_move(10, 110, 0);
+        pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_DOWN, 10, 110, 0, 1);
+        pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP, 10, 110, 0, 0);
+        inputs_run();
+        pointer_page_js("note('active:'+(document.activeElement&&document.activeElement.localName))");
+        if (!probe_text_is("out", want))
+            fprintf(stderr, "pointer: disabled press %zu: %s\n", k, probe_text_of("out"));
+        check(probe_text_is("out", want),
+              "pointer: a disabled control's press is no mouse press, and lets the focused field go (B13)");
         probe_drop();
     }
 }
 static void pointer_window_cases(void)
 {
+    pointer_still_cases();
+    pointer_disabled_press();
+    pointer_chrome_targets();
+    pointer_clock_cases();
+    pointer_clock_classic_cases();
     pointer_link_policy();
     pointer_chrome_motion();
     pointer_disabled_fieldsets();
@@ -279,7 +514,7 @@ static void pointer_window_cases(void)
     probe_drop();
 
     probe_page("<!doctype html><style>body{margin:0}a{display:block;width:100px;height:80px}</style>"
-        "<a id=a href=/before>menu</a><p id=out>-</p><script>var a=document.getElementById('a'),log=[];"
+        "<a id=a rel=noreferrer href=/before>menu</a><p id=out>-</p><script>var a=document.getElementById('a'),log=[];"
         "a.onpointerdown=e=>{e.preventDefault();a.setPointerCapture(e.pointerId);a.href='/after';"
         "log.push('down');document.getElementById('out').textContent=log.join()};"
         "a.onpointercancel=e=>{log.push('cancel');document.getElementById('out').textContent=log.join()};"
@@ -293,6 +528,8 @@ static void pointer_window_cases(void)
           "pointer: eligible right press delivers down and cancel before opening the native menu");
     check(strstr(g.context_link,"/before")!=NULL,
           "pointer: menu address is captured before the press listener rewrites the link");
+    check(g.context_link_word==WAY_POLICY_NO_REFERRER && g.context_picture_word==WAY_POLICY_UNSAID,
+          "pointer: the menu keeps the referrer policy its link says, for a Save of it");
     pointer_window(OS64_GUI_EVENT_MOUSE_BUTTON_UP,10,10,OS64_GUI_MOUSE_RIGHT,0);
     check(probe_text_is("out","down,cancel"),"pointer: menu release tail cannot emit auxclick");
     g.menus=NULL;

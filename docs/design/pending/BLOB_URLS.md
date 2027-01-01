@@ -29,7 +29,8 @@ What the 69 do with the address, from the 250 bytes either side of each
 call (a host counts once for each it does): give it to a `.src` (24 — a
 picture, a sound, a script), a `Worker` (15, which waits for W1), a
 download link (15), an `.href` (13), `fetch` or `XMLHttpRequest` (13),
-media objects (12 — `MediaSource`, which yonder does not have), CSS
+media objects (12 — `MediaSource`, which yonder had none of at this
+slice and has since MSE_DOM.md's), CSS
 `url()` (5), `import()` (4).
 
 **The game that started it**, measured: its archive unpacks to 56 MiB in
@@ -41,7 +42,8 @@ and backgrounds drawn.
 
 **Out of this design**, each a DEBTS row written with the code: workers
 (W1, where 15 of the 69 go next); `createObjectURL(MediaSource)` (a
-TypeError here, as in a browser without MSE); opening a blob URL as a page
+TypeError in this slice, as in a browser without MSE; since MS.3.1 it
+names the MediaSource in `mse.c`'s registry, MSE_DOM.md); opening a blob URL as a page
 (`<a href=blob:>` followed without `download`, `window.open(url)`,
 `location = url`: refused by name, decision 8); a ranged blob fetch; a
 second window of the same origin fetching the first one's blob URLs
@@ -51,8 +53,10 @@ task (decision 3); and `FileReaderSync` (a worker's).
 ## 1. Decisions
 
 1. **One store per page, owned by libdom, handed out to yonder's doors.**
-   `os64_dom_blob_store_t` is made by yonder with the Page (the same life
-   as the page's binding) and given to the binding in its options. It is
+   `os64_dom_blob_store_t` is made by yonder with the page's root scripts
+   host and given in its options to every binding of the page's tree of
+   frames and to every worker, and it is freed with its last holder (§ 6).
+   It is
    a map from the URL's text to an entry: the Blob's bytes, **copied** out
    of the engine, and its type. It has a lock and its entries are
    refcounted with atomics, because the readers that hold an entry run on
@@ -63,12 +67,14 @@ task (decision 3); and `FileReaderSync` (a worker's).
    memory once per URL made (decision 6 bounds it); the doors make no
    further copy (decision 8).
 
-2. **The URL is `blob:<origin>/<uuid>`.** The origin is the page's,
-   serialized (`blob:https://example.com/…`), or `null` for an opaque one
+2. **The URL is `blob:<origin>/<uuid>`.** The origin is the naming
+   document's (§ 6), serialized (`blob:https://example.com/…`), or `null`
+   for an opaque one
    (a `file:` page, a sandboxed document): `blob:null/<uuid>`. The uuid is
    `crypto.c`'s `randomUUID` over the host's entropy. `createObjectURL`
-   takes a `Blob` or `File`; anything else is a TypeError (a
-   `MediaSource` included). A Blob of any size is accepted, within
+   takes a `Blob` or `File`; anything else is a TypeError (but a
+   `MediaSource`, which `mse.c` names in its own registry since
+   MS.3.1). A Blob of any size is accepted, within
    decision 6.
 
 3. **A blob URL is taken where the standard parses it.** The URL Standard
@@ -77,8 +83,8 @@ task (decision 3); and `FileReaderSync` (a worker's).
    `revokeObjectURL(url)` must still work (WPT's `FileAPI/url/` tests the
    first two; the third is the hand-rolled download,
    `a.href = url; a.click(); URL.revokeObjectURL(url)`). The take is
-   `os64_dom_blob_url_take(store, url)`: a held entry (a reference taken)
-   or NULL. Who takes, and when, is per door, in decision 8's "taken at"
+   `os64_dom_blob_url_take(store, url, as, answer)`: a held entry (a
+   reference taken) or NULL, taken as the origin `as` (decision 4). Who takes, and when, is per door, in decision 8's "taken at"
    column; the rule written beside `request_job` and in libdom's fetch
    and navigation is **"a blob URL is taken where the standard parses
    it"**. Where libdom parses (the `Request` constructor and `fetch()`,
@@ -94,15 +100,17 @@ task (decision 3); and `FileReaderSync` (a worker's).
    to the pool, the run answers from it, the release drops the reference.
    A request made from a blob URL with no entry is a network error.
 
-4. **A blob URL resolves only in its own page's store.** An entry is
-   found only in the store of the page that made it, so a hit is always
-   same origin, and the origin comparison the standard makes is true by
-   construction. That is exact while yonder has no frames and no workers.
-   Two differences from other browsers follow, each booked: a same-origin
-   frame, which must see its parent's entries (IFRAME.md's design decides
-   whether a frame shares its top page's store); and a second yonder
-   window of the same origin, which in other browsers can fetch the first
-   window's blob URL while that document lives, and here misses.
+4. **A blob URL resolves only in its own page's store, and only for its
+   own origin.** One store serves a page's whole tree of frames and its
+   workers, so the store cannot answer for the origin: an entry carries
+   the origin it was named as, and every take and every revoke is made AS
+   an origin and finds only an entry of the same one (`way_origin_same`:
+   an opaque origin is found only by its own identity), as the standard's
+   resolve and revoke compare them. § 6 is the rule as built, each door
+   and the origin it asks as. One difference from other browsers is
+   booked: a second yonder window of the same origin, which in other
+   browsers can fetch the first window's blob URL while that document
+   lives, and here misses.
 
 5. **The answer is the standard's scheme fetch for `blob`.** A `GET` only
    (anything else is a network error), status 200 `OK`, `Content-Type` the
@@ -132,8 +140,9 @@ so that it can move (Chris, 2026-11-17).
 7. **Revocation removes the name, not the bytes.** `revokeObjectURL(url)`
    removes the map's entry when the URL is in the store (a URL of another
    origin, or none, is ignored without a word, as the standard says); a
-   request already holding the entry still answers from it. When the page
-   goes, the store is freed and every entry with it, except those held by
+   request already holding the entry still answers from it. A window's end
+   revokes every entry it named (§ 6's owner rule). When the page goes,
+   the store is freed and every entry with it, except those held by
    requests still in flight, which free themselves on release.
 
 8. **Every door that fetches a URL a page names takes a blob URL.** Each
@@ -141,7 +150,8 @@ so that it can move (Chris, 2026-11-17).
    libdom's) at the "taken at" moment, carry it, answer from it in the
    run. The entry's bytes never change, so a door that reads its input
    whole reads them **in place**: a picture's decode input, a classic
-   script's source and a download's write are views of the held bytes,
+   script's source, a frame's document and a download's write are views
+   of the held bytes,
    and a font's face is made from them as a fetched face is from its
    body. A door whose consumer takes a fetched BODY (fetch,
    XMLHttpRequest, modules, sheets, media's loader) is answered by the
@@ -162,8 +172,9 @@ so that it can move (Chris, 2026-11-17).
    | Style sheets: `<link rel=stylesheet>`, `@import` | the sheet's fetch (later: **booked**) | `sheet_fetch` → `sheet.c` | the sheet; a `rel=preload` of one is not sent, its sheet takes its own entry |
    | Web fonts: `@font-face src: url(blob:)` | first use of the face (later: **booked**) | `webfonts_feed` → `webfont.c` | the face's bytes |
    | Media: `<audio src>`, its `<source>`s, a `<video>`'s sound | the resource selection's turn, after a stable state (the standard's moment too) | `media.c` (`yonder_fetch_media_run`) | the sound, its byte window the whole body |
-   | A link followed without `download`, `window.open(url)`, `location = url` | — | — | **refused by name** (`opening a blob: URL as a page is not supported`), booked |
-   | `<iframe src>` | — | frames do not load (IFRAME.md) | not applicable |
+   | A link followed without `download`, `window.open(url)`, a page's own `location = url` | — | — | **refused by name** (`opening a blob: URL as a page is not supported`), booked |
+   | `<iframe src>`: set on a connected iframe, or an iframe connected with it, by any verb or written markup | inside the call (libdom's `d_frame_act`, the binding's frame rows) | `frame_navigate_to` → `frame_memory_take` (`os64_dom_frame_blob_take`) | the frame's document, read in place (IFRAME.md § data: and blob: frames) |
+   | A frame's `location = url`, by its parent, itself or a same-origin frame | inside the call (libdom's frame navigation request) | `frames_navigation_perform` → `frame_navigate_to` | the frame's document, as above |
    | `<track src>`, `<link rel=icon>`, `cursor: url()`, `<embed>`, `<object>`, SVG `<image href>`, an external SVG `<use href>` | — | yonder fetches none of these today | not applicable; each gains the take the day it fetches |
 
 9. **Nothing central lets a blob URL reach the network.** Below every door
@@ -272,3 +283,78 @@ posted-message queue with its source named (decision 10); the bytes are
 copied now, read in place at the doors (decisions 1 and 8); and the rule
 is written as "a blob URL is taken where the standard parses it"
 (decision 3).
+
+## 6. Whose an entry is (as built in F3.16a)
+
+One store serves a page's whole tree of frames and its dedicated workers:
+the root host makes it, every frame's binding and every worker is handed
+it, and it is freed with the last holder. So an entry carries two facts
+of its maker, set when it is named and never changed: the **origin** it
+was named as and its **owner**, the window that named it.
+
+**The origin a document names and takes as** is
+`os64_dom_blob_origin(dom)`: its document's origin, except an opaque one
+with no identity (way_origin_of's, as a standalone binding of a `file:` or
+`data:` address has), which is given a host token of its own the first
+time it is asked (`os64_dom_host_opaque_origin`, frames.h), kept in the
+binding with its `file:` mark. A page whose response's
+Content-Security-Policy refuses it an origin (IFRAME.md § Sandbox) has
+one opaque identity everywhere: a host token minted when its word arrives
+(`stream_take_word`), held by its Page (`Page.sandbox_origin`), asked as by
+its requests before its binding is made (`yonder_scripts_requester`,
+`request_origin`, `page_origin`) and given to its binding
+(`frames_origin`, `yonder_scripts_options_t.sandbox_origin`). Its requests
+still say `Origin: null` and no Referer; its URLs are `blob:null/<uuid>`
+and are found by it alone.
+
+**A take** compares the entry's origin with the taker's under the store's
+lock: one `way_origin_same` (for a tuple two string compares and a port,
+for an opaque one an id), nothing allocated. A miss says whether no entry
+was there or one of another origin was (`os64_dom_blob_answer_t`). Each
+entry's block grows by its origin, its owner and the link a window's
+revoke lists it on to release it past the lock: 304 bytes.
+
+| Door (a take) | Function | Asks as | Proved by |
+|---|---|---|---|
+| `Request` constructor, `fetch()` | `request_init` (libdom fetch.c) | the binding's blob origin (`d_blob_url_take`) | DOM host "blob: another origin's fetch of a's URL takes nothing", "blob: the opaque binding's fetch finds its own URL"; scripted host "workers blob: a worker and its page find each other's URL" |
+| `XMLHttpRequest.open()` | `xhr_open` (xhr.c) | the binding's blob origin (`d_blob_url_take`) | DOM host "blob: xhr.open() took it before send()"; its origin is `d_blob_url_take`'s, fetch's row |
+| a link followed, `location` assigned | `d_navigate` (window.c) | the binding's blob origin (`d_blob_url_take`) | DOM host "blob: an assigned URL's ask holds its entry", "blob: the followed link's ask holds the entry taken in the click" |
+| a frame's `location` assigned | `context_navigate` (navigation_authority.inc) | the asking binding's blob origin (`d_blob_url_take`) | frames door "frame blob: the request carries the entry taken at its ask"; frames local "the location's request carries the entry it took" |
+| an iframe's `src`, at its setting or connection | `frame_blob_note` (browsing_context.inc) | the element's document's binding's blob origin (`d_blob_url_take`) | frames door "frame blob: src, setAttribute, an insertion, innerHTML, insertAdjacentHTML and a detached tree appended each keep the entry"; frames local "a blob: frame revoked in the same script loads" |
+| an iframe's `src` with no row (past the cap, no memory for one) | `frame_memory_take` (yonder.c) | the asker's origin for a script's navigation, else the parent's host's door (`yonder_scripts_blob_take`) | frames local "a blob: address revoked before the src was set fails the frame"; frames door "frame blob: the 65th iframe has no row, the 64th has" |
+| a picture, every picture door | `picture_blob` (yonder.c, from `picture_submit`) | the picture's document (`yonder_scripts_blob_take(page_host(p))`); an image document a frame's blob: navigation made shows the entry that navigation took (`Page.frame_picture`) | scripted host "blob picture: the page named an entry", "blob doors: a background's url(blob:...) is a picture sent for with its entry"; a frame's: frames fonts "blob: the frame is told to insert a picture" and the picture's job after it; frames local "a revoked blob's image document in a sandbox shows the entry its navigation took" |
+| a style sheet, `@import` | `sheet_fetch` | the sheet's document | scripted host "blob doors: a blob: sheet is sent for with its entry, and its preload is not sent at all" |
+| a web font | `webfonts_request` | the root, or the frame its table is | scripted host "frames fonts: blob: the face, asked for after the frame's restage, takes its entry from the frame's store" |
+| a classic script | `script_fetch` | the script's document | no blob case of its own: its take is `yonder_scripts_blob_take`'s (the last row) |
+| a module, `import()` | `module_start`, `module_run_now` (scripts.c) | the module's document | no blob case of its own: its take is `yonder_scripts_blob_take`'s |
+| media | `media_open` | the element's document | no blob case of its own: its take is `yonder_scripts_blob_take`'s |
+| the download bar's two asks | `page_downloadable`, `download_ask_page` | the page's root | scripted host "blob download: the page named an entry" (the root's take); the rest is `yonder_scripts_blob_take`'s |
+| a worker's script | `workers_fetch` | the document making the worker | scripted host "workers: a blob: worker's job carries its entry" |
+| a worker's `importScripts` | `workers_import` | the worker's own blob origin (`Record.blob_origin`, set when its binding is made) | workers host "it takes a blob: entry as the origin the worker's binding names its URLs as" |
+| the host's own door | `yonder_scripts_blob_take` | the binding's blob origin, kept on the host when the binding is retired (`blob_as_keep`); before a binding, the requester's origin, else the address's | csp sandbox "its host's door finds its URL, its address's tuple and another opaque origin do not"; frames blob "the cross-origin frame's URL is found by it alone" |
+
+**The owner rule.** A window's end takes the URLs it named with it, as
+Chrome revokes a frame's on its removal and on its navigation (the
+frames-f3 kit's chrome_f316b.txt, rows K and R): `os64_dom_blob_revoke_own`
+removes every entry of the window's owner id, which the binding mints at
+its first `createObjectURL`; a request already holding an entry keeps it.
+A page left for Back is not kept: Back loads a new document (`session_go`,
+`start_trip`; `session_traverse` moves only within a document), so the
+page's URLs go with its store. The day a page is restored and not
+reloaded, its window's URLs must survive with it.
+
+| Door (a revoke) | Function | As | Proved by |
+|---|---|---|---|
+| `revokeObjectURL` | `revoke_url` (blob_url.c) | the revoker's blob origin; another's entry is refused silently, as Chrome refuses it | DOM host "blob: another origin's revoke is refused, silently" |
+| a retired window's `createObjectURL` and `revokeObjectURL` | `retired_owner` (blob_url.c) | none: the window's own go at its end (all but a frame's discarded with no removal, DEBTS.md "A frame refused its next window keeps its old window's blob URLs"), so it names nothing (`""`, Chrome 159's answer, frames-f3 kit chrome_f36w.txt) and strikes nothing; asked again after the UUID's entropy (`owner_uuid`), so a window that retires while the host is asked names nothing either. A MediaSource, named in MSE's own registry and not the store, is answered by the same rule, before its UUID and after it | frames door "a retired window's members leave the store as it was and ask no entropy", "blob owner mid-call: retired, and the store as it was", "blob owner mid-call: the MediaSource's createObjectURL as its entropy retires the frame", "blob owner mid-call: a retired window's MediaSource createObjectURL" |
+| a frame's context shows another window | `context_change_commit` when it replaces (`context_window_ends`), the old window and its descendants | the owner | frames door "a navigated frame's old window takes its URLs, and its descendant's"; frames blob "a navigated frame's URL goes with its old window" |
+| a frame's descendants, discarded by yonder ahead of the frame's next document, new window or kept | `frames_windows_end` (yonder.c, from `frames_drop`), each window under the frame: libdom's discard, made for no removal, revokes none, and the commit after it finds those contexts gone | the owner | frames blob "a navigated frame's URL goes with its old window, and its own frame's with it" (the kept frame's descendants pass through the same `frames_drop`, with no case of their own) |
+| a frame removed from its document | `frame_remove_subtree`, each window of the subtree | the owner | frames door "a removed frame's window takes its URLs, and its descendant's, at the removal"; frames blob "a removed frame's URL goes with its window" |
+| a window kept for its first document | the window keeps its own; the keep commit revokes its descendants (`context_discard_descendants(context, false, true)`), which in yonder are gone by then (the row above) | the owner | frames door "the kept window keeps its URL"; frames blob "a window kept for its first document keeps the URL it named" |
+| a dedicated worker ends | `serving_end` (worker.c), after its drain, while it holds the store | the owner | workers host "a worker's blob URLs are revoked once, while the store is held"; scripted host "workers blob: the worker's URL goes with the worker" |
+| the page departs | nothing: the departed page stays on screen until the next is laid out and answers its late takes, and its store goes whole with its host (`yonder_scripts_free`) | — | frames door "a discard that is no removal revokes nothing"; frames blob "a departed page and its frames keep their URLs for its late takes" |
+
+A frame whose next document is refused a window (`yonder_frame_navigate`'s
+refusal: the cluster's window limit, or a failure) has its context
+discarded with no removal, so the old window's URLs stay until the page
+goes (DEBTS.md).

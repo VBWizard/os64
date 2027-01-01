@@ -1,0 +1,127 @@
+# WPT's svg/types/scripted in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh svg/types/scripted --update
+# rewrites [passing].
+[required]
+[excluded]
+[passing]
+SVGAnimatedNumber-initial-values.html	SVGAnimatedNumber, initial values, SVGGeometryElement.prototype.pathLength (invalid value)
+SVGAnimatedNumber-initial-values.html	SVGAnimatedNumber, initial values, SVGGeometryElement.prototype.pathLength (remove)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (a second number is not allowed)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (accepted number syntax)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (content attribute is not rewritten)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (empty string)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (lone sign)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (newlines around the value)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (spaces around the value)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (tabs around the value)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (trailing dot)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (trailing junk)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (two signs)
+SVGAnimatedNumber-invalid-values.html	SVGAnimatedNumber, invalid values, SVGGeometryElement.prototype.pathLength (unit suffix)
+SVGGraphicsElement.getBBox-01.html	arc bbox should be tight
+SVGGraphicsElement.getBBox-01.html	empty foreignObject does not contribute to parent bbox
+SVGGraphicsElement.getBBox-01.html	empty image does not contribute to parent bbox
+SVGGraphicsElement.getBBox-01.html	getBBox on detached element
+SVGGraphicsElement.getBBox-01.html	getBBox on path with no d attribute
+SVGGraphicsElement.getBBox-01.html	getBBox on path with no height
+SVGGraphicsElement.getBBox-01.html	getBBox on path with no valid path segments in d attribute
+SVGGraphicsElement.getBBox-01.html	getBBox on polygon with no points attribute
+SVGGraphicsElement.getBBox-01.html	getBBox on polygon with no valid point in the points attribute
+SVGGraphicsElement.getBBox-01.html	getBBox on polyline with no points attribute
+SVGGraphicsElement.getBBox-01.html	getBBox on polyline with no valid point in the points attribute
+SVGGraphicsElement.getBBox-01.html	group with hidden child
+SVGGraphicsElement.getBBox-01.html	path doesn't contribute to parent bbox
+SVGGraphicsElement.getBBox-01.html	path with no height should contribute to parent bbox
+SVGGraphicsElement.getBBox-01.html	path with only invalid segments doesn't contribute to parent bbox
+SVGGraphicsElement.getBBox-01.html	polygon doesn't contribute to parent bbox
+SVGGraphicsElement.getBBox-01.html	polygon with no valid points doesn't contribute to parent bbox
+SVGGraphicsElement.getBBox-01.html	polyline doesn't contribute to parent bbox
+SVGGraphicsElement.getBBox-01.html	polyline with no valid points doesn't contribute to parent bbox
+SVGGraphicsElement.getBBox-03.html	ellipse1
+SVGGraphicsElement.getBBox-03.html	ellipse2
+SVGGraphicsElement.getBBox-03.html	foreign1
+SVGGraphicsElement.getBBox-03.html	foreign2
+SVGGraphicsElement.getBBox-03.html	image3
+SVGGraphicsElement.getBBox-03.html	image4
+SVGGraphicsElement.getBBox-04.html	SVGGraphicsElement.prototype.getBBox for containers that have children added/removed
+SVGGraphicsElement.getBBox-06.html	display:none <g> with rect returns zero bbox
+SVGGraphicsElement.getBBox-06.html	display:none <rect> returns zero bbox
+SVGGraphicsElement.getBBox-07.html	circle with no attributes at all
+SVGGraphicsElement.getBBox-07.html	display:none rect with negative width does not throw and returns zero bbox
+SVGGraphicsElement.getBBox-07.html	ellipse with no attributes (rx/ry auto both â†’ 0)
+SVGGraphicsElement.getBBox-07.html	empty group element
+SVGGraphicsElement.getBBox-07.html	group with only zero-dimension children has zero bbox
+SVGGraphicsElement.getBBox-07.html	group with zero-dim and normal children: zero-dim child does not affect bbox
+SVGGraphicsElement.getBBox-07.html	horizontal line (zero height)
+SVGGraphicsElement.getBBox-07.html	line with identical start and end points (zero-length)
+SVGGraphicsElement.getBBox-07.html	line with no attributes (all default to 0)
+SVGGraphicsElement.getBBox-07.html	opacity:0 rect has normal bbox
+SVGGraphicsElement.getBBox-07.html	path drawing a horizontal line (zero height)
+SVGGraphicsElement.getBBox-07.html	path drawing a vertical line (zero width)
+SVGGraphicsElement.getBBox-07.html	path with LineTo to the same point as MoveTo
+SVGGraphicsElement.getBBox-07.html	path with MoveTo then close (no drawing)
+SVGGraphicsElement.getBBox-07.html	path with arc to same point (zero-length arc)
+SVGGraphicsElement.getBBox-07.html	path with arc with zero radii (treated as line to endpoint)
+SVGGraphicsElement.getBBox-07.html	path with degenerate cubic bezier (all points identical)
+SVGGraphicsElement.getBBox-07.html	path with degenerate quadratic bezier (all points identical)
+SVGGraphicsElement.getBBox-07.html	path with only a MoveTo command
+SVGGraphicsElement.getBBox-07.html	path with zero-length vertical line
+SVGGraphicsElement.getBBox-07.html	polygon with a single point
+SVGGraphicsElement.getBBox-07.html	polygon with empty points attribute
+SVGGraphicsElement.getBBox-07.html	polygon with repeated identical points
+SVGGraphicsElement.getBBox-07.html	polygon with vertical segment (zero width)
+SVGGraphicsElement.getBBox-07.html	polyline with a single point
+SVGGraphicsElement.getBBox-07.html	polyline with empty points attribute
+SVGGraphicsElement.getBBox-07.html	polyline with horizontal segment (zero height)
+SVGGraphicsElement.getBBox-07.html	rect with no attributes at all
+SVGGraphicsElement.getBBox-07.html	use element referencing zero-dimension rect returns zero bbox
+SVGGraphicsElement.getBBox-07.html	use element with unresolved href returns zero bbox
+SVGGraphicsElement.getBBox-07.html	vertical line (zero width)
+SVGGraphicsElement.getBBox-07.html	visibility:hidden rect has normal bbox
+SVGGraphicsElement.getBBox-08.html	anchor element wrapping zero-dimension rect
+SVGGraphicsElement.getBBox-08.html	empty nested SVG element
+SVGGraphicsElement.getBBox-08.html	empty nested SVG with no attributes
+SVGGraphicsElement.getBBox-08.html	empty nested SVG with zero width and height
+SVGGraphicsElement.getBBox-08.html	foreignObject with no width/height attributes
+SVGGraphicsElement.getBBox-08.html	foreignObject with zero height
+SVGGraphicsElement.getBBox-08.html	foreignObject with zero width
+SVGGraphicsElement.getBBox-08.html	foreignObject with zero width and height
+SVGGraphicsElement.getBBox-08.html	group with translate transform â€” bbox in group's local coords
+SVGGraphicsElement.getBBox-08.html	image with no width/height attributes
+SVGGraphicsElement.getBBox-08.html	image with zero height
+SVGGraphicsElement.getBBox-08.html	image with zero width
+SVGGraphicsElement.getBBox-08.html	image with zero width and height
+SVGGraphicsElement.getBBox-08.html	rotated group with zero-dim child â€” bbox is zero
+SVGGraphicsElement.getBBox-08.html	zero-dim rect with translate transform
+SVGGraphicsElement.getBBox-09.html	display:none text element returns zero bbox
+SVGGraphicsElement.getBBox-09.html	empty text element has zero-area bbox
+SVGGraphicsElement.getBBox-09.html	positioned empty text element has zero-area bbox
+SVGGraphicsElement.getBBox-09.html	stroked horizontal line: fill bbox has zero height
+SVGGraphicsElement.getBBox-09.html	stroked path MoveTo only with round linecap: stroke bbox same as fill bbox
+SVGGraphicsElement.getBBox-09.html	stroked path with only MoveTo: fill bbox is zero-area at the point
+SVGGraphicsElement.getBBox-09.html	stroked vertical line: fill bbox has zero width
+SVGGraphicsElement.getBBox-09.html	stroked zero-length line: fill bbox is zero-area at the point
+SVGGraphicsElement.getBBox-09.html	stroked zero-length line: fill+stroke bbox same as fill bbox
+SVGGraphicsElement.getBBox-09.html	stroked zero-length line: stroke bbox same as fill bbox
+SVGGraphicsElement.getBBox-10.html	path with zoom
+SVGGraphicsElement.getBBox-10.html	text with zoom
+SVGGraphicsElement.getCTM-empty-viewBox.html	getCTM
+SVGGraphicsElement.getCTM-empty-viewBox.html	getScreenCTM
+SVGGraphicsElement.getScreenCTM.html	<rect> should give correct screen CTM for transform:translate(...) on ancestor elem, combined with margin on <body>
+SVGGraphicsElement.getScreenCTM.html	<svg> should give correct screen CTM for transform:translate(...) on ancestor elem, combined with margin on <body>
+SVGList-animVal-reflects-base-value.html	SVGPointList (points on polyline, animatedPoints): the animVal list object survives an attribute change
+SVGList-reflected-attribute-synchronize.html	SVGPointList (points on polyline): the list interface object survives the change
+SVGMatrix.html	multiply throws TypeError when an alias and its element disagree
+SVGMatrix.html	setting value
+SVGPathElement.getTotalLength-01.html	SVGPathElement.getTotalLength: 'display:none', path with d attribute specified on element
+SVGPoint.html	SVGPoint interface, 'x' and 'y' attributes
+SVGPointList-error-handling.html	polygon with a points value in error does not rewrite the content attribute
+SVGPointList-error-handling.html	polyline with a points value in error does not rewrite the content attribute
+SVGRect-negative-dimensions.html	A rectangle's height accepts negatives and rejects non-finite numbers
+SVGRect-negative-dimensions.html	A rectangle's width accepts negatives and rejects non-finite numbers
+SVGRect-negative-dimensions.html	A rectangle's x accepts negatives and rejects non-finite numbers
+SVGRect-negative-dimensions.html	A rectangle's y accepts negatives and rejects non-finite numbers
+SVGRect.html	SVGRect interface, assignment, invalid values
+SVGRect.html	SVGRect interface, assignment, numeric values
+SVGRect.html	SVGRect interface, initial values

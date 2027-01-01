@@ -48,6 +48,7 @@ static void frames_view_lost(const char *html_type);
 static void frames_view_nested(const char *html_type);
 static void frames_doc_slot(const char *html_type);
 static void frames_observers_parent(const char *html_type);
+static void frames_reads_going(const char *html_type);
 static void frames_geometry_cases(void) {
     if (!s_frames_switch)
         return;
@@ -222,6 +223,7 @@ static void frames_geometry_round(void) {
 
     frames_doc_slot(html_type);
     frames_observers_parent(html_type);
+    frames_reads_going(html_type);
 
     /* A frame that never had a tree (display:none from the start): its
      * canvas's damage is acknowledged unseen, so a later visit has nothing
@@ -695,17 +697,13 @@ static void frames_doc_slot(const char *html_type) {
           "frames doc: once the frame is freed, a document the cluster keeps answers no Page");
     frames_load_drop();
 
-    /* A frame whose element gains `sandbox` goes with its context alive
-     * (frames_iframe): marked going and not yet freed, its document still
-     * answers its Page, and its reads answer zeros as one with nothing
-     * laid out, not a layout of the document as if it were a page. */
+    /* A root a page_move holds in a local is in no role, and its frame's
+     * document answers no Page until the root is back in one. */
     fake_answer(NULL,"https://fixture.test/n.html",200,html_type,"<style>body{margin:0}</style><p id=x>n</p>");
     frames_load_page(FRAMES_PAINT_PARENT "<p id=r hidden></p><iframe id=a src=n.html></iframe>",
                      "https://fixture.test/page",true);
     frames_reads_settle();
     a=frames_of(&g.page,"a");
-    /* A root a page_move holds in a local is in no role, and its frame's
-     * document answers no Page until the root is back in one. */
     {
         Page held;
         page_move(&held,&g.page);
@@ -714,15 +712,6 @@ static void frames_doc_slot(const char *html_type) {
         page_move(&g.page,&held);
         check(a!=NULL && page_of_doc(page_doc(a))==a,"frames doc: and answers its frame once the root is back");
     }
-    check(a!=NULL && frames_js("var f=document.getElementById('a');window.D=f.contentDocument;f.setAttribute('sandbox','')"),
-          "frames doc: the parent keeps its frame's document and gives the frame a sandbox");
-    frames_match(&g.page,page_doc(&g.page));
-    check(a!=NULL && g.page.first_child==a && a->frame_going && page_of_doc(page_doc(a))==a,
-          "frames doc: the frame marked going, not yet freed, still answers from its document");
-    check(frames_js("document.getElementById('r').textContent=(function(){try{return [D.body.offsetWidth,"
-                    "D.body.getBoundingClientRect().width,String(D.elementFromPoint(1,1))].join()}catch(e){return e.name}})()") &&
-          probe_text_is("r","0,0,null"),
-          "frames doc: a going frame's reads answer zeros and no element, not its document laid out as a page");
     frames_load_drop();
 }
 
@@ -770,9 +759,9 @@ static void frames_view_rule(const char *html_type) {
     check(os64_streq(frames_read("(fa.style.width='260px',A.innerWidth)"),"260"),
           "frames view: the parent widens the frame and reads its innerWidth in the same task: the new width");
     /* The frame's own code asks (A.eval, its realm), then the parent calls
-     * the frame's members itself: a member's body runs in the realm it was
-     * made in (patch 0051), so what it makes is the frame's, and the
-     * MediaQueryList's `matches` reads the frame's view. */
+     * the frame's members itself: the list is made in the realm of the
+     * window it was asked of, so it is the frame's, and its `matches` reads
+     * the frame's view. */
     check(os64_streq(frames_read("(fa.style.width='350px',(function(){var s=D.createElement('style');"
                                  "s.textContent='@media (min-width:300px){#b{width:77px}}';D.head.appendChild(s);"
                                  "return A.eval(\"[matchMedia('(min-width:300px)').matches,"
@@ -1287,5 +1276,28 @@ static void frames_observers_parent(const char *html_type) {
           io_turns() && os64_streq(frames_read("seen.join(' ')"),"frame:t:false own:own:true") &&
           !yonder_scripts_intersections_owed(g.page.scripts),
           "frames observers: a parent's IntersectionObserver rooted in a frame's document leaves its own observer reporting");
+    frames_load_drop();
+}
+
+/* A frame marked going, its Page not freed yet, is still found by its
+ * document: a read of an element there is answered, and with zeros, where
+ * a document no Page holds has no answer to give and throws. */
+static void frames_reads_going(const char *html_type) {
+    fake_answer(NULL,"https://fixture.test/o.html",200,html_type,
+                "<style>body{margin:0}</style><div id=t style='width:120px;height:40px'></div>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=o.html></iframe>","https://fixture.test/page",true);
+    frames_reads_settle();
+    Page *a=frames_of(&g.page,"a");
+    const os64_html_document_t *doc=a!=NULL ? page_doc(a) : NULL;
+    const os64_html_node_t *t=doc!=NULL ? probe_id_in(doc,"t") : NULL;
+    os64_dom_geometry_t shown={.need=OS64_DOM_NEED_ALL}, going={.need=OS64_DOM_NEED_ALL,.width=7};
+    check(t!=NULL && script_geometry((void *)(uintptr_t)doc,t,&shown) && shown.width==120,
+          "frames reads: a shown frame's element reads its box");
+    bool removed=t!=NULL && yonder_scripts_address(g.page.scripts,
+                     "javascript:void(document.getElementById('a').remove())",NULL) && script_turn();
+    frames_match(&g.page,page_doc(&g.page));
+    check(removed && g.page.first_child==a && a->frame_going && page_doc(a)==doc &&
+          script_geometry((void *)(uintptr_t)doc,t,&going) && going.width==0 && !going.boxed,
+          "frames reads: a going frame's element reads zeros, and the read is answered");
     frames_load_drop();
 }

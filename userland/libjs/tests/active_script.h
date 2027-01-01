@@ -117,7 +117,7 @@ static bool active_open(ActiveScriptFixture *f,int policy)
         if(i)check(os64_js_realm_create(f->runtime,OS64_JS_ABI_ID,&f->realm[i],&out)==OS64_JS_OK,
                    "active script: child created");
         f->ctx[i]=os64_js_realm_context(f->realm[i],OS64_JS_ABI_ID,&out);if(!f->ctx[i])return false;
-        os64_js_module_loader_t loader={(void *)(uintptr_t)i,active_resolve,active_load};
+        os64_js_module_loader_t loader={(void *)(uintptr_t)i,active_resolve,active_load,NULL,NULL};
         check(os64_js_realm_set_module_loader(f->realm[i],OS64_JS_ABI_ID,&loader,&out)==OS64_JS_OK,
               "active script: distinct module provider installed");
     }

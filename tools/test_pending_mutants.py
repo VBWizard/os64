@@ -135,8 +135,8 @@ mutants = [
     ('advance-takes-any-change', CASCADE, '        if (!s || !s->placed) { c->refusal = GARB_UPDATE_ADVANCE; return false; }',
      '        (void)s;', [GARB]),
     ('advance-takes-a-lost-log', CASCADE,
-     '    c->update_failed = true;\n    if (count < 0) { c->refusal = GARB_UPDATE_HISTORY; return false; }\n    for (const os64_html_change_entry_t *e = changes; e; e = e->next) {\n        const Slot *s',
-     '    c->update_failed = true;\n    if (0 && count < 0) { c->refusal = GARB_UPDATE_HISTORY; return false; }\n    for (const os64_html_change_entry_t *e = changes; e; e = e->next) {\n        const Slot *s', [GARB]),
+     '    c->update_failed = true;\n    if (count < 0) { c->refusal = GARB_UPDATE_HISTORY; return false; }\n    for (const os64_html_change_entry_t *e = changes; e; e = e->next) {\n        if (!garb_cascade_state_may_read(c, e)) continue;',
+     '    c->update_failed = true;\n    if (0 && count < 0) { c->refusal = GARB_UPDATE_HISTORY; return false; }\n    for (const os64_html_change_entry_t *e = changes; e; e = e->next) {\n        if (!garb_cascade_state_may_read(c, e)) continue;', [GARB]),
     ('advance-not-asked', YONDER, '    if (version != p->rendered_version && !rebuild_unchanged(p)) {',
      '    if (version != p->rendered_version && !(0 && rebuild_unchanged(p))) {', [SCRIPTS]),
     ('advance-in-the-read-check', YONDER, '    if (p != &g.page || s_read_checking || !shown_advance())',
@@ -167,13 +167,21 @@ mutants = [
     ('scroll-reads-ask-for-boxes', GEOMETRY,
      '                                  : magic == G_SCROLL_LEFT || magic == G_SCROLL_TOP ? OS64_DOM_NEED_REACH',
      '                                  : magic == G_SCROLL_LEFT || magic == G_SCROLL_TOP ? OS64_DOM_NEED_BOXES', [DOM]),
-    ('the-need-not-passed', GEOMETRY, '    out->need = need;', '    (void)need;', [DOM, SCRIPTS]),
+    ('the-need-not-passed', GEOMETRY, '    out->need = need;\n    // Foreign', '    (void)need;\n    // Foreign', [DOM, SCRIPTS]),
     ('a-reach-read-kept-with-a-transform', YONDER,
-     '(need == OS64_DOM_NEED_BOXES || (need == OS64_DOM_NEED_REACH && !pending.transforms));',
-     '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_REACH);', [SCRIPTS]),
+     '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||\n'
+     '                     (need == OS64_DOM_NEED_REACH && !pending.transforms));',
+     '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||\n'
+     '                     need == OS64_DOM_NEED_REACH);', [SCRIPTS]),
     ('every-read-kept', YONDER,
-     '(need == OS64_DOM_NEED_BOXES || (need == OS64_DOM_NEED_REACH && !pending.transforms));',
+     '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||\n'
+     '                     (need == OS64_DOM_NEED_REACH && !pending.transforms));',
      '(need != 99);', [SCRIPTS]),
+    ('a-layer-read-not-kept', YONDER,
+     '(need == OS64_DOM_NEED_BOXES || need == OS64_DOM_NEED_LAYER ||\n'
+     '                     (need == OS64_DOM_NEED_REACH && !pending.transforms));',
+     '(need == OS64_DOM_NEED_BOXES ||\n'
+     '                     (need == OS64_DOM_NEED_REACH && !pending.transforms));', [SCRIPTS]),
     ('covered-not-owed', YONDER,
      '    if (g.covered && page_rebuild_owed(&g.page) && shown_pending().verdict != FLOW_PENDING_RESTYLE) {',
      '    if (0) {', [SCRIPTS]),

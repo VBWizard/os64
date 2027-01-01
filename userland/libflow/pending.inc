@@ -7,7 +7,8 @@
 // reads from that version, and the verdict says what the changes since then
 // can have moved:
 // - NONE: nothing the tree was styled from has changed (no change at all,
-//   or inline styles written back to what the cascade parsed);
+//   inline styles written back to what the cascade parsed, or user action
+//   states moved that no rule reads);
 // - PAINT: only inline style writes, each of whose changed longhands is one
 //   placement and box generation never read (kPending), on the same side of
 //   `none` where the side makes a containing block. A border box, a padding
@@ -19,14 +20,17 @@
 // undoes an earlier one leaves RESTYLE standing, which costs a restyle and
 // never a wrong answer.
 //
-// A READ ANSWERED FROM A TREE WITH PAINT PENDING IS A STYLE CHANGE EVENT FOR
-// CSS TRANSITIONS. Other browsers recompute style at such a read, and that
-// style is the "before-change style" a transition starts from (`opacity: 0`,
-// a read, `opacity: 1` fades from 0). yonder runs no CSS transitions
-// (PILE3.md § Transitions), so nothing can tell today. When transitions are
-// built, a read answered from the tree must leave a checkpoint of the judged
-// elements' inline styles, or restyle, so that the before-change style is
-// the one at the read.
+// A READ BETWEEN WRITES IS A STYLE CHANGE EVENT FOR CSS TRANSITIONS
+// (TRANSITIONS.md § 6, A read between writes): other browsers recompute
+// style at such a read, and that style is the "before-change style" a
+// transition starts from (`opacity: 0`, a read, `opacity: 1` fades from 0).
+// A read answered from the tree lays nothing out, so in a document whose
+// cascade has read a declaration of a transition anywhere
+// (garb_cascade_declares_transitions) every inline write is judged
+// RESTYLE, and the read's restyle is the style change event: the write may
+// be the start value of a transition a later change names (`opacity: 0`,
+// a read, a class with `transition: opacity`). A document that declares
+// none is judged as it always was.
 
 // What a longhand is to a read of boxes: not listed (it may move a box), or
 // one of these.
@@ -53,6 +57,7 @@ static const uint8_t kPending[GARB_NPROPS] = {
     [GARB_BACKGROUND_SIZE] = PENDING_PLAIN,
     [GARB_BACKGROUND_ORIGIN] = PENDING_PLAIN,
     [GARB_BACKGROUND_CLIP] = PENDING_PLAIN,
+    [GARB_BACKGROUND_ATTACHMENT] = PENDING_PLAIN,
     [GARB_BORDER_TOP_COLOR] = PENDING_PLAIN,
     [GARB_BORDER_RIGHT_COLOR] = PENDING_PLAIN,
     [GARB_BORDER_BOTTOM_COLOR] = PENDING_PLAIN,
@@ -174,9 +179,13 @@ static flow_pending_verdict_t pending_judge(flow_tree_t *tree, const garb_cascad
     why[0] = '\0';
     const FStyled *rec = f_map_get(&tree->styles->map, el);
     // An animation may set the same longhand, and its keyframes are the
-    // restyle's to judge.
+    // restyle's to judge; a live transition makes the element's motion too.
     if (rec == NULL || rec->motion != NULL)
         return pending_restyle(why, cap, rec == NULL ? "no record" : "animated");
+    // In a document that declares a transition, the read's to compare (A
+    // read between writes, above).
+    if (garb_cascade_declares_transitions(cascade))
+        return pending_restyle(why, cap, "a transition declared");
     garb_inline_change_t changes[64];
     int32_t n = garb_cascade_inline_changes(cascade, el, changes, 64);
     if (n < 0)
@@ -270,6 +279,8 @@ flow_pending_t flow_pending(flow_tree_t *tree, const os64_html_document_t *doc, 
             out.lost = true;
         }
         for (; n > 0 && e != NULL && tree->pending_verdict != FLOW_PENDING_RESTYLE; e = e->next) {
+            if (!garb_cascade_state_may_read(cascade, e))
+                continue;       // the pointer or the focus moved, and no rule asks
             flow_pending_verdict_t v = FLOW_PENDING_RESTYLE;
             bool style = e->kind == OS64_HTML_CHANGE_ATTR && e->attr_ns == NULL && e->attr_name != NULL &&
                          os64_streq(e->attr_name, "style") && e->target != NULL &&

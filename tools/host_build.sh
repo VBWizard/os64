@@ -12,6 +12,7 @@
 #   . tools/host_build.sh            (after cd to the top of the tree)
 #   host_flags=(...)                 compile flags
 #   host_sources=(...)               sources, relative to the top
+#   host_suffix_table "$work"        (a suite linking libway's origin.c)
 #   host_objects "$work"             fills host_objs, in host_sources' order
 #   cc "${host_objs[@]}" ... -o ...  the link is the suite's own
 #
@@ -61,6 +62,18 @@ host_wait() {
     done
     host_pids=()
     return "$host_build_failed"
+}
+
+# libway's public-suffix table, generated into `work` from the pinned list
+# as the build generates it (userland/libway/library.mk). A suite that links
+# origin.c links suffix.c and this table beside it, since origin.c asks the
+# list who is of one site; both compile with -I userland/libway, for
+# suffix_table.h. Sets host_suffix_sources to the two.
+host_suffix_table() {
+    local work=$1
+    python3 userland/tools/psl_table.py userland/libway/psl/public_suffix_list.dat "$work/suffix_table.c" ||
+        return 1
+    host_suffix_sources=(userland/libway/suffix.c "$work/suffix_table.c")
 }
 
 host_objects() {

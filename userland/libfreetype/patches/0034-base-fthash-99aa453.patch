@@ -1,0 +1,59 @@
+From 99aa4530326a9a5387cffa1b1acb6b62ca594511 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Behdad=20Esfahbod=20=28=D8=A8=D9=87=D8=AF=D8=A7=D8=AF=20?=
+ =?UTF-8?q?=D8=A7=D8=B3=D9=81=D9=87=D8=A8=D8=AF=29?= <behdad@behdad.org>
+Date: Wed, 18 Nov 2026 22:38:43 -0600
+Subject: [PATCH] * src/base/fthash.c: Handle allocation failures.
+
+(hash_rehash): If the new table cannot be allocated, keep the old one
+instead of leaking it and leaving `hash->table` at `NULL`.
+(hash_insert): Undo the insertion if the table cannot grow.
+(ft_hash_str_free): Handle a hash whose table `hash_init` could not
+allocate.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/base/fthash.c | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/src/base/fthash.c b/src/base/fthash.c
+index ab248ace8..1afd3f3a8 100644
+--- a/src/base/fthash.c
++++ b/src/base/fthash.c
+@@ -144,7 +144,14 @@
+     hash->limit  = hash->size / 3;
+ 
+     if ( FT_NEW_ARRAY( hash->table, hash->size ) )
++    {
++      /* keep the old table */
++      hash->table = obp;
++      hash->size  = sz;
++      hash->limit = sz / 3;
++
+       goto Exit;
++    }
+ 
+     for ( i = 0, bp = obp; i < sz; i++, bp++ )
+     {
+@@ -212,7 +219,8 @@
+   ft_hash_str_free( FT_Hash    hash,
+                     FT_Memory  memory )
+   {
+-    if ( hash )
++    /* there is no table if `hash_init` failed */
++    if ( hash && hash->table )
+     {
+       FT_UInt       sz = hash->size;
+       FT_Hashnode*  bp = hash->table;
+@@ -256,7 +264,12 @@
+       {
+         error = hash_rehash( hash, memory );
+         if ( error )
++        {
++          /* the old table is still in place; undo the insertion */
++          FT_FREE( *bp );
++
+           goto Exit;
++        }
+       }
+ 
+       hash->used++;

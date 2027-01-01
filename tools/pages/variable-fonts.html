@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Variable fonts | Yonder</title>
+<style>
+@font-face{font-family:Raw;src:url(switch.ttf);font-weight:100 900}
+@font-face{font-family:First;src:url(switch.woff) format("woff-variations");font-weight:100 900}
+@font-face{font-family:Second;src:url(switch.woff2) format(woff2) tech(variations);font-weight:100 900}
+body{margin:0;background:#f3f2ec;color:#173a42;font:16px sans-serif}
+main{max-width:760px;margin:22px auto;padding:0 18px}
+h1{font-size:32px;margin:4px 0 6px}
+p{margin:6px 0 16px;line-height:1.4}
+small{font-size:12px;color:#276458;letter-spacing:2px}
+table{border-collapse:collapse;width:100%;background:white}
+th,td{padding:6px 14px;border-bottom:1px solid #d2d9d3;text-align:left}
+th{font-size:14px}
+thead{background:#173a42;color:white}
+td{font:56px/1.12 Raw;color:#126857;white-space:nowrap}
+td+td{font-family:First}
+td+td+td{font-family:Second}
+.mid td{font-weight:650;font-variation-settings:"LIFT" 0.5}
+.max td{font-weight:900;font-variation-settings:"LIFT" 1;color:#b04628}
+iframe{width:100%;height:108px;border:none;display:block;margin:14px 0}
+#status{color:#b04628}
+#status:before{content:"Variation support missing"}
+@supports (font-variation-settings:"LIFT" 1) and font-tech(variations){
+#status{color:#126857}
+#status:before{content:"Variation support active"}
+}
+</style>
+<main>
+<small>YONDER &nbsp; / &nbsp; TYPE TEST</small>
+<h1>Weight and lift</h1>
+<p>Match the triangles across each row. A letter A means fallback.
+Enable <code>modern</code> and <code>frames</code> in <code>yonder.conf</code>.</p>
+<table>
+<thead><tr><th>Weight / Lift</th><th>TrueType</th><th>WOFF</th><th>WOFF2</th></tr></thead>
+<tr><th>400 / 0</th><td>AAA</td><td>AAA</td><td>AAA</td></tr>
+<tr class="mid"><th>650 / 0.5</th><td>AAA</td><td>AAA</td><td>AAA</td></tr>
+<tr class="max"><th>900 / 1</th><td>AAA</td><td>AAA</td><td>AAA</td></tr>
+</table>
+<iframe title="WOFF2 in a child document" src="variable-fonts-child.html"></iframe>
+<small id="status"></small>
+<p>Keep switch.ttf, switch.woff and switch.woff2 beside both pages.
+For a source preview, run <code>bash tools/pages/fonts.sh</code> on the build host.</p>
+</main>
+</html>

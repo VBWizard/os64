@@ -28,7 +28,10 @@ def dependencies(path):
     return set(re.findall(r"\(NEEDED\).*\[(.*?)\]", run("x86_64-elf-readelf", "-dW", path)))
 
 
-payload = {"/bin/js": root / "userland/bin/js"}
+# The images carry the staged ELFs, the build's with their debug sections
+# stripped (the root GNUmakefile's DEPLOY_DIR).
+deploy = root / "disk/deploy/userland/bin"
+payload = {"/bin/js": deploy / "js"}
 pending = ["/bin/js"]
 needed = {}
 while pending:
@@ -39,7 +42,7 @@ while pending:
             raise SystemExit(f"FAIL: {guest} has a non-library dependency {name}")
         target = "/lib/" + name
         if target not in payload:
-            payload[target] = root / "userland/bin" / name
+            payload[target] = deploy / name
             pending.append(target)
 
 payload["/etc/licenses/quickjs.txt"] = root / "userland/libjs/upstream/LICENSE"
@@ -47,6 +50,8 @@ manifest = json.loads((root / "userland/libjs/manifest.json").read_text())
 notice = next(entry for entry in manifest["retained_files"] if entry["path"] == "upstream/LICENSE")
 if hashlib.sha256(payload["/etc/licenses/quickjs.txt"].read_bytes()).hexdigest() != notice["sha256"]:
     raise SystemExit("FAIL: QuickJS notice differs from the pinned manifest")
+# The parts of V8 the engine's patches carry (THIRD_PARTY.md).
+payload["/etc/licenses/v8.txt"] = root / "license/v8-LICENSE"
 
 for path, expected in [("/bin/js", {"libjs.so", "libos64.so"}),
                        ("/lib/libjs.so", {"libmath.so", "libos64.so"})]:
@@ -72,5 +77,5 @@ with tempfile.TemporaryDirectory(prefix="js-image-") as work:
                 raise SystemExit(f"FAIL: {volume} {guest} could not be read: {error.stderr.strip()}")
             if not destination.exists() or destination.read_bytes() != source.read_bytes():
                 raise SystemExit(f"FAIL: {volume} {guest} is missing or differs from the build")
-        print(f"PASS {volume}: runner, {len(needed) - 1} libraries and pinned QuickJS notice match the build")
+        print(f"PASS {volume}: runner, {len(needed) - 1} libraries, the pinned QuickJS notice and V8's match the build")
 print(f"PASS JavaScript image payload: {3 * len(payload)} byte comparisons and complete shared dependencies")

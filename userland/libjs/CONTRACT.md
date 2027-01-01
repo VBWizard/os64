@@ -36,7 +36,9 @@ the context accessor compare each calling unit's identifier before exposing a
 context. A binding built separately from the host must pass its own compiled-in
 identifier, not one supplied by the host. Publish matching os64 and QuickJS
 headers as one port profile. Relevant public configuration changes
-require a new identifier. This detects accidental header/library disagreement;
+require a new identifier, and so does a new layout of a public structure:
+the runtime copies a module loader whole, so a host built with a shorter one
+would have it read past the end. This detects accidental header/library disagreement;
 it does not validate or isolate native code.
 
 Creation installs language built-ins, including Promise and Date, but no host
@@ -327,6 +329,14 @@ does not isolate its parent from shared-runtime failures.
 runtime wrapper's storage and current allocator charge. It is an owner-thread
 snapshot, usable inside callbacks and after failure, with no allocation, GC
 or failure observation. A positive number does not certify runtime health.
+`os64_js_heap_used` reports what the engine's blocks hold now (each block
+given out and not freed, garbage not yet collected included), at most
+`os64_js_heap_bytes`, which also pays for what the engine holds beyond its
+live blocks (the room free in its arenas, its own bookkeeping);
+`os64_js_heap_limit` reports the engine's memory limit, the runtime's
+`memory_bytes` less its own storage. Neither enters the engine or
+allocates, and both are readable after failure (see "The engine's own
+count").
 `os64_js_realm_preflight` checks the ABI, runtime health, available slot and
 a positive caller-supplied headroom requirement. An insufficient allowance
 returns non-sticky `OS64_JS_ADMISSION_REFUSED`; a full table returns REALM_LIMIT.
@@ -396,6 +406,18 @@ so selecting A's context cannot schedule a departed B callback. Existing
 JavaScript stacks may finish/unwind, and live scripts may directly call
 retained ordinary functions. Retirement neither frees context/global/native
 storage nor removes queued entries under an active stack.
+
+A retirement has a kind, decided when it happens and never changed after.
+`os64_js_realm_retire_removed` retires a realm whose frame was REMOVED; a
+realm `os64_js_realm_retire` retired (its frame navigated away) stays
+navigated if it is later removed. The kind decides which of its jobs still
+run (the table above `job_eligible` in runtime.c, each row beside Chrome
+159's answer): a promise job whose incumbent is retired runs either way;
+one whose owner or entry is retired runs only for a removed realm; host
+jobs, finalization and Web IDL callbacks never run for a retired realm.
+`os64_js_realm_close_jobs` ends that for good, so no job naming the realm
+runs again: libdom calls it when the page that kept the frame's jobs
+running goes. It refuses a realm that is not retired.
 
 `os64_js_quiescent` is an owner-thread, allocation-free snapshot for native
 cleanup. It returns BUSY while an engine call, task/turn, checkpoint, installer
@@ -512,8 +534,9 @@ an existing active turn, or an open task between calls. Entry and an optional
 captured incumbent must be published, non-retired members of the same wrapper
 runtime. Private candidate setup, failed/cancelled runtimes, foreign realms,
 invalid ABI and missing arguments refuse before the native body runs. Scope
-nesting is bounded by the engine's `JS_SETTINGS_SCOPE_LIMIT`; overflow is a
-non-sticky ADMISSION_REFUSED. A null incumbent means ordinary script entry;
+nesting is bounded by the engine's stack check and nothing else (patch 0073): a
+recursion through scopes ends at a call inside one, with the exception any
+other recursion gets, and each scope on the way out returns it. A null incumbent means ordinary script entry;
 a non-null incumbent prepares callback suppression and backup selection. The
 host supplies that captured realm explicitly; this API does not capture it.
 
@@ -677,13 +700,22 @@ the fixed descriptor table. Both teardown policies apply to this whole set.
 `os64_js_install_output` borrows an already-open output handle and installs
 only the names selected by its bitmask: OS64_JS_OUTPUT_PRINT grants `print`,
 OS64_JS_OUTPUT_CONSOLE grants the WHATWG Console Standard's `console`
-namespace. Its levels (`log`, `info`, `debug`, `warn`, `error`, `trace`,
-`dir`, `dirxml`, `table`) all print as `log` does, to the one handle.
-`print` and every console method write each value as its string
-conversion, but an Error as other browsers' consoles do, reading only
-strings it (or its ordinary prototype) holds, so no page code runs: its
-name and message, then its stack, the later lines indented with the line's
-console group;
+namespace, shaped and ordered as Chrome's (CHROME_LIKE.md § 5 CL.39). Its
+levels (`log`, `info`, `debug`, `warn`, `error`, `trace`, `dir`, `dirxml`,
+`table`) all print as `log` does, to the one handle. `print` writes each
+value as its string conversion, but an Error with no page code run: its
+head as the uncaught report makes it (`os64_js_error_head`), then its
+own data stack. A console method runs the
+page code Chrome's console runs for the call and no other, and writes the
+line it makes as one write, or nothing (CHROME_LIKE.md § 5 CL.37 and CL.38;
+DIVERGENCES.md § The console's text): the Formatter where Chrome runs it,
+each argument's text by its kind, an Error by its own data `stack` or its
+ToString, the later lines indented with the line's console group; a throw
+in an argument's text leaves that argument's text empty and the next
+argument is described, one in the Formatter or a label leaves the call,
+and so does one no script can catch (the interrupt, the memory limit, a
+throw a native marked uncatchable), wherever it happens; a line holding
+nothing past its indent is not written;
 `assert` prints `Assertion failed` (with its message) when its condition is
 falsy; `group`/`groupCollapsed` print their label and indent later console
 lines two spaces per level, `groupEnd` closes one and `clear` closes all;
@@ -701,14 +733,16 @@ If a host property trap or allocation failure prevents restoration, the runtime
 is retired instead of returning a reusable partial installation. Unrelated
 side effects of host-supplied traps are outside the property rollback.
 The host keeps a successfully installed handle valid until destruction;
-the library does not close it. Values convert with QuickJS string conversion,
-spaces separate arguments, and one newline terminates a call. Conversion may
-execute script and remains subject to the active execution budget. A conversion
-exception is a script exception. A write failure is HOST_FAILURE with its os64
-error code. Partial writes are retried; zero progress is HOST_FAILURE with
-`host_error` zero because no service code is available. Embedded NUL bytes in
-converted values are written by length. Earlier argument bytes may already be
-written when a later conversion/write fails; output is not atomic.
+the library does not close it. `print` converts values with QuickJS string
+conversion; in both, spaces separate arguments and one newline terminates a
+call. Conversion may execute script and remains subject to the active
+execution budget. A `print` conversion exception is a script exception. A
+write failure is HOST_FAILURE with its os64 error code. Partial writes are
+retried; zero progress is HOST_FAILURE with `host_error` zero because no
+service code is available. Embedded NUL bytes in converted values are
+written by length. `print` may already have written earlier arguments' bytes
+when a later conversion/write fails; a console line is written only once all
+of it is made.
 A blocking handle operation has the handle's ordinary blocking
 semantics; the engine interrupt does not cancel a blocked native write. Hosts
 needing bounded output must choose an appropriate handle or custom binding.
@@ -738,8 +772,10 @@ only once all of it is made, so a refused allocation or a failed definition
 leaves no `Intl`. As the script's last step it redefines the built-ins
 ECMA-402 redefines (`Date.prototype.toLocaleString` and its date and time
 halves, `Number`'s and `BigInt`'s `toLocaleString`,
-`Array.prototype.toLocaleString`, `String.prototype.localeCompare`,
-`toLocaleUpperCase` and `toLocaleLowerCase`); every refusal that can come
+`String.prototype.localeCompare`, `toLocaleUpperCase` and
+`toLocaleLowerCase`). `Array.prototype.toLocaleString` and the typed
+arrays' stay the engine's, which hand each element the locales and the
+options (§ A join's cycle check); every refusal that can come
 before that step (a default locale the data does not hold among them)
 leaves them as they were, and any after it (an allocation refused, the
 setup deadline, a cancel) is the runtime's sticky failure. Its script captures the built-ins it calls
@@ -970,6 +1006,23 @@ calls remain fatal in both policies. Reclamation is not safe continuation of a
 failed engine. Detection, allocation/global audits, native ownership and
 acceptance evidence are recorded in [TEARDOWN.md](TEARDOWN.md).
 
+### A run's string result
+
+`os64_js_realm_run_string` is `os64_js_realm_run` that also keeps the
+script's completion value when it is a string: HTML's "navigate to a
+javascript: URL" makes a document of that string. The value is read when
+the evaluation returns, before the turn's jobs drain, so a job cannot
+change it. The caller sets `cap`, the most bytes it takes; the run sets
+`kind`. GIVEN: the string as UTF-8 in `text`, os64_malloc'd,
+NUL-terminated after `length` bytes, the caller's to free, a lone surrogate
+written as U+FFFD. NONE: no string (another type, a throw, a run that
+failed or never ran). TOO_LONG: more than `cap` bytes. NO_MEMORY: the copy
+was refused, by the engine's memory or by os64_malloc. The copy's refusal
+fails nothing else: the engine's sticky memory flag it raised is taken back,
+and the run's status is the run's own. A NULL `result` is BAD_ARGUMENT and
+runs nothing. `tools/test_js_runtime_host.sh --string-results` proves each
+kind and refuses every allocation of a string run in turn.
+
 ## Host tasks
 
 A browser runs script in TASKS (a timer's callback, the listeners of one
@@ -1131,7 +1184,7 @@ wrapper's module entry (`js_engine.h`) is built on that:
   hands each static import and export-from specifier, as written, in
   source order. A host fetches what they name and compiles each as it
   arrives, and asks each of those for its own.
-- **The loader** (`os64_js_set_module_loader`) is the host's two answers:
+- **The loader** (`os64_js_set_module_loader`) is the host's answers:
   `resolve(base, specifier)`, the name a specifier means in the module
   named `base` (os64_malloc'd; NULL names nothing and the import throws),
   and `source(name)`, a module's source (borrowed for the call; false for
@@ -1143,14 +1196,45 @@ wrapper's module entry (`js_engine.h`) is built on that:
   they are no longer found by name), so a host answers `source` for any
   name of its map, not only for names it has not fetched. Both run inside
   a call and must run no script; `source` may block (a browser fetches a
-  dynamic import there).
+  dynamic import there). `baseless(base)` may be NULL: it is asked when an
+  `import()`'s own specifier resolved to nothing, and says the script named
+  `base` has no address to resolve against (a classic script of another
+  site), which the thrown words then say. `meta(base, specifier, why)`
+  answers `import.meta.resolve`, and may be NULL, which throws.
+- **`import.meta`** has HTML's two properties, made as the module is
+  compiled: `url`, and `resolve(specifier)`, a function of the module's
+  realm that asks the loader's `meta` what the specifier means in the
+  module it was made for, however and by whomever it is called. It loads
+  nothing. The argument is turned to a string, a lone surrogate in it to
+  U+FFFD, as a URL's parse reads it (Chrome 159 throws, Firefox does not),
+  and a NUL to C0 80, for the host to read as a URL's parse does: nothing
+  at either end, `%00` inside; in the words of a throw it is U+FFFD. No answer is a
+  TypeError in the host's words, or libjs's when it gave none. The object
+  is marked for the member census (patch 0052), so a host that has set
+  those handlers hears of it, a marked object it never marked itself.
+- **Which `import()` is asking** is `os64_js_realm_import_call`'s answer
+  (patch 0074), for a loader and at any other time: the call's place in the
+  runtime's count, how many calls have been made, and whether the
+  specifier in hand is the call's own or an import written in a module it
+  reached. HTML has calls made before a module failed share the failure
+  and a later one ask for it again; the engine's promise jobs run each
+  call's load long after it was made, so a host compares the call's place
+  with the count it kept at the failure.
+- **An import that fails throws a TypeError in one table's words**
+  (`runtime/words.inc`, `os64_js_words`), by the context's error dialect.
+  An `import()` whose module, or any module under it, could not be had
+  names the address the call named; a specifier that names nothing is
+  named as written.
 - **A module runs once, inside an open task**: `os64_js_module_run(runtime,
   abi, module, outcome)` resolves its imports by name among the modules
   compiled so far (asking `source` for any it cannot find), links and
   evaluates, under the task's deadline and job cap. OK means the
   evaluation began; EXCEPTION means resolving or linking threw (an import
   nobody could load, an export that is not there) or the evaluation failed
-  at once.
+  at once. A module that failed may be run again, for a second script
+  element naming it: the error its evaluation threw is thrown again and
+  nothing is evaluated twice, and one that never resolved or linked is
+  tried again. Any other second run is BAD_ARGUMENT.
 - **Its evaluation settles when it settles.** A module with a top-level
   `await` can leave the task with nothing runnable and its evaluation still
   pending, because what it awaits (a timer, a fetch) has not come:
@@ -1275,13 +1359,15 @@ whose incarnation is not its runtime's.
 | `os64_js_query_realm_from_context(q, ctx)` | `os64_js_realm_from_context` | the primary realm's checks above, then the membership scan | the same |
 | `os64_js_query_lendable(q)` | the checks `os64_js_query_realm_from_context` makes before its scan | the primary realm's checks above: runtime destroying, failed or cancelled; primary realm failed | the same, the legacy escape (no context is lent), and the scan |
 | `os64_js_query_settings_realm(q, role)` | `os64_js_settings_realm` | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; the role; an active checked scope and turn; the realm a member, not retired, not staged; the legacy escape | the same |
+| `os64_js_query_origin_realm(q, role)` | none: whose code holds a role, for a question of origin alone | every check of `os64_js_query_settings_realm` except retirement: a retired realm answers (its functions still run after its frame went), a failed or staged one does not | the same as `os64_js_query_settings_realm`; never an act's entry, incumbent or source, which ask `os64_js_query_settings_realm` |
 | `os64_js_query_settings_open(q)` | the checks `os64_js_query_settings_realm` makes before it resolves a role | callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; an active checked scope and turn | the same, the role, the realm's admission and the legacy escape (no realm is answered) |
 | `os64_js_query_budget(q)` | `os64_js_check_budget` | an active budgeted call; the deadline, cancellation and sticky failure through the same observation | the same, and the failure's limit and host error, which only an outcome carries |
 | `os64_js_query_callback_capture(q, value, record)` | `os64_js_callback_capture` | every check of the settings query for `INCUMBENT`, once; an object and an empty record | the same, and the second readiness check the checked form makes through its own settings call |
 | `os64_js_query_callback_with_settings(q, entry, record, body, opaque, value, why)` | `os64_js_callback_with_settings` | the pass open; callback cleanup executing; runtime destroying, failed, allocation-failed or cancelled; private setup; a matching record, a body and an output; entry and incumbent members, not retired, not staged; an active turn or open task; cancellation and the allocator's failures latched before and after the body; the scope's nesting limit | the ABI comparison, the outcome's zeroing and in-use walk, the failure's limit and host error, and, inside an active call, the clock read before and after the body |
 
 Each fast form shares its checks with the checked form's code, so the two
-cannot drift apart. Each answers NULL, false, or a status, where its checked
+cannot drift apart; the origin query shares the settings query's, with
+the one admission it relaxes. Each answers NULL, false, or a status, where its checked
 form refuses; a callback form names the refusal through `why`, and a caller
 of any other that needs to know why asks the checked form. No form allocates
 anything of its own, and no owner-thread check is made by either form.
@@ -1346,14 +1432,585 @@ lookup on the context's global object runs out of prototype chain for. The
 lookup can end in either of the engine's two places that answer "not
 found": the general property read, or the interpreter's inline field read.
 A symbol or an integer index is not heard, and neither is an `in`,
-`hasOwnProperty` or descriptor query, because none of those is a lookup.
+`hasOwnProperty` or descriptor query, because none of those is a lookup
+(patch 0063 tells those to handlers of their own, the section below).
 The handler runs before the lookup answers, and the answer is the engine's
 own (undefined, or the ReferenceError). The name is in the engine's stack
 buffer, truncated to its atom-print size, so hearing it allocates nothing.
 The handler must not enter the engine. A standalone context installs none.
-libdom's `os64_dom_set_global_miss` is the browser's door to it, and
-yonder's page file is the consumer
+While a script of another context is on the stack, that context must have
+a handler installed too (patch 0064, below). libdom's
+`os64_dom_set_global_miss` is the browser's door to it, and yonder's page
+file is the consumer
 ([YONDER_DIAGNOSTICS.md](../../../docs/design/pending/YONDER_DIAGNOSTICS.md)).
+
+### Explicit browser member-miss handler
+
+Patch 0052 exports `JS_SetMemberMissHandler(ctx, handler, opaque)` and
+`JS_SetMemberMissHeard(obj, heard)`. A host marks the objects whose
+members it wants counted; while a member handler AND a global-miss handler
+are installed, the member handler hears each string name that a lookup on
+a marked object itself runs out of prototype chain for, with that object,
+when the object is also the lookup's receiver. A lookup that starts at a
+prototype for another receiver (a proxy's or an exotic object's forward,
+`super`) is the miss of the object it started from, not of that
+prototype, and is not heard. The one exception is patch 0064's RESUMED
+walk: the interpreter's inline field read walks plain objects itself and
+hands the lookup to the first exotic object on the chain for the
+receiver, so a lookup that starts at an exotic object for a receiver that
+is not exotic, whose chain reaches it through plain objects none of which
+has the name, is the receiver's miss and is heard as the receiver's.
+Any other lookup of that shape, whatever made it (`Reflect.get` asked of
+such an object for such a receiver, or `super` from a home object whose
+prototype is such an object), looks the same and is heard the same. A
+marked object whose class reads its properties through a hook of its own
+(`get_property`) answers there and is not heard
+by the engine; its host tells such a miss itself if it wants it counted.
+It is heard at the global-miss handler's two places and behind its one
+test, so a context with no global-miss handler hears nothing and pays
+nothing new on the lookup path. A lookup on an unmarked object whose chain
+passes through a marked one is not heard, unless the marked one is its
+immediate prototype marked for its instances (below). The terms are the
+global handler's: no symbol, index, `in`, `hasOwnProperty` or descriptor
+query; the answer is the engine's own; the name is in a stack buffer; the
+handler must not enter the engine. The object is borrowed for the call.
+The mark is a bit of the object, cleared when any object is made, so it
+dies with the object and is never inherited from a freed one. libdom's
+`os64_dom_set_member_miss` is the browser's door to it.
+
+### Whose census hears an object, and instances (patch 0064)
+
+A member hearing (a miss, a question, a listing) goes to the handlers of
+the context that MADE the object (its creation identity, patch 0031),
+whichever context's script reached it: a window's objects are its own
+census's, and another window's script reading, asking about or listing
+them is heard there. The handler is called only while a global-miss
+handler is installed in each of three contexts: the object's; the asking
+script's, the realm of the nearest script frame on the stack; and the
+context the act runs in, which is the asking script's own unless a builtin
+of another window does it (a builtin runs in the realm it belongs to, so a
+frame's `parent.Object.keys(parent.navigator)` runs in the parent's). A
+page that installs the census in every window hears every window's
+objects, and a context without one pays only its one test, which is made
+on the context the act runs in. The corner this leaves: a script that
+calls a builtin of a third window whose census is off is not heard, even
+when its own window's and the object's are on. A question and a listing
+need an asking script; with none on the stack they are not heard (below).
+A miss with no script on the stack, a host's own read, needs the object's
+context and the one the read runs in. The global object reached by a
+lookup or a question is always the context's own that the act runs in,
+and a miss on it is heard on the same terms: its context's handler, and
+the asking script's when a script is on the stack (a host's forward may
+read another window's global in that window's context). The owner is
+found by a field compare for the objects of the context the act runs in
+and by a walk of the runtime's contexts otherwise; a miss on an object
+whose context is gone is heard by nobody.
+
+A question or a listing about a marked object whose maker cannot hear it
+(the context is gone, or its global-miss handler or the ask or list
+handler is not set) goes to the asking script's context instead, when that
+one has the handler. This is for a window's proxy, which keeps the context
+that made it for its life while the window it names changes: for a proxy,
+"the object's window" is the window it names now, and its maker does not
+matter, so a frame's first window with no census, whose proxy the parent
+kept, does not silence the next window's census. Any marked object takes
+that step, not only a proxy, so an ask or list handler may be handed an
+object another context made and must not take it for one of its own:
+libdom answers a proxy for the window it names and looks every other
+object up in its own realm's table (one corner of that look-up is booked
+in DEBTS.md). A miss takes no such step: a proxy answers a read through
+its own hook and tells its own miss.
+
+`JS_SetMemberInstancesHeard(proto, heard)` marks a prototype for its
+INSTANCES: a miss on, or a question about, an object whose immediate
+prototype it is goes to the member handlers with `proto`, as if `proto`
+itself had been missed or asked, so a platform object's instance is heard
+as its interface. The test is the immediate prototype's alone, which for
+any other object reads its flags, its shape's prototype and that
+prototype's flags: `Object.create(proto)` is heard as an
+instance, a page's subclass instance (whose immediate prototype is the
+page's) is not, and a `Proxy` never is. A listing of an instance is not
+heard. The mark is a second spare bit of the same flags byte, cleared when
+an object is made; a static assertion holds `JSObject`'s size.
+
+`JS_IsLanguagePrototype(ctx, obj)` answers whether `obj` is one of the
+prototypes `ctx` made for the language's own classes and errors (Object,
+Array, Function, Promise, Map, the typed arrays, the native errors, the
+iterators), which a host leaves unmarked for instances.
+`JS_CensusChainLacks(ctx, obj, prop)` answers 1 when nothing on `obj`'s
+chain, `obj` included, has `prop` and no `Proxy` is on it, asked as the
+question census asks (the chain walked for a Proxy first, then each
+object for an own property without a descriptor, a host hook's exception
+dropped), 0 otherwise: for a host whose own forward ends in a miss it
+tells the census itself, without running a page's code.
+`JS_GetNearestScriptContext(ctx)` answers the context of the nearest
+script function on the stack, below any builtin's frame, or NULL when no
+script is on it: the asking script's context of the three above, which
+such a forward must ask too, since the context it runs in is a builtin's
+when another window's builtin read.
+
+### A get no census hears (patch 0069)
+
+`JS_GetPropertyUnheard(ctx, obj, atom)` and
+`JS_GetPropertyStrUnheard(ctx, obj, name)` are `JS_GetProperty` and
+`JS_GetPropertyStr` whose own miss is told to no handler, global or
+member: for a host reading members of an object a caller handed it, a
+WebIDL dictionary, which is the page's object read for what it holds and
+no page's reach for a member. The answer is the engine's own and the same.
+Only that lookup is unheard: a getter (the page's or the host's) or a
+proxy's trap it runs makes lookups of its own, each heard as any is; an exotic
+object's `get_property` hook is called without the flag, so a host's
+forward (a window proxy's, `Location`'s) and any hearing of its own are as
+for any read. Underneath,
+`JS_GetPropertyInternal`'s last argument is flags:
+`JS_GET_PROPERTY_THROW_REF_ERROR` (upstream's `throw_ref_error`) and
+`JS_GET_PROPERTY_UNHEARD`. libdom's dictionary reads use it
+(`d_dictionary_get`).
+
+### Host autoinits (patch 0070)
+
+`JS_DefineAutoInitHostProperty(ctx, obj, atom, host, flags)` defines a
+property whose value the host makes the first time something asks for it.
+Until then it costs its property slot and no allocation. `host` is a
+`JSAutoInitHost` the host owns, whose first member is the init; the engine
+never frees it, and every such property points at it until the property is
+made or freed. It must therefore outlive every context in which a property
+points at it. libdom's records live in the binding, which is freed after
+the engine.
+
+`obj` must be an ordinary extensible object: an exotic object answers for
+its properties through its own hooks, which would not see this one. Any
+other object, or a property already on `obj`, is refused (TypeError, -1).
+`flags` are its writable, enumerable and configurable bits, and they stay
+exactly those while it is unmade: `JS_DefineProperty` makes an autoinit
+before it redefines one.
+
+The init runs in the realm that defined the property, whichever realm
+touched it. It is given the object and the name, and must not change the
+object's properties. What it returns becomes the value. On the global
+object the value becomes a global variable, and its reference is allocated
+before the init runs. An exception leaves the property an autoinit that
+asks again at its next touch.
+
+The init has failed when it answers JS_EXCEPTION, and also when it answers
+a value while an exception is pending that was not pending when it was
+called: the engine's function constructors return a function whose
+`length` or `name` could not be defined and leave the exception pending,
+so an init that misses the check fails rather than making a half-made
+value permanent. The value it answered is freed, the property stays an
+autoinit, and the pending exception is the one the reader sees. An
+exception already pending when the init was called is the caller's, and
+the init is judged by its answer alone, so what cannot be told apart is
+an init that failed silently while the caller's exception was pending: its
+value is kept.
+
+| pending when called | pending after | the init answered | the property |
+|---|---|---|---|
+| no | no | a value | made with it |
+| no | yes | a value | still an autoinit; the value freed, the exception the reader's |
+| yes | yes | a value | made with it (a silent failure cannot be told apart) |
+| yes | no | a value | made with it |
+| either | either | JS_EXCEPTION | still an autoinit |
+
+What asks:
+- a get, including Object.values, Object.entries, a spread and
+  Object.assign, which get each enumerable value;
+- a define;
+- a read of its descriptor, including Object.getOwnPropertyDescriptors,
+  which must make every one;
+- on the global object, a script that NAMES it. A script binds the global
+  names it uses when it starts, before any of its code runs, so a name in
+  a branch never taken is made, and a refused init fails the whole script,
+  outside any `try` it holds.
+
+What does not ask:
+- `in`;
+- the name listings (getOwnPropertyNames, Reflect.ownKeys);
+- for-in, and a spread or Object.assign of a non-enumerable one, which
+  filter on its enumerable flag first;
+- Object.keys and JSON.stringify. They read the flag from the property's
+  shape where upstream reads a descriptor, so an enumerable one is listed
+  unmade.
+
+An exotic object whose own-property hook forwards to the object holding
+one (a window proxy) is upstream's: its listings read each name's
+descriptor through the hook, and so make it.
+
+A delete removes it unasked.
+
+### What an object handed to eval or to the Function constructor stands for (patch 0071)
+
+`JS_SetHostCodeForEval(rt, callback, opaque)` is ECMA-262's
+HostGetCodeForEval, for the whole runtime. The callback is asked what code
+an object stands for, and is given the realm of the eval function or
+constructor being called (the engine calls a C function in its own realm),
+never the caller's. It answers:
+- a string: the code the object stands for;
+- any other value, JS_UNDEFINED among them: "not mine";
+- an exception, which is thrown from the call that asked.
+
+The callback reads; it must run no script. It is asked in the middle of a
+conversion whose other steps call a page's code in a fixed order, and a
+callback that ran script would put its effects among them.
+
+Two places ask it, and nothing else does:
+- **eval**, direct or indirect, handed an object. A string answer is
+  evaluated exactly as that string handed to the same eval would be,
+  direct eval's scope included; "not mine" gives the object back
+  unevaluated, as upstream does for every object.
+- **The Function constructor** and its generator, async and async-generator
+  kin. Left to right, each argument that is an object is asked about
+  before its ToString. A string answer is that argument's text, and the
+  object's own toString is not called; "not mine" goes through ToString as
+  upstream's, which may call it. An exception, the callback's or a
+  toString's, ends the conversion there: no later argument is asked about
+  or converted.
+
+A string, and a primitive that is not one, are never asked about, in
+either place. Passing NULL takes the callback away, and both places are
+upstream's again. With no callback the patch changes nothing.
+
+### Whether a string may be compiled as code (patch 0072)
+
+`JS_SetHostCanCompile(rt, callback, opaque)` is ECMA-262's
+HostEnsureCanCompileStrings, for the whole runtime. The callback is asked
+about a string that is about to be compiled, before it is parsed, and is
+given the realm of the eval function or constructor being called. 0 lets it
+compile. Nonzero, with an exception pending, refuses it, and that exception
+is what eval or the constructor throws, a syntax error in the string never
+being reached. It cannot change the string.
+
+- **eval**, direct or indirect (`JS_HOST_COMPILE_EVAL`): asked about its
+  argument when that is a string, the empty one too, or about the code
+  patch 0071's callback gave for an object, `trusted` then being true. eval
+  of anything else compiles nothing and asks nothing.
+- **The Function constructor** and its generator, async and async-generator
+  kin (`JS_HOST_COMPILE_FUNCTION`): asked about the whole function they
+  assembled, after every argument has been converted, with `trusted` false
+  whatever the arguments were.
+
+Unlike 0071's, **this callback may run script**, compiling included: it is
+then asked about that too, and one with no end stops at the engine's stack
+check. The string asked about is held by the engine across the call and is
+the one compiled.
+
+`JS_Eval` and its kin do not ask: a host's own compile is the host's to
+judge. Passing NULL takes the callback away, and with none everything
+compiles as upstream does.
+
+### Explicit browser questions and listings
+
+Patch 0063 adds to the census of a script's lookups a census of its
+questions and one of its listings, under the same switch: each is heard
+only while a global-miss handler is installed, and each place it is heard
+tests that handler's pointer first, so a context with none pays one test
+there and nothing else. The two miss handlers keep hearing lookups alone:
+a question is a different act from a lookup, and a host that heard both
+on one handler could not tell afterwards which names a script only asked
+about.
+
+`JS_SetGlobalAskHandler(ctx, handler, opaque)` and
+`JS_SetMemberAskHandler(ctx, handler, opaque)` hear each QUESTION that
+finds a name missing, the first for the global object, the second for a
+marked object, with the object, on the miss handlers' terms (the name in a
+stack buffer, the handler never entering the engine), once the question
+has its answer, which is unchanged. With no ask handler for the object
+asked, the question is heard by nobody. A question is `in`
+and `Reflect.has` answering false, and `hasOwnProperty`, `Object.hasOwn`,
+`Object.getOwnPropertyDescriptor`, `Reflect.getOwnPropertyDescriptor` and
+`propertyIsEnumerable` answering that the object has no own property of
+the name, when no object on its prototype chain has one either. The object
+asked must be the global object, the context's own `global_this` (patch
+0043), which is heard as the global object, a marked object itself, or an
+instance of a prototype marked for its instances (heard as that
+prototype, its own chain the one checked); any other object whose chain
+passes through a marked one is not heard. A chain with a
+`Proxy` on it is not heard, and is asked nothing: the walk finds the Proxy
+by the prototypes before it asks any object for the name, and asks each
+prototype for an own property without a descriptor, so no getter or trap
+runs. An exception raised by a host's exotic hook during that walk is
+dropped and nothing is heard. A symbol or an index is not heard. Questions
+are heard at the operator and the builtins, never inside `JS_HasProperty`,
+which also resolves global variables, a `with` scope and a proxy's
+forward. libdom's `os64_dom_set_global_asked` and
+`os64_dom_set_member_asked` are the browser's doors to them.
+
+A question or listing is heard when a script made it: a script frame is
+on the stack, below any builtin's, whichever context's it is, on the
+three contexts' terms above. A builtin runs in the realm of the method
+called, so another window's script calling this window's `hasOwnProperty`
+or `Object.keys` on this window is heard by this window when the calling
+window's census is on too, as patch 0064 hears every window's objects in
+their own. A host implementation's script (`JS_PrepareHostImplementation`) is a
+script here, so what it asks or lists is heard as a page's. With no script
+on the stack nothing is heard: that is a host's own call, and also a
+builtin run as a callback with nothing beneath it (one given to a promise
+as its reaction, or to a host's timer), which the engine does not tell
+apart.
+
+`JS_SetMemberListHandler(ctx, handler, opaque)` hears each LISTING of the
+own names of the global object, the context's `global_this` (as the global
+object) or a marked object (never an instance), with the object, after the
+names are in hand
+(for a fast array's `for-in`, which is walked by its count, the count):
+`Object.keys`, `values` and `entries`, `getOwnPropertyNames`,
+`getOwnPropertyDescriptors`, `Reflect.ownKeys`, `JSON.stringify`'s list of
+an object's keys, `for-in` (the object it starts at, not the prototypes it
+walks), and the copy a spread, a rest and `Object.assign` make. A listing of
+symbols alone (`getOwnPropertySymbols`) is not heard, and neither is a
+host's listing through `JS_GetOwnPropertyNames`; a host's
+`JS_JSONStringify` lists as `JSON.stringify` does, and is heard when a
+script of the context is on the stack. The object is borrowed for
+the call, and the handler must not enter the engine. libdom's
+`os64_dom_set_member_listed` is the browser's door to it.
+
+### Where an error was made, and the error dialect
+
+Patch 0053 keeps the frames an Error's `stack` is laid out from on the
+Error itself, where no script can reach them, and exports four calls.
+
+`JS_GetErrorFrames(ctx, error, first, out, cap)` copies up to `cap` of
+those frames, from the `first`th, into `out` and answers how many the
+Error holds, or -1 for a value that is no Error made by this engine with
+frames (a plain object, a proxy, an Error whose capture was refused). An
+Error a host makes with a `stack` of its own, as libdom's structured
+clone reader does, holds none until script throws it; patch 0061 then
+takes the frames of that first throw onto it, under either dialect,
+leaving `stack` as it was, and a later throw changes nothing. One that is
+rejected and never thrown still holds none. A frame is its kind
+(`JS_ERROR_FRAME_SCRIPT`, `NATIVE`, `COMPILE`, the place a script
+that did not compile stopped, or `HOST`, patch 0062's: a function of a
+script prepared with `JS_PrepareHostImplementation`, with its file and
+place as a script frame has them, which `stack` lays out as a native
+frame, so a host finding where a page's error was made passes over it),
+the script's name as it was compiled (an
+atom, `JS_ATOM_NULL` for a native frame or a function with no debug
+information), the function's name (a string, which may be a rope,
+so it is read through the engine's string calls and never as a
+`JSString`; `JS_UNDEFINED` for a compile frame), and the 1-based line and column (0 when not known). Everything is borrowed
+from the Error and valid while the caller holds it; nothing is allocated
+and no script runs. A script that writes, deletes or redefines `stack`
+changes none of it.
+
+`os64_js_error_stack(ctx, error, out, cap, &truncated)` writes those
+frames as the classic text, one `    at name (file:line:column)` a line
+(`    at name (<anonymous>)` for a script frame with no script known,
+`    at file:line:column` for a compile frame, `    at name (native)` for
+a native one), under the compiled names, and answers whether the value
+held frames; `out` is "" when it held none, and `truncated` says whether
+a frame did not fit or a name could not be read. It runs no script. A
+function's name is the page's, so its form holds whatever the page named
+a function: every frame is one line ended by a newline, a byte below
+0x20 or 0x7F in a name or file is written as `?` (the text is a C string,
+so a name or file holding a NUL is written up to it), and a name never ends a
+line, so the place a reader takes from a line's end is the frame's own
+(js_engine.h says the same beside the declaration). The runtime's outcome
+and a rejection's record read it, so neither can be moved by what a page
+wrote in `stack` or named a function; a value with no frames leaves the
+outcome's `stack_trace` empty, since a `stack` it carries is the page's
+text.
+
+`os64_js_error_field(ctx, value, key, &out)` finds an Error's `name` or
+`message` as the uncaught report reads it (CHROME_LIKE.md § 5 CL.40):
+the first property of that name on the value's prototype chain, taken
+only when it is a data string; an accessor or another value there gives
+`JS_UNDEFINED`, running nothing and asking nothing further up, and a
+Proxy on the chain ends the walk, asking it nothing. It answers 0, or -1
+when an allocation failed or a host refused a property read (the
+exception left pending). `os64_js_error_head(ctx, error, out, cap,
+&truncated)` lays those two out as the report does: `name: message`, one
+alone when the other is empty or absent, `out` empty when both are, cut
+to `cap` with `truncated` saying so; it answers false, with `out` empty
+and the exception discarded, when an allocation failed. The runtime's
+outcome, `print` and libdom's report all call it.
+
+`JS_SetScriptAddressHandler(ctx, handler, opaque)` names scripts in the
+page-visible `stack` (and a SyntaxError's `fileName`): when the engine
+lays out a frame of a function from that realm, it asks the handler for
+the script's name as compiled and prints the answer, or the compiled name
+when it answers NULL or the name is not ASCII. The handler runs during a
+throw: it must not enter the engine, and the engine copies its answer at
+once. NULL removes it.
+
+`JS_SetErrorDialect(ctx, dialect)` / `JS_GetErrorDialect(ctx)` keep a
+per-realm dialect, `JS_ERROR_DIALECT_DEFAULT` (QuickJS's forms) or
+`JS_ERROR_DIALECT_V8`. An unknown value is refused with a TypeError and
+the dialect stays. A realm is born in the default. libdom's Chrome agent
+sets V8's as the last of Chrome's members goes in and the default as the
+first is taken away (CHROME_LIKE.md § 4).
+
+Patch 0054 gives the `v8` dialect V8's `stack` and adds no export. Under
+it an error's `stack` is laid out as V8 lays it out (`Name: message`, then
+`    at name (address:line:column)`, `    at address:line:column` or
+`    at name (<anonymous>)` a frame), the frames written when the error is
+made and the first line at the first read of `stack`; it is a lazy data
+property the engine keeps (`JS_PROP_AUTOINIT`), and every read, write,
+descriptor query or delete sees an ordinary one. The realm's `Error` gains
+`Error.captureStackTrace(target[, constructorOpt])` and
+`Error.stackTraceLimit` (10; a number limits the frames laid out, and
+anything else, or none, lays out no `stack`). A SyntaxError made under
+`v8` has no `fileName`, `lineNumber` or `columnNumber`, and an error made
+under `v8`
+has `stack` before `message`; `Error`'s and `Error.prototype`'s own keys
+take V8's order. Setting the default takes the two members away and puts
+QuickJS's orders back, and a `captureStackTrace` a page kept refuses with
+`TypeError: Illegal invocation` while the dialect is the default. Under
+`v8` the block `JS_GetErrorFrames` reads holds the frames the limit takes
+and on past them to the first frame of a script with debug data that is
+no host implementation's (patch 0062), so a host still finds where the
+error was made; under the default it holds
+every frame. `os64_js_error_stack` lays it out in the classic text in
+both dialects.
+The runtime's console prints a `stack` that is a string alone under `v8`,
+since it begins with the error's head (CHROME_LIKE.md § 5 CL.12).
+
+Patch 0055 gives the `v8` dialect V8's words for the errors a page meets
+most and adds no export: a read or write on null or undefined, a call of
+what is no function and `new` of what is no constructor (the value written
+as V8 writes one, with nothing run), a name not defined or read before its
+initialization, `this` before `super()` and a primitive returned from a
+derived constructor, a constant assigned, a read-only or getter-only
+property written in strict code, iteration of what is not iterable, `in`
+on a primitive, BigInt and Symbol conversions, a revoked proxy, lengths and
+digit and radix ranges, JSON's errors with V8's position, line and column,
+and a regular expression's refusals. A stack that runs out says `Maximum
+call stack size exceeded`. The global `InternalError`
+is taken away while the dialect is `v8`, if it is still the realm's own,
+and given back, not enumerable, where the global has none when the default
+returns. Under the default every message is QuickJS's (CHROME_LIKE.md § 5
+CL.11).
+
+A stack that runs out is a `RangeError` in both dialects (patch 0075), in
+a call or a builtin, or in the parser, for `eval`, `Function`, a script, a
+module and `JSON.parse`. Its stack is that of the frames running, so a
+script the host compiles with no script running has no place in it. A
+regular expression whose compile runs out of stack is the parse's
+`RangeError` when it is a literal in the source, and a `SyntaxError` from
+the `RegExp` constructor and `compile()`, as in V8.
+
+A list spread into a call, or handed to `apply`, `Reflect.apply` or
+`Reflect.construct`, holds at most 120,000 values (patch 0076). A longer one
+is a `RangeError`, in V8's words for a stack that ran out under the `v8`
+dialect. The list is a block of the runtime's heap, 16 bytes a value, and a
+bound function whose own values and the call's come to more than 1,024 takes
+one more, so both count against `memory_bytes`, and one the heap has no
+room for is any refused allocation: the runtime has failed, whatever the
+script caught.
+
+The lists of the calls under way hold at most 480,000 values together, a
+bound function's own values among them where they are joined on the heap. A
+call past that is the `RangeError` of a stack that ran out, so a recursion
+that hands a long list on ends there with the runtime sound.
+
+### Well-known symbols of explicit resource management
+
+Patch 0056 adds no export. `Symbol.dispose` and `Symbol.asyncDispose` are
+well-known symbols in every context, non-writable, non-enumerable and
+non-configurable, described as `Symbol.dispose` and `Symbol.asyncDispose`,
+and not in the registry. Nothing of the proposal that names them comes with
+them: no `using`, no `DisposableStack`, and no built-in has a
+`[Symbol.dispose]` method (CHROME_LIKE.md § 5 CL.31).
+
+### Explicit browser legacy caller helper
+
+Patch 0057 exports `JS_GetLegacyFunctionCaller`, for a browser's
+`Function.prototype.caller` accessor; a standalone context leaves QuickJS's
+throwing `Function.prototype.caller` unchanged. For an ordinary non-strict
+function of the calling context it answers the function that called the
+function's innermost active frame, or null when it is not running. The
+search passes over an eval's and a script's top level and ends at a native
+frame, and a strict caller, a caller of another realm and a host caller are
+answered as null. A function that links no frame of its own (one made
+with `JS_NewCFunctionData` or `JS_NewCFunctionDataOwnRealm`, or a bound
+function) is not on the stack the search walks, so the search passes it
+and answers the function below it, as V8 passes over Blink's natives; a
+host's ordinary C function (`JS_NewCFunction2` and its kin) links a
+frame, which ends the search as an engine built-in's does. Every other
+function kind is refused
+with a TypeError, in V8's words under the `v8` dialect, as
+`JS_GetLegacyFunctionArguments`'s refusals are (CHROME_LIKE.md § 5 CL.32). Nothing is allocated.
+
+### Explicit browser RegExp legacy statics
+
+Patch 0058 exports `JS_InstallLegacyRegExpStatics(ctx)`, which gives the
+context's `RegExp` the legacy statics as V8 has them: `input` and `$_`,
+`lastMatch` and `$&`, `lastParen` and `$+`, `leftContext` and `` $` ``,
+`rightContext` and `$'`, then `$1` to `$9`, each an accessor pair, not
+enumerable, ahead of `escape`. From the install on, each successful match
+the context's own regular-expression built-ins make, for a subclass too and
+whoever calls them, records the subject and its captures in the context
+with nothing allocated; a failed match changes nothing. The getters answer for any
+receiver, and only `input` and `$_` store what is assigned. A second
+install changes nothing; a context that does not install them keeps no
+match (CHROME_LIKE.md § 5 CL.33).
+
+`JS_HoldRegExpLegacy(ctx, hold)` holds them for a match the host makes
+for itself: while held, the context's matches record nothing. It returns
+whether they were held before, which the host gives back once its match
+is done, whatever the match did. libdom holds them around a control's
+`pattern`.
+
+### Explicit browser Date zone name
+
+Patch 0059 exports `JS_SetDateZoneNamer(ctx, namer)`. Once set, the
+context's local Date text (`toString`, `toTimeString` and `Date()` called
+as a function) asks the namer, a C function, for the zone's name at the
+instant, giving it the time value and the offset the text shows (minutes
+east) and a buffer of the text's own; the name it writes follows the
+offset in parentheses, as V8 writes it, and a namer that writes nothing
+leaves the text at the offset. No script runs and nothing is allocated
+for it beyond the text's string. `NULL` takes it away, and with none set
+the text is QuickJS's. libjs's Intl install sets it to the namer of the
+machine's zone (intl.c; CHROME_LIKE.md § 5 CL.14).
+
+### Math.hypot as V8 computes it
+
+Patch 0060 computes `Math.hypot` as V8 does, in every context and dialect,
+so its last digit is V8's (CHROME_LIKE.md § 5 CL.13). It adds no export.
+
+### A value's kind, and the builtins' own conversions
+
+Patch 0066 exports what the console needs to run exactly what Chrome's
+runs (CHROME_LIKE.md § 5 CL.37). `JS_GetValueKind` names a value's kind
+(primitive, Proxy, Array, Error, function, RegExp, Date, a String, Number,
+Boolean, Symbol or BigInt object, or another object) by its class, running nothing and
+asking a Proxy nothing; `JS_GetWrappedPrimitive` gives a wrapper's
+primitive without its `valueOf`. `JS_StringFunction`, `JS_ParseIntDecimal`,
+`JS_ParseFloat` and `JS_ObjectProtoToString` are the engine's own
+`String(x)`, `parseInt(x, 10)`, `parseFloat(x)` and intrinsic
+`Object.prototype.toString`, so a page that replaces the globals changes
+nothing they do; each runs what the builtin runs. `JS_IsUncatchableException`
+says the pending exception is one no script can catch (the engine's
+interrupt, or one a native marked with `JS_SetUncatchableException`).
+
+### A join's cycle check
+
+Patch 0067 gives each context the set of objects its joins are joining,
+as V8 keeps it, in every context and dialect: `Array.prototype.join`,
+`toLocaleString` and the typed arrays' two answer the empty string for a
+receiver their own realm is joining already (CHROME_LIKE.md § 5 CL.41).
+The two toLocaleStrings hand each element's `toLocaleString` the locales
+and the options, two arguments whatever the caller passed, as ECMA-402
+has them, so the Intl install leaves them in place and a realm with Intl
+runs these same functions; under the v8 dialect an element whose
+`toLocaleString` is no function throws in V8's words for a builtin's
+callee (`number 5 is not a function`). It adds no export. A context is
+freed with no join in progress, which `JS_FreeContext` asserts: the join's
+function object holds its realm for the whole call.
+
+### The engine's own count
+
+Patch 0068 counts the bytes the engine's blocks hold as they are given
+out and freed: a small block at its size class, a large one at the host's
+usable size. It exports `JS_GetMallocUsed` (the count, which
+`os64_js_heap_used` reads), `JS_WalkMallocSmallUsed` (the small blocks'
+count beside a walk of the arenas, for tests) and
+`JS_SetMallocUsedAtTeardown` (where `JS_FreeRuntime` reports what is still
+counted once everything is freed). libjs's runtime asks for that report
+on every runtime it makes; it is never an abort in a shipped program, and
+a build with `OS64_JS_TEARDOWN_CHECK` (libjs's and the DOM host's suites)
+stops with `jsport_fatal` on a nonzero remainder from a teardown that
+leaked nothing of its own.
 
 ### Named "not a function"
 

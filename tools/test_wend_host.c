@@ -1101,16 +1101,21 @@ static void form_edge_checks(void)
                      40, want, 2);
     }
     {
-        // A FRAGMENT IS PERCENT-ENCODED AND THE `id` IT NAMES IS NOT, so the
-        // one stored is decoded — every heading with a space in its id
+        // A FRAGMENT IS PERCENT-ENCODED AND THE `id` IT NAMES IS NOT: the
+        // one stored is as the address spells it, and the lookup finds the
+        // element by its decoding — every heading with a space in its id
         // depends on it.
         wend_page_t *page = render_html_text(
             "<p><a href='#section%202'>go</a><h2 id='section 2'>Two</h2>",
             40, "http://host/p");
         CHECK(page != NULL && page && page->nspots == 1);
         if (page && page->nspots == 1) {
-            CHECK(strcmp(link_of(page, 0)->href.fragment, "section 2") == 0);
-            CHECK(fixture_node_line(page, link_of(page, 0)->href.fragment) >= 0);
+            const os64_html_node_t *node = NULL;
+            CHECK(strcmp(link_of(page, 0)->href.fragment, "section%202") == 0);
+            CHECK(os64_page_resolve_fragment(model_of(page), link_of(page, 0)->href.fragment, &node) ==
+                      OS64_PAGE_REASON_OK &&
+                  node != NULL && wend_node_line(page, node) == fixture_node_line(page, "section 2") &&
+                  wend_node_line(page, node) >= 0);
             wend_page_free(page);
         }
     }

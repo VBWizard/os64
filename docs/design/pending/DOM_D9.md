@@ -33,7 +33,10 @@ name, is the page that proves it.
   running script answers the document and changes nothing, which is also
   the standard (a script-inserted parser cannot be opened over). Any other
   `open()`, and any `write()` with no insertion point, throws
-  `InvalidStateError` naming the reason. DOM.md's booked row stands.
+  `InvalidStateError` naming the reason. DOM.md's booked row stands for
+  the root's document; a frame's window document is reopened since F3.4
+  (IFRAME.md § A frame's document reopened, which also ignores a write
+  from a script of a file, in the root too).
 - **A written script runs after the writing script, not inside it.** The
   standard runs an inline `<script>` that `write` produced synchronously,
   nested in the writer; D7 ruled a script a verb connected runs at the
@@ -98,12 +101,21 @@ index, which lies beyond W and beyond everything S wrote before, so its
 text waits behind W as the hold does. A write while stopped at W answers
 `OS64_HTML_SCRIPT` again, as a `feed` while stopped does.
 
+**A W with nothing to run is no stop** (`os64_html_parser_pass`). HTML
+prepares W inside the write, and a script that is empty, of no script type
+or not connected comes back from that unstarted. So the host asks as the write answers
+(`os64_dom_script_written`) and passes it by there: `p->script` is S again,
+the pump goes on to S's insertion index, and S finds what it wrote after W
+in the tree. What S does to W next runs it as any script a script fills or connects: its
+text at once, inside S; its `src` when it arrives, blocking nothing. Left
+for the stop after S, W would run late and its `src` would hold the parse.
+
 **`resume` is the host saying "the script I was running is done."** Today
 it clears `p->script` and pumps. After D9:
 
 1. If `running` is set, the run is over: `running = NULL`. If `p->script`
    is still that script (it wrote, and nothing it wrote stopped the
-   parse), clear it as today. If `p->script` is another (a written W found
+   parse, or all that did was passed by), clear it as today. If `p->script` is another (a written W found
    during its writes), leave it: W is the parse's next stop and the call
    answers `OS64_HTML_SCRIPT` at once, pumping nothing, so the host runs W
    through the same door it ran S.
@@ -315,7 +327,7 @@ text in order; the rest of the D7 fixture pages and D4's walk unchanged.
 | Debt | Why it waits | Trigger |
 |---|---|---|
 | A written inline script runs after its writer's task, not inside the write call | libjs refuses nested top-level evaluation; the document order is the same | a page whose writer reads what its written script defined, in the same script |
-| `document.open()` as a new document, and `document.write` after the parse ended | it replaces the document (DOM.md's row) | a page that needs it |
+| `document.open()` as a new document, and `document.write` after the parse ended, on the root's document (a frame's is reopened: IFRAME.md § A frame's document reopened) | it replaces the page (DEBTS.md's row) | a page that needs it |
 | A written `<meta charset>` | the encoding is chosen before any script runs, and libhtml never re-parses | none expected |
 | A stack of insertion points | one script runs at a time; the index is the stack's base case | a nested run, which the row above would bring |
 

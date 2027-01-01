@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>scrollIntoView: the first invalid field</title>
+<!-- Read by eye (MEMBERS.md § scrollIntoView's seam), and loaded whole by
+     the scripts host (tools/test_yonder_scripts_host.c, the page's case).
+     Each "Check" button finds its form's first field that fails
+     checkValidity(), scrolls it into view centred, outlines it, and writes
+     its row in the bar: the field, where each view stopped, and what the
+     call's promise gave. Pass: the outlined field is in view near the
+     middle of what holds it (the page's view; the green box inside the
+     blue one; the frame's view, with the frame brought into the page's),
+     and the row says "resolved, interrupted false".
+     The frame row needs the page over http (tools/pages_serve.py): opened
+     as file:, the frame is another origin and its row says so.
+     Every box has a height of its own, so where a field lies does not
+     depend on the font, and the rows' numbers can be set beside Chrome's. -->
+<style>
+body { margin: 0; font: 20px/1 sans-serif; background: #f4f4f4; }
+.bar { position: sticky; top: 0; height: 150px; box-sizing: border-box; padding: 6px 16px; overflow: hidden;
+       background: #333; color: white; z-index: 1; }
+.bar button { font: inherit; height: 34px; }
+.bar div { height: 30px; line-height: 30px; white-space: nowrap; overflow: hidden; }
+h1, h2 { margin: 0; height: 50px; line-height: 50px; padding: 0 16px; overflow: hidden; }
+p.note { margin: 0; height: 60px; padding: 0 16px; font-size: 16px; line-height: 20px; overflow: hidden; }
+form { margin: 0 16px; padding: 8px 12px; background: white; border: 2px solid #888; }
+label { display: block; position: relative; height: 40px; line-height: 40px; }
+input { position: absolute; top: 5px; left: 240px; height: 30px; width: 14em; box-sizing: border-box;
+        margin: 0; font: inherit; }
+input.found { outline: 4px solid #d00; background: #fee; }
+.outer { height: 260px; overflow: auto; margin: 0 16px; border: 3px solid #36c; background: #eef; }
+.inner { height: 180px; overflow: auto; margin: 300px 20px; border: 3px solid #393; background: #efe; }
+.tail { height: 400px; }
+iframe { display: block; width: 700px; height: 280px; margin: 0 16px; border: 3px solid #c63; }
+.gap { height: 900px; }
+</style>
+<div class="bar">
+  <button id="b1">Check the page's form</button>
+  <button id="b2">Check the nested scroller</button>
+  <button id="b3">Check the frame</button>
+  <div id="s1">Page: not pressed</div>
+  <div id="s2">Nested: not pressed</div>
+  <div id="s3">Frame: not pressed</div>
+</div>
+<h1>scrollIntoView</h1>
+<p class="note">Fill nothing, and press each button. For the frame, open this page over http
+(tools/pages_serve.py, then /scroll-into-view.html on its port).</p>
+<h2>1. The page's form</h2>
+<form id="f1"></form>
+<div class="gap"></div>
+<h2>2. A form two scrollers deep (blue holds green)</h2>
+<div class="outer"><div class="inner" id="inner"><form id="f2"></form></div><div class="tail"></div></div>
+<div class="gap"></div>
+<h2>3. A form in a frame</h2>
+<iframe id="fr" src="scroll-into-view-frame.html"></iframe>
+<div class="gap"></div>
+<script>
+// Thirty fields, the twenty-second the first that is required and empty
+// (scroll-into-view-frame.html fills its own the same way).
+function fill(form) {
+  const doc = form.ownerDocument;
+  for (let i = 1; i <= 30; i++) {
+    const l = doc.createElement('label'), x = doc.createElement('input');
+    l.textContent = 'Field ' + i + (i >= 22 ? ' (required)' : '');
+    if (i >= 22) x.required = true; else x.value = 'filled';
+    l.appendChild(x); form.appendChild(l);
+  }
+}
+// The form's first field that does not pass its checks.
+function firstInvalid(form) {
+  for (const e of form.elements) if (e.willValidate && !e.checkValidity()) return e;
+  return null;
+}
+async function check(form, row, name, where) {
+  const say = text => { document.getElementById(row).textContent = name + ': ' + text; };
+  if (!form) { say(where()); return; }
+  for (const old of form.querySelectorAll('.found')) old.classList.remove('found');
+  const first = firstInvalid(form);
+  if (!first) { say('nothing invalid'); return; }
+  first.classList.add('found');
+  let r;
+  try { r = first.scrollIntoView({block: 'center'}); }
+  catch (e) { say('scrollIntoView threw ' + e.name); return; }
+  say('scrolling...');
+  let v;
+  try { v = await r; }
+  catch (e) { say('the promise rejected, ' + e.name); return; }
+  say(first.parentNode.firstChild.textContent + ' shown, ' + where() + ', promise ' +
+      (v && typeof v === 'object' ? 'resolved, interrupted ' + v.interrupted : 'gave ' + String(v)));
+}
+fill(document.getElementById('f1'));
+fill(document.getElementById('f2'));
+const fr = document.getElementById('fr');
+function frameForm() {
+  let doc = null;
+  try { doc = fr.contentDocument; } catch (e) { doc = null; }
+  return doc && doc.getElementById('f3');
+}
+document.getElementById('b1').onclick = () =>
+  check(document.getElementById('f1'), 's1', 'Page', () => 'scrollY ' + Math.round(scrollY));
+document.getElementById('b2').onclick = () => {
+  const inner = document.getElementById('inner');
+  check(document.getElementById('f2'), 's2', 'Nested', () => 'inner ' + Math.round(inner.scrollTop) +
+        ', outer ' + Math.round(inner.parentNode.scrollTop) + ', scrollY ' + Math.round(scrollY));
+};
+document.getElementById('b3').onclick = () => {
+  if (!frameForm()) {
+    check(null, 's3', 'Frame', () => fr.contentDocument === null
+      ? 'the frame\'s document cannot be reached (opened as file:? open the page over http)'
+      : 'the frame\'s form is not there yet');
+    return;
+  }
+  check(frameForm(), 's3', 'Frame', () => 'frame scrollY ' + Math.round(fr.contentWindow.scrollY) +
+        ', scrollY ' + Math.round(scrollY));
+};
+</script>

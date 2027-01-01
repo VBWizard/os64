@@ -1,0 +1,168 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web Audio · lifetime and capacity</title>
+<style>
+body { font: 18px sans-serif; margin: 3em; color: #183447; background: #f4f7fb }
+h1 { font-size: 26px }
+#result, #live { font-weight: bold; color: #075a65 }
+pre { line-height: 1.6; white-space: pre-wrap }
+button { padding: .5em 1em; font-size: 18px }
+</style>
+<h1>Web Audio lifetime</h1>
+<h2>Live playback</h2>
+<p>Listen for ten quiet ticks per second for one minute. Check for gaps or bunching.</p>
+<button id="play" type="button">Play 600 ticks</button>
+<p id="live" aria-live="polite">Ready</p>
+<h2>Capacity and timing</h2>
+<p>This silent test measures the pause when a full graph needs another gain.
+The second run keeps 40,000 extra objects in memory.</p>
+<button id="start">Run checks</button>
+<p id="result">Ready</p>
+<pre id="report"></pre>
+<script>
+const result = document.getElementById("result"), report = document.getElementById("report");
+const button = document.getElementById("start");
+const turn = () => new Promise(resolve => setTimeout(resolve, 0));
+async function measure(count) {
+    const heap = Array.from({length:count}, (_, i) => ({i, next:i+1, tag:"item"+i}));
+    const c = new OfflineAudioContext(1,128,48000);
+    try {
+        let held = Array.from({length:511}, () => c.createGain());
+        // Drop the cycles just before the next creation, in this same task.
+        held = null;
+        const begin = performance.now();
+        const first = c.createGain();
+        const reuse = performance.now() - begin;
+        held = [first];
+        while (held.length < 511) held.push(c.createGain());
+        function refusal() {
+            const t = performance.now();
+            try { c.createGain(); }
+            catch (e) {
+                if (e.name === "RangeError") return performance.now() - t;
+                throw e;
+            }
+            throw Error("A full graph admitted another node");
+        }
+        const full = refusal();
+        await turn();
+        const again = refusal();
+        if (held[510].gain.value !== 1 || (count && heap[count-1].next !== count))
+            throw Error("Lost a retained object");
+        report.textContent += count + " extra objects\n  Reuse " + reuse.toFixed(2) +
+            " ms   Full " + full.toFixed(2) + " ms   Next task " + again.toFixed(2) + " ms\n";
+    } finally { await c.close(); }
+}
+button.addEventListener("click", async () => {
+    play.disabled = button.disabled = true;
+    report.textContent = "";
+    result.textContent = "Checking";
+    try {
+        for (let i=0; i<32; ++i) {
+            new AudioContext();
+            new OfflineAudioContext(1,128,48000);
+        }
+        const c = new OfflineAudioContext(1,128,48000);
+        try {
+            for (let i=0; i<4096; ++i) c.createGain();
+        } finally { await c.close(); }
+        report.textContent = "32 live and 32 offline contexts, 4,096 gains in a click handler\n";
+        await turn();
+        await measure(0);
+        await turn();
+        await measure(40000);
+        result.textContent = "PASS";
+    } catch (e) {
+        result.textContent = "FAIL " + e;
+    } finally { play.disabled = button.disabled = false; }
+});
+
+const play = document.getElementById("play");
+const live = document.getElementById("live");
+let run = null;
+
+function show(r, message) {
+    live.textContent = message + " · " + r.started + " started · " + r.ended +
+        " ended · " + r.refused + " refusals";
+}
+async function finish(r, message) {
+    if (run !== r || r.closing) return;
+    r.closing = true;
+    play.disabled = true;
+    clearTimeout(r.timer);
+    clearTimeout(r.deadline);
+    try {
+        if (r.ctx) await r.ctx.close();
+    } catch (error) {
+        message = "Close failed · " + error;
+    }
+    show(r, message);
+    run = null;
+    play.textContent = "Play 600 ticks";
+    play.disabled = button.disabled = false;
+}
+function failed(r, error) {
+    if (run !== r || r.closing) return;
+    if (error.name === "RangeError" || error.name === "NotSupportedError") ++r.refused;
+    finish(r, "Failed · " + error);
+}
+
+// A 100 ms buffer keeps the output queue fed between the short sounds.
+// Reuse its samples, but give each tick a new source and gain.
+function tickBuffer(c) {
+    const b = c.createBuffer(1, c.sampleRate / 10, c.sampleRate);
+    const data = b.getChannelData(0);
+    for (let i = 0; i < data.length; ++i) {
+        const t = i / c.sampleRate;
+        data[i] = Math.sin(2 * Math.PI * 660 * t) * Math.min(1, t / .002) * Math.exp(-95 * t);
+    }
+    return b;
+}
+function scheduleTicks(r) {
+    if (run !== r || r.closing) return;
+    try {
+        const c = r.ctx, horizon = c.currentTime + .5;
+        while (r.started < 600 && r.first + r.started / 10 < horizon) {
+            const when = r.first + r.started / 10;
+            const source = c.createBufferSource(), gain = c.createGain();
+            source.buffer = r.buffer;
+            source.connect(gain).connect(r.master);
+            source.onended = () => {
+                if (run !== r || r.closing) return;
+                ++r.ended;
+                if (r.ended % 10 === 0) show(r, "Playing");
+                if (r.ended === 600) {
+                    // Leave the last block in the device queue time to drain.
+                    r.timer = setTimeout(() => finish(r, "Complete"), 500);
+                }
+            };
+            if (when <= c.currentTime) throw Error("Missed a tick deadline");
+            source.start(when);
+            ++r.started;
+        }
+        if (r.started < 600) r.timer = setTimeout(() => scheduleTicks(r), 50);
+    } catch (error) { failed(r, error); }
+}
+play.addEventListener("click", async () => {
+    if (run) { await finish(run, "Stopped"); return; }
+    const r = run = {started:0, ended:0, refused:0};
+    button.disabled = true;
+    play.textContent = "Stop";
+    show(r, "Starting");
+    try {
+        r.ctx = new AudioContext();
+        r.deadline = setTimeout(() => finish(r, "Activation timed out"), 5000);
+        await r.ctx.resume();
+        if (run !== r || r.closing) return;
+        clearTimeout(r.deadline);
+        r.deadline = setTimeout(() => finish(r, "Playback timed out"), 65000);
+        r.master = r.ctx.createGain();
+        r.master.gain.value = .08;
+        r.master.connect(r.ctx.destination);
+        r.buffer = tickBuffer(r.ctx);
+        r.first = r.ctx.currentTime + .25;
+        scheduleTicks(r);
+        if (!r.closing) show(r, "Playing");
+    } catch (error) { failed(r, error); }
+});
+</script>

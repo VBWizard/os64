@@ -16,6 +16,10 @@ typedef struct {
     float rate;
 } DAudioSamples;
 
+// Private writable planes, valid until delivery or disposal of the result.
+JSValue d_audio_render_buffer(os64_dom_t *, JSContext *, uint32_t channels, uint32_t frames,
+                              float rate, float **planes);
+
 JSValue d_audio_decoded_buffer(os64_dom_t *, JSContext *, uint32_t channels, uint32_t frames, float rate, void *job);
 
 /* Pass a zero-initialized or released handle. An externally detached channel

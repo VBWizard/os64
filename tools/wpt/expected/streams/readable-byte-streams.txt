@@ -29,6 +29,30 @@ bad-buffers-and-views.any.html	ReadableStream with byte source: respondWithNewVi
 bad-buffers-and-views.any.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view's buffer has been detached (in the readable state)
 bad-buffers-and-views.any.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view's buffer is zero-length (in the closed state)
 bad-buffers-and-views.any.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view's buffer is zero-length (in the readable state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: enqueue() throws if the BYOB request's buffer has been detached (in the closed state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: enqueue() throws if the BYOB request's buffer has been detached (in the readable state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: enqueuing a zero-length buffer throws
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: enqueuing a zero-length view on a non-zero-length buffer throws
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: enqueuing an already-detached buffer throws
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: read()ing from a closed stream still transfers the buffer
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: read()ing from a stream with queued chunks still transfers the buffer
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: reading into a zero-length buffer rejects
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: reading into a zero-length view on a non-zero-length buffer rejects
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: reading into an already-detached buffer rejects
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respond() throws if the BYOB request's buffer has been detached (in the closed state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respond() throws if the BYOB request's buffer has been detached (in the readable state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view has a different offset (in the closed state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view has a different offset (in the readable state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view has a larger length (in the readable state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view is non-zero-length (in the closed state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view is zero-length on a non-zero-length buffer (in the readable state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view's buffer has a different length (autoAllocateChunkSize)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view's buffer has a different length (in the closed state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view's buffer has a different length (in the readable state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view's buffer has been detached (in the closed state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view's buffer has been detached (in the readable state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view's buffer is zero-length (in the closed state)
+bad-buffers-and-views.any.worker.html	ReadableStream with byte source: respondWithNewView() throws if the supplied view's buffer is zero-length (in the readable state)
 construct-byob-request.any.html	ReadableStreamBYOBRequest constructor should throw when passed a fake ReadableByteStreamController and a fake view
 construct-byob-request.any.html	ReadableStreamBYOBRequest constructor should throw when passed a fake ReadableByteStreamController and a null view
 construct-byob-request.any.html	ReadableStreamBYOBRequest constructor should throw when passed a fake ReadableByteStreamController and a real view
@@ -45,8 +69,26 @@ construct-byob-request.any.html	ReadableStreamBYOBRequest constructor should thr
 construct-byob-request.any.html	ReadableStreamBYOBRequest constructor should throw when passed a undefined ReadableByteStreamController and a null view
 construct-byob-request.any.html	ReadableStreamBYOBRequest constructor should throw when passed a undefined ReadableByteStreamController and a real view
 construct-byob-request.any.html	ReadableStreamBYOBRequest constructor should throw when passed a undefined ReadableByteStreamController and a undefined view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a fake ReadableByteStreamController and a fake view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a fake ReadableByteStreamController and a null view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a fake ReadableByteStreamController and a real view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a fake ReadableByteStreamController and a undefined view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a null ReadableByteStreamController and a fake view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a null ReadableByteStreamController and a null view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a null ReadableByteStreamController and a real view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a null ReadableByteStreamController and a undefined view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a real ReadableByteStreamController and a fake view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a real ReadableByteStreamController and a null view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a real ReadableByteStreamController and a real view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a real ReadableByteStreamController and a undefined view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a undefined ReadableByteStreamController and a fake view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a undefined ReadableByteStreamController and a null view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a undefined ReadableByteStreamController and a real view
+construct-byob-request.any.worker.html	ReadableStreamBYOBRequest constructor should throw when passed a undefined ReadableByteStreamController and a undefined view
 crashtests/tee-locked-stream.any.html	tee() on a locked byte stream does not crash
+crashtests/tee-locked-stream.any.worker.html	tee() on a locked byte stream does not crash
 enqueue-with-detached-buffer.any.html	enqueue after detaching byobRequest.view.buffer should throw
+enqueue-with-detached-buffer.any.worker.html	enqueue after detaching byobRequest.view.buffer should throw
 general.any.html	ReadableStream constructor should not accept a strategy with a size defined if type is "bytes"
 general.any.html	ReadableStream with byte source can be constructed with no errors
 general.any.html	ReadableStream with byte source: A stream must be errored if close()-d before fulfilling read(view) with Uint16Array
@@ -149,6 +191,7 @@ general.any.html	getReader({mode: "byob"}) throws on non-bytes streams
 general.any.html	getReader({mode}) must perform ToString()
 general.any.html	pull() resolving should not resolve read()
 patched-global.any.html	Patched then() sees byobRequest after filling all pending pull-into descriptors
+patched-global.any.worker.html	Patched then() sees byobRequest after filling all pending pull-into descriptors
 read-min.any.html	ReadableStream with byte source: 3 byte enqueue(), then close(), then read({ min }) with 2-element Uint16Array must fail
 read-min.any.html	ReadableStream with byte source: cancel() with partially filled pending read({ min }) request
 read-min.any.html	ReadableStream with byte source: enqueue(), read({ min }) partially, then read()
@@ -173,9 +216,36 @@ read-min.any.html	ReadableStream with byte source: read({ min: 3 }) on a 3-byte 
 read-min.any.html	ReadableStream with byte source: read({ min: 3 }) on a 5-byte Uint8Array, then multiple enqueue() up to 3 bytes
 read-min.any.html	ReadableStream with byte source: read({ min: 3 }) on a 5-byte Uint8Array, then multiple enqueue() up to 4 bytes
 read-min.any.html	ReadableStream with byte source: tee() with read({ min }) from branch1 and read() from branch2
+read-min.any.worker.html	ReadableStream with byte source: 3 byte enqueue(), then close(), then read({ min }) with 2-element Uint16Array must fail
+read-min.any.worker.html	ReadableStream with byte source: cancel() with partially filled pending read({ min }) request
+read-min.any.worker.html	ReadableStream with byte source: enqueue(), read({ min }) partially, then read()
+read-min.any.worker.html	ReadableStream with byte source: enqueue(), then read({ min })
+read-min.any.worker.html	ReadableStream with byte source: enqueue(), then read({ min }) with smaller views
+read-min.any.worker.html	ReadableStream with byte source: getReader(), read({ min }), then cancel()
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) on a closed stream
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) on an errored stream
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) rejects if min is 0
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) rejects if min is larger than view's length (DataView)
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) rejects if min is larger than view's length (Uint16Array)
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) rejects if min is larger than view's length (Uint8Array)
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) rejects if min is negative
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) when closed before view is filled
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) when closed immediately after view is filled
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) with 2-element Uint16Array, then 3 byte enqueue(), then close() must fail
+read-min.any.worker.html	ReadableStream with byte source: read({ min }) with a DataView
+read-min.any.worker.html	ReadableStream with byte source: read({ min }), then error()
+read-min.any.worker.html	ReadableStream with byte source: read({ min }), then read()
+read-min.any.worker.html	ReadableStream with byte source: read({ min }), then respondWithNewView() with a transferred ArrayBuffer
+read-min.any.worker.html	ReadableStream with byte source: read({ min: 3 }) on a 3-byte Uint8Array, then multiple enqueue() up to 3 bytes
+read-min.any.worker.html	ReadableStream with byte source: read({ min: 3 }) on a 5-byte Uint8Array, then multiple enqueue() up to 3 bytes
+read-min.any.worker.html	ReadableStream with byte source: read({ min: 3 }) on a 5-byte Uint8Array, then multiple enqueue() up to 4 bytes
+read-min.any.worker.html	ReadableStream with byte source: tee() with read({ min }) from branch1 and read() from branch2
 respond-after-enqueue.any.html	byobRequest.respond() after enqueue() should not crash
 respond-after-enqueue.any.html	byobRequest.respond() after enqueue() with double read should not crash
 respond-after-enqueue.any.html	byobRequest.respond() with cached byobRequest after enqueue() should not crash
+respond-after-enqueue.any.worker.html	byobRequest.respond() after enqueue() should not crash
+respond-after-enqueue.any.worker.html	byobRequest.respond() after enqueue() with double read should not crash
+respond-after-enqueue.any.worker.html	byobRequest.respond() with cached byobRequest after enqueue() should not crash
 tee.any.html	ReadableStream teeing with byte source: canceling both branches in reverse order should aggregate the cancel reasons into an array
 tee.any.html	ReadableStream teeing with byte source: canceling both branches in sequence with delay
 tee.any.html	ReadableStream teeing with byte source: canceling both branches should aggregate the cancel reasons into an array
@@ -216,6 +286,46 @@ tee.any.html	ReadableStream teeing with byte source: stops pulling when original
 tee.any.html	ReadableStream teeing with byte source: stops pulling when original stream errors while branch 1 is reading
 tee.any.html	ReadableStream teeing with byte source: stops pulling when original stream errors while branch 2 is reading
 tee.any.html	Running templatedRSTeeCancel with ReadableStream teeing with byte source
+tee.any.worker.html	ReadableStream teeing with byte source: canceling both branches in reverse order should aggregate the cancel reasons into an array
+tee.any.worker.html	ReadableStream teeing with byte source: canceling both branches in sequence with delay
+tee.any.worker.html	ReadableStream teeing with byte source: canceling both branches should aggregate the cancel reasons into an array
+tee.any.worker.html	ReadableStream teeing with byte source: canceling branch1 should finish when branch2 reads until end of stream
+tee.any.worker.html	ReadableStream teeing with byte source: canceling branch1 should finish when branch2 reads with a BYOB reader until end of stream
+tee.any.worker.html	ReadableStream teeing with byte source: canceling branch1 should finish when original stream errors
+tee.any.worker.html	ReadableStream teeing with byte source: canceling branch1 should not impact branch2
+tee.any.worker.html	ReadableStream teeing with byte source: canceling branch2 should not impact branch1
+tee.any.worker.html	ReadableStream teeing with byte source: chunks for BYOB requests from branch 1 should be cloned to branch 2
+tee.any.worker.html	ReadableStream teeing with byte source: chunks should be cloned for each branch
+tee.any.worker.html	ReadableStream teeing with byte source: close when both branches have pending BYOB reads
+tee.any.worker.html	ReadableStream teeing with byte source: closing the original should close the branches
+tee.any.worker.html	ReadableStream teeing with byte source: enqueue() and close() while both branches are pulling
+tee.any.worker.html	ReadableStream teeing with byte source: erroring a teed stream should properly handle canceled branches
+tee.any.worker.html	ReadableStream teeing with byte source: erroring the original should error pending reads from BYOB reader
+tee.any.worker.html	ReadableStream teeing with byte source: erroring the original should error pending reads from default reader
+tee.any.worker.html	ReadableStream teeing with byte source: erroring the original should immediately error the branches
+tee.any.worker.html	ReadableStream teeing with byte source: errors in the source should propagate to both branches
+tee.any.worker.html	ReadableStream teeing with byte source: failing to cancel the original stream should cause cancel() to reject on branches
+tee.any.worker.html	ReadableStream teeing with byte source: failing to cancel when canceling both branches in sequence with delay
+tee.any.worker.html	ReadableStream teeing with byte source: pull with BYOB reader, then pull with default reader
+tee.any.worker.html	ReadableStream teeing with byte source: pull with default reader, then pull with BYOB reader
+tee.any.worker.html	ReadableStream teeing with byte source: read from branch1 and branch2, cancel branch1, cancel branch2
+tee.any.worker.html	ReadableStream teeing with byte source: read from branch1 and branch2, cancel branch1, respond to branch2
+tee.any.worker.html	ReadableStream teeing with byte source: read from branch1 and branch2, cancel branch2, cancel branch1
+tee.any.worker.html	ReadableStream teeing with byte source: read from branch1 and branch2, cancel branch2, enqueue to branch1
+tee.any.worker.html	ReadableStream teeing with byte source: read from branch1 with default reader, then close while branch2 has pending BYOB read
+tee.any.worker.html	ReadableStream teeing with byte source: read from branch2 with default reader, then close while branch1 has pending BYOB read
+tee.any.worker.html	ReadableStream teeing with byte source: read from branch2, then read from branch1
+tee.any.worker.html	ReadableStream teeing with byte source: reading an array with a byte offset should clone correctly
+tee.any.worker.html	ReadableStream teeing with byte source: respond() and close() while both branches are pulling
+tee.any.worker.html	ReadableStream teeing with byte source: rs.tee() returns an array of two ReadableStreams
+tee.any.worker.html	ReadableStream teeing with byte source: should be able to read one branch to the end without affecting the other
+tee.any.worker.html	ReadableStream teeing with byte source: should not pull any chunks if no branches are reading
+tee.any.worker.html	ReadableStream teeing with byte source: should not pull when original is already errored
+tee.any.worker.html	ReadableStream teeing with byte source: should only pull enough to fill the emptiest queue
+tee.any.worker.html	ReadableStream teeing with byte source: stops pulling when original stream errors while both branches are reading
+tee.any.worker.html	ReadableStream teeing with byte source: stops pulling when original stream errors while branch 1 is reading
+tee.any.worker.html	ReadableStream teeing with byte source: stops pulling when original stream errors while branch 2 is reading
+tee.any.worker.html	Running templatedRSTeeCancel with ReadableStream teeing with byte source
 templated.any.html	ReadableStream with byte source (empty) BYOB reader: canceling via the reader should cause the reader to act closed
 templated.any.html	ReadableStream with byte source (empty) BYOB reader: canceling via the stream should fail
 templated.any.html	ReadableStream with byte source (empty) BYOB reader: getReader() again on the stream should fail
@@ -250,3 +360,37 @@ templated.any.html	Running templatedRSEmpty with ReadableStream with byte source
 templated.any.html	Running templatedRSEmptyReader with ReadableStream with byte source (empty) BYOB reader
 templated.any.html	Running templatedRSEmptyReader with ReadableStream with byte source (empty) default reader
 templated.any.html	Running templatedRSThrowAfterCloseOrError with ReadableStream with byte source
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: canceling via the reader should cause the reader to act closed
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: canceling via the stream should fail
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: getReader() again on the stream should fail
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: instances have the correct methods and properties
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: locked should be true
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: read() should never settle
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: read() should return distinct promises each time
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: releasing the lock should cause closed calls to reject with a TypeError
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: releasing the lock should cause further read() calls to reject with a TypeError
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: releasing the lock should cause locked to become false
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: releasing the lock should reject all pending read requests
+templated.any.worker.html	ReadableStream with byte source (empty) BYOB reader: two read()s should both never settle
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: canceling via the reader should cause the reader to act closed
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: canceling via the stream should fail
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: getReader() again on the stream should fail
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: instances have the correct methods and properties
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: locked should be true
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: read() should never settle
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: read() should return distinct promises each time
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: releasing the lock should cause closed calls to reject with a TypeError
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: releasing the lock should cause further read() calls to reject with a TypeError
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: releasing the lock should cause locked to become false
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: releasing the lock should reject all pending read requests
+templated.any.worker.html	ReadableStream with byte source (empty) default reader: two read()s should both never settle
+templated.any.worker.html	ReadableStream with byte source (empty): calling getReader with invalid arguments should throw appropriate errors
+templated.any.worker.html	ReadableStream with byte source (empty): instances have the correct methods and properties
+templated.any.worker.html	ReadableStream with byte source: close() throws after error()
+templated.any.worker.html	ReadableStream with byte source: enqueue() throws after close()
+templated.any.worker.html	ReadableStream with byte source: enqueue() throws after enqueue() and close()
+templated.any.worker.html	ReadableStream with byte source: enqueue() throws after error()
+templated.any.worker.html	Running templatedRSEmpty with ReadableStream with byte source (empty)
+templated.any.worker.html	Running templatedRSEmptyReader with ReadableStream with byte source (empty) BYOB reader
+templated.any.worker.html	Running templatedRSEmptyReader with ReadableStream with byte source (empty) default reader
+templated.any.worker.html	Running templatedRSThrowAfterCloseOrError with ReadableStream with byte source

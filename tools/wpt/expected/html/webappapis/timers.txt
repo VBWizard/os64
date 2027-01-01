@@ -1,0 +1,40 @@
+# WPT's html/webappapis/timers in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh html/webappapis/timers --update
+# rewrites [passing].
+[required]
+[excluded]
+[passing]
+arguments.html	setInterval
+arguments.html	setTimeout
+clearinterval-from-callback.any.html	Clearing an interval from the callback should still clear it.
+clearinterval-from-callback.any.worker.html	Clearing an interval from the callback should still clear it.
+cleartimeout-clearinterval.any.html	Clear interval with clearTimeout
+cleartimeout-clearinterval.any.html	Clear timeout with clearInterval
+cleartimeout-clearinterval.any.worker.html	Clear interval with clearTimeout
+cleartimeout-clearinterval.any.worker.html	Clear timeout with clearInterval
+errors.html	setInterval, function argument
+errors.html	setInterval, string argument
+errors.html	setTimeout, function argument
+errors.html	setTimeout, string argument
+evil-spec-example.any.html	Interaction of setTimeout and WebIDL
+evil-spec-example.any.worker.html	Interaction of setTimeout and WebIDL
+missing-timeout-setinterval.any.html	Calling setInterval with no interval should be the same as if called with 0 interval
+missing-timeout-setinterval.any.html	Calling setInterval with undefined interval should be the same as if called with 0 interval
+missing-timeout-setinterval.any.worker.html	Calling setInterval with no interval should be the same as if called with 0 interval
+missing-timeout-setinterval.any.worker.html	Calling setInterval with undefined interval should be the same as if called with 0 interval
+negative-setinterval.any.html	negative-setinterval
+negative-setinterval.any.worker.html	negative-setinterval
+negative-settimeout.any.html	negative-settimeout
+negative-settimeout.any.worker.html	negative-settimeout
+setinterval-settimeout-clamping.any.html	setInterval(0) before setTimeout(0)
+setinterval-settimeout-clamping.any.html	setTimeout(0) before setInterval(0)
+setinterval-settimeout-clamping.any.worker.html	setInterval(0) before setTimeout(0)
+setinterval-settimeout-clamping.any.worker.html	setTimeout(0) before setInterval(0)
+settimeout-setinterval-handles.html	Timeouts and intervals share a set of unique active handles
+settimeout-setinterval-handles.html	setTimeout and setInterval should return numeric handles integer that is greater than zero
+timer-nesting-not-inherited-in-microtask.html	Test requires performance.now() to measure approximate timing of callbacks.
+type-long-setinterval.any.html	type-long-setinterval
+type-long-setinterval.any.worker.html	type-long-setinterval
+type-long-settimeout.any.html	type-long-settimeout
+type-long-settimeout.any.worker.html	type-long-settimeout

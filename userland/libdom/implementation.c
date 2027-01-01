@@ -45,7 +45,7 @@ bool d_window_document(os64_dom_t *dom, const os64_html_node_t *node)
 bool d_scripting(os64_dom_t *dom, const os64_html_node_t *node)
 {
     dom = d_owner(dom, node);
-    return dom->options.scripting && d_window_document(dom, node);
+    return dom->options.scripting && !d_sandboxed(dom, WAY_SANDBOX_SCRIPTS) && d_window_document(dom, node);
 }
 
 int64_t d_made_in(os64_dom_t *dom, const os64_html_node_t *node, const os64_html_node_t *document)
@@ -75,14 +75,19 @@ int d_document_type(os64_dom_t *dom, const os64_html_node_t *node)
  * its own drive a parser libhtml makes for that document
  * (os64_html_parser_for_document) in the arena that holds it, which builds
  * the tree in place: an element a script moves into the page while the
- * stream is open receives what later writes add, wherever it now is. The
+ * stream is open receives what later writes add, wherever it now is. A
+ * document Document.parseHTMLUnsafe made allows declarative shadow roots,
+ * and so does its writer's parser (with shadow trees on); every other
+ * document's writes keep their templates. The
  * record (DMadeWriter) is the arena's binding's; a call from another binding
- * of the cluster finds it there, and is refused once that binding has gone
- * (d_require_active), with nothing touched.
+ * of the cluster finds it there. A binding that has gone (a removed frame's)
+ * still serves its documents' writers until its cluster drains or the
+ * binding is freed, as Chrome does; a closed or recovering one throws.
  *
  * A written script never runs: the parser marks each one started as it
  * makes it (D_BINDING_STARTED), so it runs neither now nor when it is
- * moved into the page, as in other browsers. Where Firefox and the
+ * moved into the page, as in other browsers. One in a template's contents
+ * is not marked, and runs once a script has moved it there. Where Firefox and the
  * standard differ, Firefox's order is followed: close() fires
  * readystatechange ("interactive"), DOMContentLoaded and readystatechange
  * ("complete") at the document before it returns, and no load; and an
@@ -111,6 +116,10 @@ int d_document_type(os64_dom_t *dom, const os64_html_node_t *node)
 static const char kWriteRefused[] =
     "a document a script made could not take all that was written into it; what it took is kept";
 
+/* The declarative policy of a document Document.parseHTMLUnsafe made: it
+ * has no custom element registry, so no definition refuses a host. */
+static const os64_html_declarative_t kNoRegistry = {NULL, NULL};
+
 static DMadeWriter *writer_find(os64_dom_t *owner, const os64_html_node_t *document)
 {
     for (DMadeWriter *writer = owner->writers; writer != NULL; writer = writer->next)
@@ -137,10 +146,12 @@ static void writer_free(os64_dom_t *owner, DMadeWriter *writer)
     d_free(owner, writer);
 }
 
-/* The parsers are freed and the trees stay as they stand. No script of the
- * binding runs after its departure or drain, and a script of another
- * binding that writes to one of these documents is refused by the owner's
- * d_require_active in writer_admit, so none writes again. A second call
+/* The parsers are freed and the trees stay as they stand, so a stream left
+ * open at departure ends where it was. A script that writes to one of these
+ * documents afterwards, the binding's own (a removed frame's promise jobs
+ * run until its cluster drains) or another binding's, starts a new writer
+ * (writer_admit lets a retired binding serve), and the drain or the
+ * binding's free calls this again for it. A second call with none open
  * finds no writer. */
 void d_writers_abandon(os64_dom_t *dom)
 {
@@ -162,23 +173,27 @@ os64_html_quirks_t d_made_quirks(os64_dom_t *dom, const os64_html_node_t *docume
                                                     : (os64_html_quirks_t)document->quirks;
 }
 
-/* What open, write and close ask first: the arena's binding still serves
- * the document, the document is HTML, and no write or close of it is under
- * way. *out is its record, or NULL; false with the exception thrown. */
-static bool writer_admit(os64_dom_t *owner, JSContext *ctx, const os64_html_node_t *document, DMadeWriter **out)
+/* What open, write and close ask first, in the standard's order: the
+ * document is HTML, no write or close of it is under way, and then the
+ * arena's binding can still serve it. A retired binding can (the owner's
+ * door, asked as a member that goes on as a live window's): a removed
+ * frame's document of its own is opened, written and closed as before, as
+ * Chrome 159 does (the kit's chrome_f36b_m.txt, MR rows). 0 with *out its
+ * record, or NULL; -1 with the exception pending. */
+static int writer_admit(os64_dom_t *owner, JSContext *ctx, const os64_html_node_t *document, DMadeWriter **out)
 {
-    if (!d_require_active(owner, ctx)) return false;
     if (d_document_type(owner, document) != D_DOCUMENT_HTML) {
         d_error(ctx, "InvalidStateError", "An XML document is not opened, written or closed");
-        return false;
+        return -1;
     }
     DMadeWriter *writer = writer_find(owner, document);
     if (writer != NULL && writer->writing) {
         d_error(ctx, "InvalidStateError", "The document is being written");
-        return false;
+        return -1;
     }
+    if (d_owner_look(owner, ctx).is == D_OWNER_THROWN) return -1;
     *out = writer;
-    return true;
+    return 0;
 }
 
 /* The document open steps from "erase all event listeners and handlers"
@@ -213,8 +228,10 @@ static DMadeWriter *writer_open(os64_dom_t *owner, JSContext *ctx, const os64_ht
         return NULL;
     }
     int64_t status = OS64_HTML_OK;
-    os64_html_parser_t *parser = os64_html_parser_for_document(owner->document, (os64_html_node_t *)document,
-                                                               D_BINDING_STARTED, &status);
+    DValue *entry = d_find(owner, document);
+    os64_html_parser_t *parser = os64_html_parser_for_document_declarative(
+        owner->document, (os64_html_node_t *)document, D_BINDING_STARTED,
+        d_more_peek(entry)->declarative_roots && owner->options.shadow_trees ? &kNoRegistry : NULL, &status);
     if (parser == NULL) {
         d_html_error(ctx, status);
         d_free(owner, made);
@@ -240,8 +257,8 @@ static DMadeWriter *writer_open(os64_dom_t *owner, JSContext *ctx, const os64_ht
 JSValue d_made_open(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document)
 {
     os64_dom_t *owner = d_owner(dom, document);
-    DMadeWriter *writer;
-    if (!writer_admit(owner, ctx, document, &writer)) return JS_EXCEPTION;
+    DMadeWriter *writer = NULL;
+    if (writer_admit(owner, ctx, document, &writer) < 0) return JS_EXCEPTION;
     if (d_reactions_push(dom, ctx) < 0) return JS_EXCEPTION;
     bool opened = writer_open(owner, ctx, document, writer) != NULL;
     if (d_reactions_pop(dom, ctx) < 0 || !opened) return JS_EXCEPTION;
@@ -279,8 +296,8 @@ static JSValue write_pieces(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
                             const JSValue *pieces, bool line)
 {
     os64_dom_t *owner = d_owner(dom, document);
-    DMadeWriter *writer;
-    if (!writer_admit(owner, ctx, document, &writer)) return JS_EXCEPTION;
+    DMadeWriter *writer = NULL;
+    if (writer_admit(owner, ctx, document, &writer) < 0) return JS_EXCEPTION;
     if (d_reactions_push(dom, ctx) < 0) return JS_EXCEPTION;
     /* No insertion point: the open steps run first. */
     if (writer == NULL || writer->parser == NULL) writer = writer_open(owner, ctx, document, writer);
@@ -319,7 +336,11 @@ JSValue d_made_write(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *do
     int made = 0;
     JSValue result = JS_UNDEFINED;
     for (; made < argc; made++) {
-        pieces[made] = JS_ToString(ctx, argv[made]);
+        /* A TrustedHTML is its kept text; the check is the caller's
+         * (d_trusted_written). */
+        JSValue given = d_trusted_text(dom, NULL, ctx, argv[made], D_TRUSTED_HTML, NULL);
+        pieces[made] = JS_ToString(ctx, given);
+        JS_FreeValue(ctx, given);
         if (JS_IsException(pieces[made])) {
             result = JS_EXCEPTION;
             break;
@@ -348,8 +369,8 @@ JSValue d_made_close(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *do
         {OS64_DOM_COMPLETE, "readystatechange", false},
     };
     os64_dom_t *owner = d_owner(dom, document);
-    DMadeWriter *writer;
-    if (!writer_admit(owner, ctx, document, &writer)) return JS_EXCEPTION;
+    DMadeWriter *writer = NULL;
+    if (writer_admit(owner, ctx, document, &writer) < 0) return JS_EXCEPTION;
     /* No parser that open() made: close() does nothing. */
     if (writer == NULL || writer->parser == NULL) return JS_UNDEFINED;
     if (d_reactions_push(dom, ctx) < 0) return JS_EXCEPTION;
@@ -414,10 +435,14 @@ static os64_html_node_t *document_made(os64_dom_t *dom, JSContext *ctx)
     return d_document_templates(dom, ctx, document) == 0 ? document : NULL;
 }
 
-/* The new document's wrapper, which records what kind of document it is. */
+/* The new document's wrapper, which records what kind of document it is:
+ * an HTML document's prototype is HTMLDocument's, any other's (every kind
+ * createDocument makes, XHTML's and SVG's too) XMLDocument's, as other
+ * browsers answer. */
 static JSValue document_new(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *document, int type)
 {
-    JSValue value = d_wrap(dom, ctx, document);
+    JSValue value = d_wrap_constructed(dom, ctx, document, type == D_DOCUMENT_HTML ? dom->html_document_proto->value
+                                                                                   : dom->xml_document_proto->value);
     if (JS_IsException(value)) return value;
     d_find(dom, document)->document_type = (uint8_t)type;
     return value;
@@ -600,6 +625,7 @@ static JSValue create_document(os64_dom_t *dom, JSContext *ctx, int argc, JSValu
     if (JS_IsUndefined(result) && name.length != 0)
         element = made(ctx, os64_html_create_element_ns(dom->document, has_ns ? ns.data : NULL, prefix, local,
                                                         &status), &status);
+    if (element != NULL) d_script_made(dom, element);
     if (JS_IsUndefined(result) && (name.length == 0 || element != NULL))
         document = document_made(dom, ctx);
     d_string_free(dom, &name);
@@ -623,11 +649,58 @@ JSValue d_document_constructor(JSContext *ctx, JSValueConst new_target, int argc
     if (dom == NULL) return JS_EXCEPTION;
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
     if (JS_IsException(prototype)) return prototype;
+    /* WebIDL: a new.target whose prototype is not an object gives the
+     * interface's own, Document's, never the HTMLDocument level a wrapper
+     * made without one takes (d_node_prototype). */
+    if (!JS_IsObject(prototype)) {
+        JS_FreeValue(ctx, prototype);
+        prototype = JS_DupValue(ctx, dom->prototypes[D_PROTO_DOCUMENT]->value);
+    }
     os64_html_node_t *document = document_made(dom, ctx);
     JSValue value = document != NULL ? d_wrap_constructed(dom, ctx, document, prototype) : JS_EXCEPTION;
     JS_FreeValue(ctx, prototype);
     if (!JS_IsException(value)) d_find(dom, document)->document_type = D_DOCUMENT_XML;
     return value;
+}
+
+/* HTMLDocument AND XMLDocument (HTML § 3.1.1, DOM § 4.5): two levels over
+ * Document's prototype, which refine a document's wrapper as CDATASection's
+ * refines a Text's (d_node_prototype), so every Document member and
+ * receiver check applies to them unchanged and neither has a member of its
+ * own. A document's wrapper takes HTMLDocument's (the window's, a frame's,
+ * a template's contents owner, any HTML document a script makes) or, made
+ * by createDocument, XMLDocument's; new Document() takes new.target's. The
+ * levels are the binding's structure and exist whatever the Modern Web's
+ * switch says; its row takes away the two names on window. */
+int d_document_prototypes(os64_dom_t *dom, JSContext *ctx)
+{
+    JSValueConst document = dom->prototypes[D_PROTO_DOCUMENT]->value;
+    dom->html_document_proto = d_retain(dom, ctx, JS_NewObjectProto(ctx, document));
+    if (dom->html_document_proto == NULL) return -1;
+    dom->xml_document_proto = d_retain(dom, ctx, JS_NewObjectProto(ctx, document));
+    return dom->xml_document_proto == NULL ? -1 : 0;
+}
+
+/* The row (modern.c): the two interface objects, Illegal constructors
+ * whose parent is Document. After the interfaces row, whose object it
+ * inherits. */
+int d_document_kinds_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
+{
+    JSValue parent = JS_GetPropertyStr(ctx, global, "Document");
+    if (JS_IsException(parent)) return -1;
+    const struct { const char *name; JSValueConst prototype; } kKinds[] = {
+        {"HTMLDocument", dom->html_document_proto->value}, {"XMLDocument", dom->xml_document_proto->value},
+    };
+    for (size_t i = 0; i < sizeof(kKinds) / sizeof(kKinds[0]); i++) {
+        JSValue f = d_interface_new(ctx, kKinds[i].name, 0, NULL, kKinds[i].prototype, parent);
+        if (JS_IsException(f) ||
+            JS_DefinePropertyValueStr(ctx, global, kKinds[i].name, f, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+            JS_FreeValue(ctx, parent);
+            return -1;
+        }
+    }
+    JS_FreeValue(ctx, parent);
+    return 0;
 }
 
 enum { I_HTML_DOCUMENT, I_DOCUMENT, I_DOCUMENT_TYPE, I_HAS_FEATURE };
@@ -756,7 +829,7 @@ static JSValue create_element_ns(JSContext *ctx, JSValueConst self, int argc, JS
     if (has_ns && ns.length == 0) has_ns = false;
     JSValue result = JS_UNDEFINED;
     if (argc > 2 && JS_IsObject(argv[2])) {
-        JSValue is = JS_GetPropertyStr(ctx, argv[2], "is");
+        JSValue is = d_dictionary_get(ctx, argv[2], "is");
         if (JS_IsException(is)) result = JS_EXCEPTION;
         else if (!JS_IsUndefined(is)) {
             DString ignored = {0};
@@ -789,6 +862,7 @@ static JSValue create_element_ns(JSContext *ctx, JSValueConst self, int argc, JS
         int64_t status = OS64_HTML_OK;
         os64_html_node_t *element = os64_html_create_element_ns(dom->document, has_ns ? ns.data : NULL, prefix, local,
                                                                 &status);
+        if (element != NULL) d_script_made(dom, element);
         result = element != NULL ? d_wrap_in(dom, ctx, element, document) : d_html_error(ctx, status);
     }
     d_string_free(dom, &ns);
@@ -830,12 +904,7 @@ static JSValue document_take(JSContext *ctx, JSValueConst self, int argc, JSValu
     const os64_html_node_t *from = d_node_document(dom, node);
     int64_t status = os64_page_node_adopt(dom->state, (os64_html_node_t *)document, (os64_html_node_t *)node);
     if (status != OS64_HTML_OK) return d_html_error(ctx, status);
-    if (from != document) {
-        /* The adopted images now answer to this document's binding, which a
-         * provider's answers for either document need not show. */
-        d_images_moved(dom);
-        d_custom_adopted(dom, node, from, document);
-    }
+    if (from != document) d_documents_adopted(dom, node, from, document);
     return JS_DupValue(ctx, argv[0]);
 }
 
@@ -877,14 +946,27 @@ static JSValue parse_from_string(JSContext *ctx, JSValueConst self, int argc, JS
     if (JS_GetOpaque(self, os64_js_class_id(&parser_slot)) == NULL) return JS_ThrowTypeError(ctx, "Expected a DOMParser");
     if (argc < 2) return JS_ThrowTypeError(ctx, "parseFromString needs a string and a type");
     DString text = {0}, type = {0};
-    if (!d_string(dom, ctx, argv[0], &text)) return JS_EXCEPTION;
-    if (!d_string(dom, ctx, argv[1], &type)) { d_string_free(dom, &text); return JS_EXCEPTION; }
+    /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 7), judged once
+     * both arguments have converted and the type is one of the five. */
+    bool trusted;
+    JSValue string = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, NULL, &trusted);
+    if (JS_IsException(string)) return string;
+    if (!d_string(dom, ctx, argv[1], &type)) {
+        JS_FreeValue(ctx, string);
+        return JS_EXCEPTION;
+    }
     static const char *const kTypes[] = {"text/html", "text/xml", "application/xml", "application/xhtml+xml",
                                          "image/svg+xml"};
     int kind = -1;
     for (int i = 0; i < 5 && kind < 0; i++)
         if (os64_streq(type.data != NULL ? type.data : "", kTypes[i])) kind = i;
     d_string_free(dom, &type);
+    if (kind >= 0 && !trusted)
+        string = d_trusted_check(dom, ctx, string, D_TRUSTED_HTML,
+                                 D_SINK_OF("DOMParser", "parseFromString", D_SINK_CALL, D_EMPTY_NONE));
+    bool converted = !JS_IsException(string) && d_string(dom, ctx, string, &text);
+    JS_FreeValue(ctx, string);
+    if (!converted) return JS_EXCEPTION;
     JSValue result;
     if (kind < 0) result = JS_ThrowTypeError(ctx, "Not a DOMParserSupportedType");
     else if (kind > 0) result = d_error(ctx, "NotSupportedError", "DOMParser parses HTML only");
@@ -896,13 +978,73 @@ static JSValue parse_from_string(JSContext *ctx, JSValueConst self, int argc, JS
             (context = made(ctx, os64_html_create_element(doc, OS64_HTML_NS_HTML, "html", &status), &status)) != NULL &&
             (html = made(ctx, os64_html_parse_fragment_root(doc, context, text.data != NULL ? text.data : "",
                                                             text.length, false, &status), &status)) != NULL;
-        if (built && d_script_mark_tree(dom, html) < 0) { status = OS64_HTML_NO_MEMORY; built = false; }
+        if (built && d_script_mark_tree(dom, html, false) < 0) { status = OS64_HTML_NO_MEMORY; built = false; }
         if (built) status = os64_html_insert(doc, document, html, NULL);
         if (built && status == OS64_HTML_OK) result = document_new(dom, ctx, document, D_DOCUMENT_HTML);
         else result = document == NULL || JS_HasException(ctx) ? JS_EXCEPTION : d_html_error(ctx, status);
     }
     d_string_free(dom, &text);
     return result;
+}
+
+/* Document.parseHTMLUnsafe(html, options) (HTML § 8.5.1): a new HTML
+ * document of `html`, parsed by the document parser libhtml makes for a
+ * document of its own (os64_html_parser_for_document_declarative), not
+ * DOMParser's fragment, so a doctype decides its mode. Scripting is off: a
+ * script in it outside a template's contents is born started and never
+ * runs, and noscript is markup.
+ * With shadow trees on it allows declarative shadow roots, under a policy
+ * that refuses no host (the document has no custom element registry), and
+ * keeps allowing them for a later open() (THE WRITER). The options are
+ * the HTML family's (d_html_options). `this` is not read: the method is
+ * static. */
+static JSValue parse_html_unsafe(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                                 JSValue *data)
+{
+    (void)self; (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "parseHTMLUnsafe needs a string");
+    DString text = {0};
+    /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 6). The document
+     * has no window, so no script in it runs whatever the options say. */
+    DHtmlOptions options = {.from = D_OPTIONS_UNREAD};
+    if (!d_trusted_markup(dom, NULL, ctx, D_SINK_OF("Document", "parseHTMLUnsafe", D_SINK_CALL, D_EMPTY_NONE), argc,
+                          argv, &options, &text))
+        return JS_EXCEPTION;
+    int64_t status = OS64_HTML_OK;
+    os64_html_node_t *document = document_made(dom, ctx);
+    os64_html_parser_t *parser = document == NULL ? NULL
+        : os64_html_parser_for_document_declarative(dom->document, document, D_BINDING_STARTED,
+                                                    dom->options.shadow_trees ? &kNoRegistry : NULL, &status);
+    if (parser == NULL) {
+        d_string_free(dom, &text);
+        return document == NULL ? JS_EXCEPTION : d_html_error(ctx, status);
+    }
+    /* As a write's: what the parse queues runs when it is over. */
+    if (d_reactions_push(dom, ctx) < 0) {
+        os64_html_parser_abandon(parser);
+        d_string_free(dom, &text);
+        return JS_EXCEPTION;
+    }
+    status = os64_html_parser_append(parser, text.data != NULL ? text.data : "", text.length);
+    d_string_free(dom, &text);
+    if (status == OS64_HTML_OK) status = os64_html_parser_status(parser)->refusal;
+    /* The end is parsed after the status is read: a refusal the end meets
+     * keeps what was parsed, as a close()'s does. */
+    if (status == OS64_HTML_OK) os64_html_parser_finish(parser);
+    else os64_html_parser_abandon(parser);
+    if (d_reactions_pop(dom, ctx) < 0) return JS_EXCEPTION;
+    if (status != OS64_HTML_OK) return d_html_error(ctx, status);
+    JSValue made = document_new(dom, ctx, document, D_DOCUMENT_HTML);
+    if (JS_IsException(made)) return made;
+    DValueMore *more = d_more(dom, ctx, d_find(dom, document));
+    if (more == NULL) {
+        JS_FreeValue(ctx, made);
+        return JS_EXCEPTION;
+    }
+    more->declarative_roots = true;
+    return made;
 }
 
 /* ── XMLSerializer (DOM Parsing § 3.1) ───────────────────────────────── */
@@ -976,6 +1118,11 @@ int d_implementation_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     if (JS_IsException(parser) ||
         JS_DefinePropertyValueStr(ctx, global, "DOMParser", parser, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
+    JSValue document = JS_GetPropertyStr(ctx, global, "Document");
+    if (JS_IsException(document)) return -1;
+    int installed = d_method(dom, ctx, document, "parseHTMLUnsafe", parse_html_unsafe, 1, 0);
+    JS_FreeValue(ctx, document);
+    if (installed < 0) return -1;
     static const JSClassDef serializer_definition = {.class_name = "XMLSerializer"};
     id = os64_js_class_id(&serializer_slot);
     if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &serializer_definition) < 0) return -1;

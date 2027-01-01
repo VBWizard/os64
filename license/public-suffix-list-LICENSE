@@ -1,0 +1,14 @@
+This file is the notice for the Public Suffix List in libway.so.
+
+libway.so carries a table generated from the Public Suffix List
+(https://publicsuffix.org/), the file public_suffix_list.dat, at the commit
+of https://github.com/publicsuffix/list that os64's repository names in
+userland/libway/psl/manifest.json. The file itself, unmodified, is its
+Source Code Form, kept beside that manifest; the generator that turns it
+into the table is userland/tools/psl_table.py in the same repository.
+
+The list carries this notice:
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at https://mozilla.org/MPL/2.0/.

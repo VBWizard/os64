@@ -134,7 +134,10 @@ static DWindowProxy *window_proxy_access(JSContext *ctx, JSValueConst value, os6
 {
     DWindowProxy *proxy = JS_GetOpaque(value, os64_js_class_id(&window_proxy_slot));
     if (!proxy || !d_context(proxy->owner, ctx, OS64_JS_ABI_ID)) return NULL;
-    *source = origin_settings(proxy->owner, OS64_JS_SETTINGS_CURRENT);
+    /* Whose code reads, a removed or navigated-away frame's included: the
+     * answer is a comparison of origins, which a retired realm's code is
+     * held to as a live one's is. */
+    *source = d_origin_binding(proxy->owner, OS64_JS_SETTINGS_CURRENT);
     if (!*source) { window_denied(ctx); return NULL; }
     return proxy;
 }
@@ -174,7 +177,7 @@ static int window_frame_at(JSContext *ctx, DBrowsingContext *context, uint32_t i
     const os64_html_node_t *element = at[index];
     *child = d_frame_child(context, element);
     if (!*child && make) {
-        if (d_frame_ask(context->active, element) < 0) return -1;
+        if (d_frame_ask(context->active, ctx, element) < 0) return -1;
         *child = d_frame_child(context, element);
     }
     /* A frame the hook refused has no window to give: its index reads as no
@@ -183,8 +186,26 @@ static int window_frame_at(JSContext *ctx, DBrowsingContext *context, uint32_t i
     return *child || !(element->binding & D_BINDING_FRAME_REFUSED);
 }
 
-/* THE FRAME A NAME NAMES while the cluster has a hook (HTML's document-tree
- * child navigable target name property set): the first iframe of the
+/* WHETHER ITS NAME GIVES A CHILD, asked of the first child of `parent`
+ * called the name, whoever asks: a child whose document is same-origin with
+ * the parent's, by whatever name it is called; one of another origin while
+ * the name it is called is the one its iframe's name attribute reads, which
+ * is the parent's own document's to write. A name such a child took for
+ * itself gives nothing unless the attribute says it too. Chrome 159's rule; HTML's document-tree child
+ * navigable target name property set holds same-origin children alone
+ * (DIVERGENCES.md, "A cross-origin frame is found by the name its iframe
+ * gives it"). */
+static bool window_child_given(const DBrowsingContext *parent, const DBrowsingContext *child)
+{
+    const os64_dom_t *own = parent->window, *its = child->window;
+    if (own->binding_origin && its->binding_origin && way_origin_same(own->binding_origin, its->binding_origin))
+        return true;
+    const os64_html_attr_t *name = child->frame_element ? os64_html_attr_ns(child->frame_element, NULL, "name") : NULL;
+    return name && name->value && os64_strlen(name->value) == child->name_length &&
+        !os64_memcmp(name->value, child->name, child->name_length);
+}
+
+/* THE FRAME A NAME NAMES while the cluster has a hook: the first iframe of the
  * document tree, in tree order, whose frame is called `name`. A frame a
  * context holds is called by the context's name; a frame none holds yet by
  * its iframe's name attribute as it reads now; a frame the hook refused is
@@ -209,7 +230,7 @@ static int window_frame_by_name(JSContext *ctx, DBrowsingContext *context, const
             continue;
         }
         if (at[i]->binding & D_BINDING_FRAME_REFUSED) continue;
-        const os64_html_attr_t *attribute = os64_html_attr(at[i], "name");
+        const os64_html_attr_t *attribute = os64_html_attr_ns(at[i], NULL, "name");
         if (attribute && attribute->value && os64_strlen(attribute->value) == length &&
             !os64_memcmp(attribute->value, name, length)) {
             *element = at[i];
@@ -219,14 +240,33 @@ static int window_frame_by_name(JSContext *ctx, DBrowsingContext *context, const
     return 0;
 }
 
+/* The frame `context`'s window names `name` while the cluster has a hook:
+ * window_frame_by_name's. With `make` an iframe no context holds is offered
+ * to the hook first, since what may be done with it depends on the context
+ * it takes, so 1 comes with `child` set; without it, 1 with `child` NULL is
+ * such an iframe, made nothing for. Asking again after an offer is
+ * bounded: each offer leaves the iframe holding a context or refused (and a
+ * refused one is called nothing, so the search goes on past it), and an
+ * offer that does neither (a provider loan, say) ends the search with
+ * nothing. */
+static int window_frame_named(JSContext *ctx, DBrowsingContext *context, const char *name, size_t length,
+    bool make, DBrowsingContext **child)
+{
+    const os64_html_node_t *element, *offered = NULL;
+    int found;
+    while ((found = window_frame_by_name(ctx, context, name, length, child, &element)) > 0 && !*child && make) {
+        if (element == offered || d_frame_ask(context->active, ctx, element) < 0) {
+            found = element == offered ? 0 : -1;
+            break;
+        }
+        offered = element;
+    }
+    return found;
+}
+
 /* The frame a cross-origin reader reaches by name while the cluster has a
- * hook: window_frame_by_name's. With `make` an iframe no context holds is
- * offered to the hook first, since whether it may be reached depends on the
- * origin its context takes, so 1 comes with `child` set; without it, 1 with
- * `child` NULL is such an iframe, made nothing for. Asking again after an
- * offer is bounded: each offer leaves the iframe holding a context or
- * refused, and an offer that does neither (a provider loan, say) ends the
- * search with nothing. */
+ * hook (window_frame_named); whether the name gives it is
+ * window_child_given's to say of the context it takes. */
 static int window_cross_frame(JSContext *ctx, DBrowsingContext *context, JSAtom key, bool make,
     DBrowsingContext **child)
 {
@@ -238,15 +278,7 @@ static int window_cross_frame(JSContext *ctx, DBrowsingContext *context, JSAtom 
     const char *text = JS_ToCStringLen(ctx, &length, value);
     JS_FreeValue(ctx, value);
     if (!text) return -1;
-    const os64_html_node_t *element, *offered = NULL;
-    int found;
-    while ((found = window_frame_by_name(ctx, context, text, length, child, &element)) > 0 && !*child && make) {
-        if (element == offered || d_frame_ask(context->active, element) < 0) {
-            found = element == offered ? 0 : -1;
-            break;
-        }
-        offered = element;
-    }
+    int found = window_frame_named(ctx, context, text, length, make, child);
     JS_FreeCString(ctx, text);
     return found;
 }
@@ -274,15 +306,19 @@ static JSValue window_cross_call(JSContext *ctx, JSValueConst self, int argc,
     switch (magic) {
     case 0: case 1: case 7: return d_window_identity(dom, ctx);
     case 2: return JS_DupValue(ctx, dom->location->value);
-    case 3: case 5: case 6: return JS_UNDEFINED; /* Existing no-close/no-focus policy. */
-    case 4: return JS_NewBool(ctx, !context);
+    case 3:
+        /* close(): a top window a script opened closes (d_window_close). */
+        d_window_close(dom);
+        return JS_UNDEFINED;
+    case 5: case 6: return JS_UNDEFINED; /* No focus policy. */
+    case 4: return JS_NewBool(ctx, dom->closing || !context);
     case 8: {
         size_t count;
         if (d_frame_count(context, ctx, &count) < 0) return JS_EXCEPTION;
         return JS_NewUint32(ctx, (uint32_t)count);
     }
     case 9: return context ? d_window_proxy(ctx, d_browsing_context_top(context)) : JS_NULL;
-    case 10: return JS_NULL; /* No script-created windows/opener relation. */
+    case 10: return d_window_opener(dom, ctx);
     case 11: return context ? d_window_proxy(ctx, context->parent ? context->parent : context) : JS_NULL;
     case 12: return d_window_post_message(dom, ctx, argc, argv);
     default: return JS_ThrowInternalError(ctx, "Unknown Window descriptor");
@@ -387,10 +423,13 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
     if (same) return JS_GetOwnProperty(ctx, desc, proxy->context->window->window->value, key);
     for (unsigned i = 0; i < 13; ++i)
         if (proxy->keys[i] == key) return window_cross_descriptor(proxy, ctx, source, i, desc);
-    /* A disallowed first duplicate suppresses later same-origin children.
+    /* The first child called the name decides (window_child_given): one it
+     * does not give hides a later child of the name, same-origin or not.
      * This compares target names only, never document IDs or arbitrary nodes.
      * While the cluster has a hook the children are the document tree's
-     * frames (window_cross_frame); without one, the child contexts. */
+     * frames (window_cross_frame); without one, the child contexts. A
+     * removed frame's window has none of either, though its contexts stand
+     * until the host discards it (window_frame_at keeps the same rule). */
     if (d_frames_counted(proxy->context)) {
         DBrowsingContext *child;
         int found = window_cross_frame(ctx, proxy->context, key, desc != NULL, &child);
@@ -398,16 +437,17 @@ static int window_get_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueCon
         /* A has-check of a frame no context holds makes nothing, and
          * answers as the same-origin path does for one (window_names.inc). */
         if (found && !child) return 1;
-        if (found && way_origin_same(child->window->binding_origin, proxy->context->window->binding_origin))
+        if (found && window_child_given(proxy->context, child))
             return window_child_descriptor(ctx, desc, child, false);
-    } else for (DBrowsingContext *child = proxy->context->first_child; child; child = child->next_sibling) {
+    } else for (DBrowsingContext *child = proxy->context->frame_removed ? NULL : proxy->context->first_child;
+                child; child = child->next_sibling) {
         if (!child->name_length) continue;
         JSAtom name = JS_NewAtomLen(ctx, child->name, child->name_length);
         if (name == JS_ATOM_NULL) return -1;
         bool match = name == key;
         JS_FreeAtom(ctx, name);
         if (!match) continue;
-        if (way_origin_same(child->window->binding_origin, proxy->context->window->binding_origin))
+        if (window_child_given(proxy->context, child))
             return window_child_descriptor(ctx, desc, child, false);
         break;
     }
@@ -466,9 +506,9 @@ static JSValueConst window_forward_receiver(os64_dom_t *target, JSValueConst obj
 
 /* A forwarded get starts its lookup at the raw global in the global's own
  * context, so its misses are heard by the engine's global miss hook as a
- * bare name's are. The census in the tail below serves the full path; the
- * two ways the forward's report differs from it are DEBTS.md's (the
- * forwarded window miss row). */
+ * bare name's are. The census in the tail below serves the full path,
+ * which another window's script takes; the way the forward's report
+ * differs from it is DEBTS.md's (the forwarded window miss row). */
 static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key, JSValueConst receiver)
 {
     os64_dom_t *own = window_proxy_own(ctx, object, key);
@@ -488,21 +528,40 @@ static JSValue window_proxy_get(JSContext *ctx, JSValueConst object, JSAtom key,
     if (JS_IsException(proto)) return proto;
     JSValue result = JS_IsNull(proto) ? JS_UNDEFINED : JS_GetPropertyInternal(ctx, proto, key, receiver, false);
     /* The engine hears a miss on the global object only when the lookup
-     * starts there, and this one starts at its prototype: a page reading its
-     * own window for a name nothing has is told to the host here, so
-     * `window.x` and `self.x` count as `x` does. Asked only of an undefined
-     * answer, while the host listens; a has-check that throws (the named
-     * walk out of budget) or a name that cannot be copied throws here. */
+     * starts there, and this one starts at its prototype: a page reading a
+     * window for a name nothing has, its own or another same-origin
+     * window's (only a same-origin read gets here: window_get_own refuses
+     * any other), is told to that window's host here, so `window.x`,
+     * `self.x` and `frames[0].x` count as the window's `x` does. Asked only
+     * of an undefined answer, while the census listens in the window read,
+     * in the context the read runs in (the current settings, another
+     * window's when its builtin read) and in the window whose script reads
+     * (d_census_script_listens), as the engine asks of its own hearings,
+     * with the census's own chain test, which runs no page code (a chain
+     * with a Proxy on it is not heard) and drops what a host hook throws; a
+     * name that cannot be copied throws here. */
     os64_dom_t *target = proxy->context->window;
     int has = 1;
-    if (JS_IsUndefined(result) && target->global_miss != NULL &&
-        origin_settings(proxy->owner, OS64_JS_SETTINGS_CURRENT) == target)
-        has = JS_IsNull(proto) ? 0 : JS_HasProperty(ctx, proto, key);
+    if (JS_IsUndefined(result) && target->global_miss != NULL) {
+        os64_dom_t *source = d_origin_binding(proxy->owner, OS64_JS_SETTINGS_CURRENT);
+        if (source != NULL && source->global_miss != NULL && d_census_script_listens(target, ctx))
+            has = JS_IsNull(proto) || JS_CensusChainLacks(ctx, proto, key) ? 0 : 1;
+    }
     if (has == 0 && d_global_miss_heard(target, ctx, key) < 0) has = -1;
     JS_FreeValue(ctx, proto);
     return has < 0 ? JS_EXCEPTION : result;
 }
 
+/* A page's question that answers no here is heard by the engine where the
+ * page asked it (libjs patches 0063 and 0064), as a question about the
+ * window's global, told to that window's global ask hook
+ * (os64_dom_set_global_asked) and never to the miss hook: through the
+ * global branch when the proxy is the window of the context the question
+ * runs in, and through the proxy's member mark otherwise (classic.c § THE
+ * MEMBER CENSUS), on the engine's terms for whose census must be on (dom.h,
+ * os64_dom_set_global_miss). The has-checks below are the forward's, not
+ * the page's, and are not heard. Listing the proxy's keys is heard the same
+ * way, at the page's listing. */
 static int window_proxy_has(JSContext *ctx, JSValueConst object, JSAtom key)
 {
     os64_dom_t *own = window_proxy_own(ctx, object, key);
@@ -661,6 +720,12 @@ JSValue d_window_proxy(JSContext *ctx, DBrowsingContext *context)
     JSValue object = JS_NewObjectProtoClass(ctx, JS_NULL, id);
     if (JS_IsException(object)) goto fail;
     JS_SetOpaque(object, proxy);
+    /* Marked for the member census from birth, which is how the engine
+     * tells a page's question or listing about a window apart; the census
+     * answers it as the window's global (classic.c § THE MEMBER CENSUS). A
+     * lookup on the proxy never ends on it (get_property), and the mark is
+     * asked only in a context whose census is installed. */
+    JS_SetMemberMissHeard(object, true);
     DValue *held = d_retain(owner, ctx, object);
     if (!held) goto fail;
     owner->window_proxy_state = proxy; context->proxy = held;

@@ -6,7 +6,7 @@
 
 /* Embedding ABI. Operation contracts, supported symbols and examples are
  * documented in userland/libjs/CONTRACT.md. */
-#define OS64_JS_ABI_ID "os64-js/8;quickjs=2026-06-04;lp64;value=16;limb=64;atomics=0"
+#define OS64_JS_ABI_ID "os64-js/10;quickjs=2026-06-04;lp64;value=16;limb=64;atomics=0"
 #define OS64_JS_MESSAGE_CAP 256
 #define OS64_JS_SOURCE_NAME_CAP 128
 #define OS64_JS_STACK_TRACE_CAP 1024
@@ -173,6 +173,14 @@ os64_js_status_t os64_js_drain_jobs(os64_js_runtime_t *runtime,
 os64_js_status_t os64_js_install_output(os64_js_runtime_t *runtime,
                                         int32_t handle, uint32_t names,
                                         os64_js_outcome_t *outcome);
+/* The same, in line mode: each line the output writes reaches the handle
+ * in one write, beginning with `prefix` (copied, 64 bytes at most; NULL is
+ * ""), so two threads writing lines to one handle never interleave inside
+ * a line. A line past 1,024 bytes goes in pieces, only the first prefixed.
+ * The plain mode writes a line's pieces as they come. */
+os64_js_status_t os64_js_install_output_lines(os64_js_runtime_t *runtime,
+                                              int32_t handle, uint32_t names, const char *prefix,
+                                              os64_js_outcome_t *outcome);
 os64_js_status_t os64_js_install_args(os64_js_runtime_t *runtime,
                                       size_t count, const char *const *args,
                                       os64_js_outcome_t *outcome);

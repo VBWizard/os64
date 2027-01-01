@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>tt node-taking members capture</title></head><body>
+<script src="tt_hand_steps.js"></script>
+<script>
+// append and its kin take (Node or DOMString or TrustedScript): whether one
+// of them is a sink under a policy, and whether the text it leaves in a
+// script is trusted when the script is prepared. Each step names what the
+// default policy answers: its argument, or null, which refuses.
+(function () {
+    var mode = location.pathname.split('/')[1], S = TTS;
+    S.hear(document);
+    var P = trustedTypes.createPolicy('hand', {createScript: function (s) { return s; }});
+    trustedTypes.createPolicy('default', S.options());
+    var mark = 0;
+    function text() { return "self.__ran+='n" + (++mark) + ",'"; }
+    var ways = {
+        append: function (s, v) { s.append(v); },
+        prepend: function (s, v) { s.prepend(v); },
+        replaceChildren: function (s, v) { s.replaceChildren(v); },
+        before: function (s, v) { s.appendChild(document.createComment('')).before(v); },
+        after: function (s, v) { s.appendChild(document.createComment('')).after(v); },
+        replaceWith: function (s, v) { s.appendChild(document.createTextNode('0')).replaceWith(v); }
+    };
+    ['same', 'null'].forEach(function (how) {
+        Object.keys(ways).forEach(function (way) {
+            ['string', 'TrustedScript'].forEach(function (given) {
+                function value() { var t = text(); return given === 'string' ? t : P.createScript(t); }
+                var tail = ' ' + given + ', the default policy answering ' + how;
+                S.step('nodes', way + tail + ', then connected', function () {
+                    S.D.how = how; var s = document.createElement('script'); ways[way](s, value());
+                    document.body.appendChild(s); return s.textContent;
+                });
+                S.step('nodes', way + tail + ', into a connected empty script', function () {
+                    S.D.how = how; var s = document.body.appendChild(document.createElement('script')); ways[way](s, value());
+                    return s.textContent;
+                });
+            });
+        });
+        S.step('nodes', 'text = trusted, then append TrustedScript, the default policy answering ' + how, function () {
+            S.D.how = how; var s = document.createElement('script'); s.text = P.createScript(text()); s.append(P.createScript(';' + text()));
+            document.body.appendChild(s); return s.textContent;
+        });
+        S.step('nodes', 'append TrustedScript, then text = the same trusted, the default policy answering ' + how, function () {
+            S.D.how = how; var s = document.createElement('script'), t = P.createScript(text()); s.append(t); s.text = t;
+            document.body.appendChild(s); return s.textContent;
+        });
+        S.step('nodes', 'a div: append, textContent and innerText a string, the default policy answering ' + how, function () {
+            S.D.how = how; var d = document.createElement('div'); d.append('a'); var r = d.textContent; d.textContent = 'b'; r += d.textContent; d.innerText = 'c';
+            return r + d.textContent;
+        });
+        S.step('nodes', 'an SVG script: textContent a string, the default policy answering ' + how, function () {
+            S.D.how = how; var s = document.createElementNS('http://www.w3.org/2000/svg', 'script'); s.textContent = 'b'; return s.textContent;
+        });
+        S.step('nodes', 'a script: outerText a string, the default policy answering ' + how, function () {
+            S.D.how = how; var d = document.createElement('div'), s = d.appendChild(document.createElement('script')); s.outerText = 'b'; return d.textContent;
+        });
+    });
+    setTimeout(function () { S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); }); }, 300);
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

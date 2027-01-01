@@ -20,9 +20,9 @@ typedef enum { A_EXISTS, A_EQ, A_INCLUDES, A_DASH, A_PREFIX, A_SUFFIX, A_SUBSTRI
 typedef enum {
     P_ROOT, P_FIRST_CHILD, P_LAST_CHILD, P_ONLY_CHILD, P_FIRST_OF_TYPE, P_LAST_OF_TYPE,
     P_ONLY_OF_TYPE, P_NTH_CHILD, P_NTH_LAST_CHILD, P_NTH_OF_TYPE, P_NTH_LAST_OF_TYPE, P_EMPTY,
-    P_LINK, P_ANY_LINK, P_NEVER, P_USER_ACTION, P_ENABLED, P_DISABLED, P_CHECKED, P_LANG, P_DIR, P_NOT, P_IS,
+    P_LINK, P_ANY_LINK, P_NEVER, P_ENABLED, P_DISABLED, P_CHECKED, P_LANG, P_DIR, P_NOT, P_IS,
     P_WHERE, P_HAS, P_REQUIRED, P_OPTIONAL, P_READ_ONLY, P_READ_WRITE, P_DEFINED, P_SCOPE,
-    P_HOST, P_SLOTTED, P_FULLSCREEN,
+    P_HOST, P_SLOTTED, P_FULLSCREEN, P_FOCUS, P_FOCUS_VISIBLE, P_FOCUS_WITHIN, P_HOVER, P_ACTIVE,
 } PKind;
 typedef enum { C_NONE, C_DESCENDANT, C_CHILD, C_NEXT, C_SUBSEQUENT } Comb;
 
@@ -33,10 +33,13 @@ typedef struct {
     const char *name;           // TYPE, ID, CLASS, ATTR: the name
     size_t len;
     bool no_ns;                 // `|E`, `[|a]`: in no namespace
+    uint8_t pname;              // PSEUDO: its name, an index into kPseudoClasses
+    bool links_alone;           // :hover, :active: matches at a link alone (links_alone)
     AOp op;
     const char *value;          // ATTR
     size_t vlen;
-    int8_t ci;                  // ATTR: -1 as HTML says, 0 `s`, 1 `i`
+    int8_t ci;                  // ATTR: -1 as HTML says (`ci_html`), 0 `s`, 1 `i`
+    bool ci_html;               // ATTR: ci_valued(name), asked once
     PKind pseudo;
     int32_t a, b;               // the nth- pseudo-classes
     // :not, :is, :where, :has, nth-child(… of S); :host()'s and
@@ -58,6 +61,12 @@ typedef struct {
     garb_pseudo_t pseudo;
     uint32_t a, b, c3;          // specificity
     Comb relative;              // :has()'s leading combinator; C_NONE elsewhere
+    // How many of the last compound's simple selectors stand before its
+    // pseudo-element (the user-action classes may stand after it).
+    int32_t pseudo_at;
+    // The pseudo-element's name, an index into kPseudoElements: an alias
+    // is written back as it was written, as Chrome serializes it.
+    uint8_t pseudo_name;
 } Complex;
 
 struct List {
@@ -84,6 +93,7 @@ typedef struct {
     // where a pseudo-element names nothing (Selectors 4 §4.2, §4.3); and
     // inside :has(), which may not hold another (§4.5).
     bool nested, in_has;
+    bool quirks;                // the document's mode, for links_alone
 } Cur;
 
 static bool failed(const Cur *c)
@@ -301,7 +311,7 @@ static List *parse_list(Cur *c, bool forgiving, bool relative);
 // A list from a function's arguments. `relative` is :has()'s.
 static List *sub_list(Cur *outer, const garb_value_t *v, int32_t n, bool forgiving, bool relative)
 {
-    Cur c = {v, n, 0, outer->p, true, outer->in_has || relative};
+    Cur c = {v, n, 0, outer->p, true, outer->in_has || relative, outer->quirks};
     return parse_list(&c, forgiving, relative);
 }
 
@@ -313,52 +323,131 @@ static List *one_compound(Cur *outer, const garb_value_t *v, int32_t n)
     return l != NULL && l->n == 1 && l->v[0].n == 1 ? l : NULL;
 }
 
-static bool pseudo_element_named(const char *s, size_t n, garb_pseudo_t *out)
+static const struct {
+    const char *name;
+    garb_pseudo_t which;
+} kPseudoElements[] = {
+    {"before", GARB_PSEUDO_BEFORE}, {"after", GARB_PSEUDO_AFTER},
+    {"first-line", GARB_PSEUDO_FIRST_LINE}, {"first-letter", GARB_PSEUDO_FIRST_LETTER},
+    {"marker", GARB_PSEUDO_MARKER}, {"placeholder", GARB_PSEUDO_PLACEHOLDER},
+    {"selection", GARB_PSEUDO_SELECTION}, {"backdrop", GARB_PSEUDO_BACKDROP},
+    // The prefixed name Chrome and Safari answer to as the placeholder
+    // itself: alone, in a list beside `::placeholder`, or both in one sheet,
+    // where the later of two equal rules wins.
+    {"-webkit-input-placeholder", GARB_PSEUDO_PLACEHOLDER},
+};
+
+// The pseudo-element `s` names, and its name's index in kPseudoElements
+// (`name`, when not NULL).
+static bool pseudo_element_named(const char *s, size_t n, garb_pseudo_t *out, uint8_t *name)
 {
-    static const struct { const char *name; garb_pseudo_t which; } kNames[] = {
-        {"before", GARB_PSEUDO_BEFORE}, {"after", GARB_PSEUDO_AFTER},
-        {"first-line", GARB_PSEUDO_FIRST_LINE}, {"first-letter", GARB_PSEUDO_FIRST_LETTER},
-        {"marker", GARB_PSEUDO_MARKER}, {"placeholder", GARB_PSEUDO_PLACEHOLDER},
-        {"selection", GARB_PSEUDO_SELECTION}, {"backdrop", GARB_PSEUDO_BACKDROP},
-    };
-    for (size_t k = 0; k < sizeof(kNames) / sizeof(kNames[0]); k++)
-        if (ascii_ieq(s, n, kNames[k].name)) {
-            *out = kNames[k].which;
+    for (size_t k = 0; k < sizeof(kPseudoElements) / sizeof(kPseudoElements[0]); k++)
+        if (ascii_ieq(s, n, kPseudoElements[k].name)) {
+            *out = kPseudoElements[k].which;
+            if (name != NULL)
+                *name = (uint8_t)k;
             return true;
         }
     return false;
 }
 
-static bool pseudo_class_named(const char *s, size_t n, PKind *out)
+// The pseudo-class names libgarb reads, plain (`:hover`) and functional
+// (`:not(…)`). Several names may share a kind, so a pseudo-class keeps its
+// name's index (Simple.pname), which is how garb_selectors_write names it.
+static const struct {
+    const char *name;
+    PKind kind;
+    bool function;
+} kPseudoClasses[] = {
+    {"root", P_ROOT, false}, {"first-child", P_FIRST_CHILD, false}, {"last-child", P_LAST_CHILD, false},
+    {"only-child", P_ONLY_CHILD, false}, {"first-of-type", P_FIRST_OF_TYPE, false},
+    {"last-of-type", P_LAST_OF_TYPE, false}, {"only-of-type", P_ONLY_OF_TYPE, false}, {"empty", P_EMPTY, false},
+    {"link", P_LINK, false}, {"any-link", P_ANY_LINK, false}, {"visited", P_NEVER, false},
+    // The user action classes read the element's state bits (kUserActions).
+    {"hover", P_HOVER, false}, {"active", P_ACTIVE, false}, {"focus", P_FOCUS, false},
+    {"focus-within", P_FOCUS_WITHIN, false}, {"focus-visible", P_FOCUS_VISIBLE, false},
+    {"target", P_NEVER, false}, {"indeterminate", P_NEVER, false},
+    {"enabled", P_ENABLED, false},
+    {"disabled", P_DISABLED, false}, {"checked", P_CHECKED, false}, {"required", P_REQUIRED, false},
+    {"optional", P_OPTIONAL, false}, {"read-only", P_READ_ONLY, false}, {"read-write", P_READ_WRITE, false},
+    {"defined", P_DEFINED, false}, {"scope", P_SCOPE, false}, {"host", P_HOST, false},
+    // The Fullscreen API's element, and the prefixed name Chrome and
+    // Safari still answer to (pages written for them use it).
+    {"fullscreen", P_FULLSCREEN, false}, {"-webkit-full-screen", P_FULLSCREEN, false},
+    {"not", P_NOT, true}, {"is", P_IS, true}, {"where", P_WHERE, true}, {"matches", P_IS, true},
+    {"any", P_IS, true}, {"host", P_HOST, true}, {"has", P_HAS, true}, {"nth-child", P_NTH_CHILD, true},
+    {"nth-last-child", P_NTH_LAST_CHILD, true}, {"nth-of-type", P_NTH_OF_TYPE, true},
+    {"nth-last-of-type", P_NTH_LAST_OF_TYPE, true}, {"lang", P_LANG, true}, {"dir", P_DIR, true},
+};
+_Static_assert(sizeof(kPseudoClasses) / sizeof(kPseudoClasses[0]) <= 256, "Simple.pname is a byte");
+
+// THE USER ACTION CLASSES: the state bit each reads at an element, which
+// libdom writes (FOCUS.md § 6, HOVER.md), and the name its key carries. One
+// table, so a match, a dependency, a reader's key and a change's key name
+// one bit alike.
+static const struct {
+    uint8_t bit;
+    PKind pseudo;
+    const char *name;
+} kUserActions[] = {
+    {OS64_HTML_STATE_FOCUS, P_FOCUS, "focus"},
+    {OS64_HTML_STATE_FOCUS_VISIBLE, P_FOCUS_VISIBLE, "focus-visible"},
+    {OS64_HTML_STATE_FOCUS_WITHIN, P_FOCUS_WITHIN, "focus-within"},
+    {OS64_HTML_STATE_HOVER, P_HOVER, "hover"},
+    {OS64_HTML_STATE_ACTIVE, P_ACTIVE, "active"},
+};
+#define USER_ACTIONS (sizeof(kUserActions) / sizeof(kUserActions[0]))
+
+// The state bit a pseudo-class reads; 0 for one that is no user action.
+static uint8_t user_action_bit(PKind pseudo)
 {
-    static const struct { const char *name; PKind kind; } kNames[] = {
-        {"root", P_ROOT}, {"first-child", P_FIRST_CHILD}, {"last-child", P_LAST_CHILD},
-        {"only-child", P_ONLY_CHILD}, {"first-of-type", P_FIRST_OF_TYPE},
-        {"last-of-type", P_LAST_OF_TYPE}, {"only-of-type", P_ONLY_OF_TYPE}, {"empty", P_EMPTY},
-        {"link", P_LINK}, {"any-link", P_ANY_LINK}, {"visited", P_NEVER},
-        {"hover", P_USER_ACTION}, {"active", P_USER_ACTION}, {"focus", P_USER_ACTION},
-        {"focus-within", P_USER_ACTION}, {"focus-visible", P_USER_ACTION},
-        {"target", P_NEVER}, {"indeterminate", P_NEVER},
-        {"enabled", P_ENABLED},
-        {"disabled", P_DISABLED}, {"checked", P_CHECKED}, {"required", P_REQUIRED},
-        {"optional", P_OPTIONAL}, {"read-only", P_READ_ONLY}, {"read-write", P_READ_WRITE},
-        {"defined", P_DEFINED}, {"scope", P_SCOPE}, {"host", P_HOST},
-        // The Fullscreen API's element, and the prefixed name Chrome and
-        // Safari still answer to (pages written for them use it).
-        {"fullscreen", P_FULLSCREEN}, {"-webkit-full-screen", P_FULLSCREEN},
+    for (size_t i = 0; i < USER_ACTIONS; i++)
+        if (kUserActions[i].pseudo == pseudo) return kUserActions[i].bit;
+    return 0;
+}
+
+// The index of a pseudo-class's name among the plain or the functional
+// ones; -1 when libgarb does not read it.
+static int pseudo_class_index(const char *s, size_t n, bool function)
+{
+    for (size_t k = 0; k < sizeof(kPseudoClasses) / sizeof(kPseudoClasses[0]); k++)
+        if (kPseudoClasses[k].function == function && ascii_ieq(s, n, kPseudoClasses[k].name))
+            return (int)k;
+    return -1;
+}
+
+static bool pseudo_class_named(const char *s, size_t n, Simple *out)
+{
+    int k = pseudo_class_index(s, n, false);
+    if (k < 0)
+        return false;
+    out->pseudo = kPseudoClasses[k].kind;
+    out->pname = (uint8_t)k;
+    return true;
+}
+
+// HTML's list of attributes whose values a selector compares without
+// regard to ASCII case on an HTML element in an HTML document.
+static bool ci_valued(const char *name, size_t len)
+{
+    static const char *const kCi[] = {
+        "accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked",
+        "clear", "codetype", "color", "compact", "declare", "defer", "dir", "direction",
+        "disabled", "enctype", "face", "frame", "hreflang", "http-equiv", "lang", "language",
+        "link", "media", "method", "multiple", "nohref", "noresize", "noshade", "nowrap",
+        "readonly", "rel", "rev", "rules", "scope", "scrolling", "selected", "shape", "target",
+        "text", "type", "valign", "valuetype", "vlink",
     };
-    for (size_t k = 0; k < sizeof(kNames) / sizeof(kNames[0]); k++)
-        if (ascii_ieq(s, n, kNames[k].name)) {
-            *out = kNames[k].kind;
+    for (size_t k = 0; k < sizeof(kCi) / sizeof(kCi[0]); k++)
+        if (ascii_ieq(name, len, kCi[k]))
             return true;
-        }
     return false;
 }
 
 // `[ … ]`, its contents.
 static bool parse_attr(Cur *outer, const garb_value_t *v, int32_t n, Simple *s)
 {
-    Cur c = {v, n, 0, outer->p, outer->nested, outer->in_has};
+    Cur c = {v, n, 0, outer->p, outer->nested, outer->in_has, outer->quirks};
     s->kind = S_ATTR;
     s->ci = -1;
     s->no_ns = true;
@@ -382,6 +471,7 @@ static bool parse_attr(Cur *outer, const garb_value_t *v, int32_t n, Simple *s)
         return false;
     s->name = t->text;
     s->len = t->len;
+    s->ci_html = ci_valued(s->name, s->len);
     c.i++;
     skip_ws(&c);
     t = peek(&c, 0);
@@ -433,6 +523,10 @@ static bool parse_pseudo_function(Cur *c, const garb_value_t *f, Simple *s)
     s->kind = S_PSEUDO;
     const char *name = f->text;
     size_t len = f->len;
+    int k = pseudo_class_index(name, len, true);
+    if (k < 0)
+        return false;
+    s->pname = (uint8_t)k;
     if (ascii_ieq(name, len, "not") || ascii_ieq(name, len, "is") ||
         ascii_ieq(name, len, "where") || ascii_ieq(name, len, "matches") ||
         ascii_ieq(name, len, "any")) {
@@ -480,8 +574,31 @@ static bool parse_pseudo_function(Cur *c, const garb_value_t *f, Simple *s)
     return false;
 }
 
-// One compound selector. False when none was there or it is invalid.
-static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo)
+// THE :active AND :hover QUIRK (the Quirks Mode Standard § 3.1): in a quirks
+// document a compound that says `:hover` or `:active` and nothing to narrow
+// it matches links alone, since a page of that age writing `:hover` meant
+// its links. A compound is one that says those two classes, with `*` or
+// without, no pseudo-element, and not inside a functional pseudo-class. Its
+// last class is told, and asks (pseudo_matches), so no other compound pays;
+// that class reads `href` too (pseudo_keys).
+static void links_alone(const Cur *c, const Compound *cp, garb_pseudo_t pseudo)
+{
+    if (!c->quirks || c->nested || pseudo != GARB_PSEUDO_NONE) return;
+    Simple *last = NULL;
+    for (int32_t j = 0; j < cp->n; j++) {
+        Simple *s = &cp->s[j];
+        if (s->kind == S_UNIVERSAL) continue;
+        if (s->kind != S_PSEUDO || (s->pseudo != P_HOVER && s->pseudo != P_ACTIVE)) return;
+        last = s;
+    }
+    if (last != NULL) last->links_alone = true;
+}
+
+// One compound selector. False when none was there or it is invalid. A
+// pseudo-element sets `*pseudo`, `*pseudo_at` to where it stands and
+// `*pseudo_name` to its name (Complex.pseudo_name).
+static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo, int32_t *pseudo_at,
+                           uint8_t *pseudo_name)
 {
     const garb_value_t *t = peek(c, 0);
     // The type selector, with its namespace prefix if any.
@@ -565,8 +682,9 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo)
                     continue;
                 }
                 if (w == NULL || w->kind != GARB_IDENT || *pseudo != GARB_PSEUDO_NONE ||
-                    !pseudo_element_named(w->text, w->len, pseudo))
+                    !pseudo_element_named(w->text, w->len, pseudo, pseudo_name))
                     return false;
+                *pseudo_at = cp->n;
                 c->i += 3;
                 any = true;
                 continue;
@@ -576,24 +694,31 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo)
             if (u->kind == GARB_IDENT) {
                 // CSS 2's single-colon spellings of four pseudo-elements.
                 garb_pseudo_t legacy;
+                uint8_t legacy_name;
                 if ((ascii_ieq(u->text, u->len, "before") || ascii_ieq(u->text, u->len, "after") ||
                      ascii_ieq(u->text, u->len, "first-line") ||
                      ascii_ieq(u->text, u->len, "first-letter")) &&
-                    pseudo_element_named(u->text, u->len, &legacy)) {
+                    pseudo_element_named(u->text, u->len, &legacy, &legacy_name)) {
                     if (*pseudo != GARB_PSEUDO_NONE)
                         return false;
                     *pseudo = legacy;
+                    *pseudo_name = legacy_name;
+                    *pseudo_at = cp->n;
                     c->i += 2;
                     any = true;
                     continue;
                 }
                 s.kind = S_PSEUDO;
-                if (!pseudo_class_named(u->text, u->len, &s.pseudo))
+                if (!pseudo_class_named(u->text, u->len, &s))
                     return false;
-                // After a pseudo-element only the user-action classes may
-                // follow, and they never match here.
-                if (*pseudo != GARB_PSEUDO_NONE && s.pseudo != P_USER_ACTION)
+                // After a pseudo-element only the user action classes may
+                // follow, and they never match here: a pseudo-element has
+                // no state of its own, and the class would otherwise read
+                // the originating element's.
+                if (*pseudo != GARB_PSEUDO_NONE && user_action_bit(s.pseudo) == 0)
                     return false;
+                if (*pseudo != GARB_PSEUDO_NONE)
+                    s.pseudo = P_NEVER;
             } else if (u->kind == GARB_FUNCTION) {
                 if (*pseudo != GARB_PSEUDO_NONE || !parse_pseudo_function(c, u, &s))
                     return false;
@@ -607,6 +732,7 @@ static bool parse_compound(Cur *c, Compound *cp, garb_pseudo_t *pseudo)
         push_simple(c, cp, &s);
         any = true;
     }
+    links_alone(c, cp, *pseudo);
     return any && !failed(c);
 }
 
@@ -695,7 +821,7 @@ static bool parse_complex(Cur *c, bool relative, Complex *x)
     for (;;) {
         Compound cp = {0};
         cp.left = next;
-        if (!parse_compound(c, &cp, &x->pseudo))
+        if (!parse_compound(c, &cp, &x->pseudo, &x->pseudo_at, &x->pseudo_name))
             return false;
         if (!p_push(c->p, (void **)&x->c, &x->n, &x->cap, sizeof(cp), &cp))
             return false;
@@ -754,7 +880,7 @@ garb_selectors_t *garb_selectors_parse(garb_parsed_t *owner, const garb_value_t 
                                        int32_t n, os64_html_quirks_t quirks, bool modern_off)
 {
     Parse p = {.arena = owner->arena, .max = garb_arena_max(owner)};
-    Cur c = {prelude, n, 0, &p, false, false};
+    Cur c = {prelude, n, 0, &p, false, false, quirks == OS64_HTML_QUIRKS};
     garb_selectors_t *s = os64_arena_calloc(owner->arena, 1, sizeof(*s));
     if (s == NULL) {
         owner->incomplete = true;
@@ -776,6 +902,166 @@ garb_selectors_t *garb_selectors_parse(garb_parsed_t *owner, const garb_value_t 
 int32_t garb_selectors_count(const garb_selectors_t *list)
 {
     return list != NULL ? list->list.n : 0;
+}
+
+// ── Writing a list back (garb_selectors_write) ──────────────────────────
+
+static void write_list(garb_out_t *o, const List *l);
+
+static const char *combinator_text(Comb comb)
+{
+    switch (comb) {
+    case C_CHILD: return " > ";
+    case C_NEXT: return " + ";
+    case C_SUBSEQUENT: return " ~ ";
+    default: return " ";
+    }
+}
+
+// An+B as Syntax 3 § 9.1 writes it: `odd` is `2n+1`, `even` `2n`.
+static void write_an_plus_b(garb_out_t *o, int32_t a, int32_t b)
+{
+    if (a == 0) {
+        garb_out_int(o, b);
+        return;
+    }
+    if (a == 1)
+        garb_out_text(o, "n");
+    else if (a == -1)
+        garb_out_text(o, "-n");
+    else {
+        garb_out_int(o, a);
+        garb_out_text(o, "n");
+    }
+    if (b > 0) {
+        garb_out_text(o, "+");
+        garb_out_int(o, b);
+    } else if (b < 0) {
+        garb_out_int(o, b);
+    }
+}
+
+static void write_simple(garb_out_t *o, const Simple *s)
+{
+    static const char *const kOps[] = {"", "=", "~=", "|=", "^=", "$=", "*="};
+    switch (s->kind) {
+    case S_TYPE:
+    case S_UNIVERSAL:
+        // `|E` is in no namespace; `*|E` and `E` are the same selector here
+        // (no @namespace is read, so there is no default namespace).
+        if (s->no_ns)
+            garb_out_text(o, "|");
+        if (s->kind == S_TYPE)
+            garb_out_ident(o, s->name, s->len);
+        else
+            garb_out_text(o, "*");
+        return;
+    case S_ID:
+        garb_out_text(o, "#");
+        garb_out_ident(o, s->name, s->len);
+        return;
+    case S_CLASS:
+        garb_out_text(o, ".");
+        garb_out_ident(o, s->name, s->len);
+        return;
+    case S_ATTR:
+        // `[a]` and `[|a]` both name an attribute in no namespace; `[*|a]`
+        // names it in any, which matches what `[a]` does not (xlink:href).
+        garb_out_text(o, s->no_ns ? "[" : "[*|");
+        garb_out_ident(o, s->name, s->len);
+        if (s->op != A_EXISTS) {
+            garb_out_text(o, kOps[s->op]);
+            garb_out_string(o, s->value, s->vlen);
+            if (s->ci >= 0)
+                garb_out_text(o, s->ci ? " i" : " s");
+        }
+        garb_out_text(o, "]");
+        return;
+    case S_PSEUDO:
+        break;
+    }
+    if (s->pseudo == P_SLOTTED) {
+        garb_out_text(o, "::slotted(");
+        write_list(o, s->list);
+        garb_out_text(o, ")");
+        return;
+    }
+    garb_out_text(o, ":");
+    garb_out_text(o, kPseudoClasses[s->pname].name);
+    if (!kPseudoClasses[s->pname].function)
+        return;
+    garb_out_text(o, "(");
+    switch (s->pseudo) {
+    case P_NTH_CHILD:
+    case P_NTH_LAST_CHILD:
+    case P_NTH_OF_TYPE:
+    case P_NTH_LAST_OF_TYPE:
+        write_an_plus_b(o, s->a, s->b);
+        if (s->list != NULL) {
+            garb_out_text(o, " of ");
+            write_list(o, s->list);
+        }
+        break;
+    case P_LANG:
+    case P_DIR: {
+        int32_t a = 0, b = s->nargs;
+        while (a < b && s->args[a].kind == GARB_WHITESPACE)
+            a++;
+        while (b > a && s->args[b - 1].kind == GARB_WHITESPACE)
+            b--;
+        // Inside the parentheses written here, as they were in the source:
+        // an unmatched closer among them is written as it stood.
+        garb_out_values(o, s->args + a, b - a, true);
+        break;
+    }
+    default:
+        write_list(o, s->list);
+        break;
+    }
+    garb_out_text(o, ")");
+}
+
+static void write_complex(garb_out_t *o, const Complex *x)
+{
+    if (x->relative != C_NONE && x->relative != C_DESCENDANT) {
+        garb_out_text(o, combinator_text(x->relative) + 1);
+    }
+    for (int32_t k = 0; k < x->n; k++) {
+        const Compound *cp = &x->c[k];
+        if (k > 0)
+            garb_out_text(o, combinator_text(cp->left));
+        bool element = k == x->n - 1 && x->pseudo != GARB_PSEUDO_NONE && x->pseudo != GARB_PSEUDO_SLOTTED;
+        for (int32_t j = 0; j <= cp->n; j++) {
+            if (element && j == x->pseudo_at) {
+                garb_out_text(o, "::");
+                garb_out_text(o, kPseudoElements[x->pseudo_name].name);
+            }
+            if (j < cp->n)
+                write_simple(o, &cp->s[j]);
+        }
+    }
+}
+
+static void write_list(garb_out_t *o, const List *l)
+{
+    for (int32_t i = 0; l != NULL && i < l->n; i++) {
+        if (i > 0)
+            garb_out_text(o, ", ");
+        write_complex(o, &l->v[i]);
+    }
+}
+
+void garb_out_selectors(garb_out_t *o, const garb_selectors_t *list)
+{
+    if (list != NULL)
+        write_list(o, &list->list);
+}
+
+size_t garb_selectors_write(const garb_selectors_t *list, char *out, size_t cap)
+{
+    garb_out_t o = {out, cap, 0};
+    garb_out_selectors(&o, list);
+    return garb_out_finish(&o);
 }
 
 static uint32_t cap1023(uint32_t v)
@@ -866,24 +1152,6 @@ bool garb_element_same_type(const os64_html_node_t *a, const os64_html_node_t *b
     return namespace_equal && a->name != NULL && b->name != NULL && os64_streq(a->name, b->name);
 }
 
-// HTML's list of attributes whose values a selector compares without
-// regard to ASCII case on an HTML element in an HTML document.
-static bool ci_valued(const char *name, size_t len)
-{
-    static const char *const kCi[] = {
-        "accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked",
-        "clear", "codetype", "color", "compact", "declare", "defer", "dir", "direction",
-        "disabled", "enctype", "face", "frame", "hreflang", "http-equiv", "lang", "language",
-        "link", "media", "method", "multiple", "nohref", "noresize", "noshade", "nowrap",
-        "readonly", "rel", "rev", "rules", "scope", "scrolling", "selected", "shape", "target",
-        "text", "type", "valign", "valuetype", "vlink",
-    };
-    for (size_t k = 0; k < sizeof(kCi) / sizeof(kCi[0]); k++)
-        if (ascii_ieq(name, len, kCi[k]))
-            return true;
-    return false;
-}
-
 // ── Matching ────────────────────────────────────────────────────────────
 
 typedef enum { MATCHED, NOT_SIBLING, NOT_DESCENDANT, NOT_GLOBALLY } Result;
@@ -910,7 +1178,7 @@ static bool value_matches(const Simple *s, const os64_html_node_t *el, const cha
     if (s->op == A_EXISTS)
         return true;
     bool ci =
-        s->ci == 1 || (s->ci == -1 && html(el) && !el->xml_document && ci_valued(s->name, s->len));
+        s->ci == 1 || (s->ci == -1 && s->ci_html && html(el) && !el->xml_document);
     size_t n = os64_strlen(v), m = s->vlen;
     const char *w = s->value;
     #define SAME(p, q, len) same_bytes((p), (q), (len), ci)
@@ -1050,6 +1318,11 @@ static bool disabled(const os64_html_node_t *el)
     return false;
 }
 
+bool garb_element_disabled(const os64_html_node_t *el)
+{
+    return el != NULL && is_el(el) && disabled(el);
+}
+
 static bool is_link(const os64_html_node_t *el)
 {
     return (named(el, "a") || named(el, "area")) && attr(el, "href") != NULL;
@@ -1165,8 +1438,7 @@ static bool pseudo_matches(const garb_selectors_t *sel, const Simple *s,
     case P_EMPTY: return garb_element_empty(el);
     case P_LINK:
     case P_ANY_LINK: return is_link(el);
-    case P_NEVER:
-    case P_USER_ACTION: return false;
+    case P_NEVER: return false;
     case P_ENABLED:
         return (named(el, "button") || named(el, "input") || named(el, "select") ||
                 named(el, "textarea") || named(el, "optgroup") || named(el, "option") ||
@@ -1201,6 +1473,17 @@ static bool pseudo_matches(const garb_selectors_t *sel, const Simple *s,
     // state bit; libhtml logs the change, so the cascade restyles it).
     case P_FULLSCREEN:
         return (el->state & OS64_HTML_STATE_FULLSCREEN) != 0;
+    // The user action bits, likewise libdom's (FOCUS.md § 6): FOCUS on the
+    // focused element and each shadow host it is inside while the window
+    // has the focus, FOCUS_VISIBLE on the element alone when the focus is
+    // to be shown, FOCUS_WITHIN on it and its flat-tree ancestors; HOVER on
+    // what the pointer is over and ACTIVE on what it pressed, each with
+    // their flat-tree ancestors (HOVER.md).
+    case P_FOCUS: return (el->state & OS64_HTML_STATE_FOCUS) != 0;
+    case P_FOCUS_VISIBLE: return (el->state & OS64_HTML_STATE_FOCUS_VISIBLE) != 0;
+    case P_FOCUS_WITHIN: return (el->state & OS64_HTML_STATE_FOCUS_WITHIN) != 0;
+    case P_HOVER: return (el->state & OS64_HTML_STATE_HOVER) != 0 && (!s->links_alone || is_link(el));
+    case P_ACTIVE: return (el->state & OS64_HTML_STATE_ACTIVE) != 0 && (!s->links_alone || is_link(el));
     case P_LANG: return lang_matches(s, el);
     case P_DIR: return dir_matches(s, el);
     case P_NOT: return !match_list(sel, s->list, el, scope);
@@ -1490,7 +1773,11 @@ static void index_need(uint8_t *need, bool *unbounded, int32_t a, int32_t b)
 // :has() anywhere in it is an anchor (garb_selectors_anchors) rather than
 // an ancestor dependency. `counted`: the list is an nth-child's `of S`, or
 // inside one. `in_has`: the list is a :has() argument, or inside one.
-static void dependencies(const List *list, bool anchored, bool counted, bool in_has,
+// `slotted`: the list sits in the subject compound of a `::slotted()`
+// rule, which matches at a slot and styles what is assigned to it
+// (select.h's `state_slotted`); the `::slotted()` argument itself is
+// matched at the assigned element, so it is not.
+static void dependencies(const List *list, bool anchored, bool counted, bool in_has, bool slotted,
                          garb_selector_dependencies_t *out)
 {
     for (int32_t i = 0; i < list->n; ++i) {
@@ -1498,6 +1785,9 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
         for (int32_t j = 0; j < x->n; ++j) {
             const Compound *c = &x->c[j];
             bool left = anchored || j < x->n - 1;
+            bool at_slot = slotted;
+            for (int32_t k = 0; !left && !at_slot && k < c->n; ++k)
+                at_slot = c->s[k].kind == S_PSEUDO && c->s[k].pseudo == P_SLOTTED;
             out->following |= c->left == C_NEXT || c->left == C_SUBSEQUENT;
             for (int32_t k = 0; k < c->n; ++k) {
                 const Simple *s = &c->s[k];
@@ -1529,8 +1819,18 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
                 case P_LANG: out->up_lang = true; break;
                 case P_DIR: out->up_dir = true; break;
                 case P_ENABLED: case P_DISABLED: case P_READ_ONLY: case P_READ_WRITE: out->up_disabled = true; break;
+                case P_FOCUS: case P_FOCUS_VISIBLE: case P_FOCUS_WITHIN: case P_HOVER: case P_ACTIVE: {
+                    uint8_t bit = user_action_bit(s->pseudo);
+                    if (in_has) out->state_has |= bit;
+                    else if (counted) out->state_counted |= bit;
+                    else if (left) out->state_left |= bit;
+                    else if (at_slot) out->state_slotted |= bit;
+                    else out->state_subject |= bit;
+                    break;
+                }
                 case P_HAS:
                     out->ancestors |= !left;
+                    out->slotted_has |= !left && at_slot;
                     out->has_filtered |= counted;
                     for (int32_t a = 0; s->list && a < s->list->n; a++)
                         out->ancestors_preceding |= s->list->v[a].relative == C_NEXT ||
@@ -1547,7 +1847,9 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
                 }
                 bool of = (s->pseudo == P_NTH_CHILD || s->pseudo == P_NTH_LAST_CHILD) && s->list;
                 out->filtered |= of;
-                if (s->list) dependencies(s->list, left, counted || of, in_has || s->pseudo == P_HAS, out);
+                if (s->list)
+                    dependencies(s->list, left, counted || of, in_has || s->pseudo == P_HAS,
+                                 at_slot && s->pseudo != P_SLOTTED, out);
             }
         }
     }
@@ -1555,7 +1857,7 @@ static void dependencies(const List *list, bool anchored, bool counted, bool in_
 garb_selector_dependencies_t garb_selectors_dependencies(const garb_selectors_t *list)
 {
     garb_selector_dependencies_t out = {0};
-    if (list) dependencies(&list->list, false, false, false, &out);
+    if (list) dependencies(&list->list, false, false, false, false, &out);
     return out;
 }
 
@@ -1797,8 +2099,21 @@ static int32_t key_add(garb_key_t *out, int32_t cap, int32_t n, uint8_t kind, co
     if (n < cap) out[n] = (garb_key_t){kind, up, name, len};
     return n + 1;
 }
+int32_t garb_state_keys(uint8_t bits, garb_key_t *out, int32_t cap)
+{
+    int32_t n = 0;
+    for (size_t i = 0; i < USER_ACTIONS; i++)
+        if (bits & kUserActions[i].bit)
+            n = key_add(out, cap, n, GARB_KEY_STATE, kUserActions[i].name, os64_strlen(kUserActions[i].name), false);
+    return n;
+}
 static int32_t pseudo_keys(const Simple *s, garb_key_t *out, int32_t cap, int32_t n)
 {
+    if (s->links_alone) n = key_add(out, cap, n, GARB_KEY_ATTR, "href", 4, false);
+    for (size_t i = 0; i < USER_ACTIONS; i++)
+        if (s->pseudo == kUserActions[i].pseudo)
+            return key_add(out, cap, n, GARB_KEY_STATE, kUserActions[i].name, os64_strlen(kUserActions[i].name),
+                           false);
     switch (s->pseudo) {
     case P_LINK: case P_ANY_LINK: return key_add(out, cap, n, GARB_KEY_ATTR, "href", 4, false);
     case P_CHECKED:
@@ -1840,6 +2155,29 @@ int32_t garb_reader_keys(const garb_reader_t *reader, garb_key_t *out, int32_t c
         n = compound_keys(reader->keys_from[h], true, out, cap, n);
     return n;
 }
+// The compounds read are the ones garb_reader_filters_pass tests, and no
+// others: a filter it does not ask is no filter an element must pass.
+garb_token_t garb_reader_token(const garb_reader_t *reader, const char **name, size_t *len)
+{
+    garb_token_t best = reader->host ? GARB_TOKEN_HOST : GARB_TOKEN_NONE;
+    *name = "";
+    *len = 0;
+    for (int32_t o = 0; o < reader->nouter + reader->own; o++) {
+        const Compound *c = o < reader->nouter ? reader->outer[o] : reader->compound;
+        for (int32_t k = 0; k < c->n; ++k) {
+            const Simple *s = &c->s[k];
+            garb_token_t t = s->kind == S_ID ? GARB_TOKEN_ID
+                           : s->kind == S_CLASS ? GARB_TOKEN_CLASS
+                           : s->kind == S_TYPE ? GARB_TOKEN_TYPE
+                           : GARB_TOKEN_NONE;
+            if (t >= best) continue;
+            best = t;
+            *name = s->name;
+            *len = s->len;
+        }
+    }
+    return best;
+}
 
 // `around`: the reach of the compound `list` is nested in. `foreign`: the
 // list is :host()'s or ::slotted()'s, naming the host or the slotted
@@ -1848,9 +2186,11 @@ int32_t garb_reader_keys(const garb_reader_t *reader, garb_key_t *out, int32_t c
 // / `inherit_untested` what they read, which an :is() or :where()
 // alternative carries as its own. `holders[0..nholders)`: the enclosing
 // compounds, filters or none, whose keys a subject of `list` reads too
-// (keys_from).
-static void readers(const garb_selectors_t *sel, const List *list, Reach around, bool foreign, bool negated,
-                    const Compound *const *outer, int32_t nouter, const Compound *const *holders, int32_t nholders,
+// (keys_from). `hosted`: a subject of `list` is matched at a shadow host
+// alone (the list is :host()'s argument, or an :is(), :where() or :not()
+// held by a compound that is matched there alone: select.h's `host`).
+static void readers(const garb_selectors_t *sel, const List *list, Reach around, bool foreign, bool hosted,
+                    bool negated, const Compound *const *outer, int32_t nouter, const Compound *const *holders, int32_t nholders,
                     uint16_t inherit, uint16_t inherit_untested, garb_reader_t *out, int32_t cap, int32_t *n)
 {
     for (int32_t i = 0; i < list->n; ++i) {
@@ -1872,7 +2212,11 @@ static void readers(const garb_selectors_t *sel, const List *list, Reach around,
             // so whatever reaches the slot reaches its subtree.
             reach.down |= slotted;
             uint16_t reads = 0;
-            for (int32_t k = 0; k < c->n; ++k) reads |= simple_reads(&c->s[k]);
+            bool at_host = hosted && subject;
+            for (int32_t k = 0; k < c->n; ++k) {
+                reads |= simple_reads(&c->s[k]);
+                at_host |= c->s[k].kind == S_PSEUDO && c->s[k].pseudo == P_HOST;
+            }
             uint16_t untested = own ? 0 : reads;
             if (subject) { reads |= inherit; untested |= inherit_untested; }
             // What the lists this compound holds are given: its filters and
@@ -1897,7 +2241,8 @@ static void readers(const garb_selectors_t *sel, const List *list, Reach around,
                 bool alt = s->pseudo == P_IS || s->pseudo == P_WHERE, negate = s->pseudo == P_NOT;
                 bool host = s->pseudo == P_HOST || s->pseudo == P_SLOTTED;
                 alternatives |= alt;
-                readers(sel, s->list, reach, foreign || host, negated || negate, inner, alt || negate ? ninner : 0,
+                readers(sel, s->list, reach, foreign || host, s->pseudo == P_HOST || ((alt || negate) && at_host),
+                        negated || negate, inner, alt || negate ? ninner : 0,
                         held, alt || negate ? (nheld < GARB_ANCHOR_FILTERS + 1 ? nheld : GARB_ANCHOR_FILTERS + 1) : 0,
                         alt ? reads : 0, alt ? untested : 0, out, cap, n);
             }
@@ -1911,10 +2256,10 @@ static void readers(const garb_selectors_t *sel, const List *list, Reach around,
             if (*n < cap) {
                 garb_reader_t *r = &out[*n];
                 *r = (garb_reader_t){sel, c, .reads = reads, .untested = untested, .reach = reach.reach,
-                                     .own = own, .down = reach.down, .keys_any = keys_any};
+                                     .own = own, .down = reach.down, .keys_any = keys_any, .host = at_host};
                 for (int32_t o = 0; subject && o < nouter; o++) r->outer[r->nouter++] = outer[o];
                 for (int32_t h = 0; h < nheld && h < GARB_ANCHOR_FILTERS + 1; h++) r->keys_from[r->nkeys_from++] = held[h];
-                r->bare = !(own && has_filter(c)) && r->nouter == 0;
+                r->bare = !(own && has_filter(c)) && r->nouter == 0 && !at_host;
             }
             ++*n;
         }
@@ -1924,7 +2269,8 @@ int32_t garb_selectors_readers(const garb_selectors_t *list, garb_reader_t *out,
 {
     int32_t n = 0;
     if (list)
-        readers(list, &list->list, (Reach){GARB_REACH_SELF, false}, false, false, NULL, 0, NULL, 0, 0, 0, out, cap, &n);
+        readers(list, &list->list, (Reach){GARB_REACH_SELF, false}, false, false, false, NULL, 0, NULL, 0, 0, 0, out,
+                cap, &n);
     return n;
 }
 // Whether simple `s` tests one of the keys `changed[0..n)` names: a class
@@ -1953,7 +2299,7 @@ bool garb_reader_filters_pass_except(const garb_reader_t *reader, const os64_htm
                                      const garb_key_t *changed, int32_t n)
 {
     if (reader->bare) return true;
-    if (!is_el(element)) return false;
+    if (!is_el(element) || (reader->host && element->shadow_root == NULL)) return false;
     for (int32_t o = 0; o < reader->nouter; o++)
         if (!filters_pass_except(reader->list, reader->outer[o], element, changed, n)) return false;
     return !reader->own || filters_pass_except(reader->list, reader->compound, element, changed, n);
@@ -1990,7 +2336,7 @@ bool garb_has_subject_reads_key(const garb_anchor_t *anchor, const garb_key_t *k
 bool garb_reader_filters_pass(const garb_reader_t *reader, const os64_html_node_t *element)
 {
     if (reader->bare) return true;
-    if (!is_el(element)) return false;
+    if (!is_el(element) || (reader->host && element->shadow_root == NULL)) return false;
     for (int32_t o = 0; o < reader->nouter; o++)
         if (!filters_pass(reader->list, reader->outer[o], element)) return false;
     return !reader->own || filters_pass(reader->list, reader->compound, element);

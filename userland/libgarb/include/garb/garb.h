@@ -248,6 +248,23 @@ void garb_free(garb_parsed_t *parsed);
 // snprintf: answers the length and writes what fits in `cap`.
 size_t garb_css_number(double v, char *out, size_t cap);
 
+// Component values as CSS text (Syntax 3 § 9), which parses back to the
+// same values: a comment between two values that would otherwise read as
+// one (§ 9's table, and `<` before `!`), escapes where an identifier,
+// name or string needs them (and on the first character of an identifier
+// or a unit the source escaped, so `escaped` reads back as it was), a
+// number as it was written, a block or a
+// function closed, a run of white space as one space (and as none after
+// the newline that ends a `\` or a bad string). What cannot be
+// written as itself is written as text that reads back closed and
+// harmless: a `\` delimiter as `\` and a newline, a bad string as `"` and
+// a newline, a bad URL as `url(x x)`, and a closing bracket with nothing
+// open as `\)` (an identifier) where nothing the writer opened encloses
+// it. Like snprintf: answers the length of the whole text, writes what
+// fits in `cap` and a NUL; a text cut short may end inside an escape, so
+// only an answer below `cap` is a usable text. Allocates nothing.
+size_t garb_write_values(const garb_value_t *v, int32_t n, char *out, size_t cap);
+
 // ── Dumps ───────────────────────────────────────────────────────────────
 //
 // JSON in css-parsing-tests' own representation, for the harness and a

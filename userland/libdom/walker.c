@@ -149,9 +149,10 @@ static JSValue prepared_filter(JSContext *ctx, JSValueConst filter, void *opaque
     else { self = filter; method = JS_GetPropertyStr(ctx, filter, "acceptNode"); }
     if (JS_IsException(method)) return method;
     JSValue result = JS_EXCEPTION;
-    /* Getter reentry can retire captured settings or adopt the candidate. */
+    /* Getter reentry can retire captured settings or adopt the candidate.
+     * A retired node's document still has its tree, and the walk goes on. */
     if (!d_synchronous_live(ctx, &call->walk->callback) ||
-        !d_require_active(d_owner(call->dom, call->node), ctx)) goto done;
+        d_owner_look(d_owner(call->dom, call->node), ctx).is == D_OWNER_THROWN) goto done;
     if (!JS_IsFunction(ctx, method)) {
         result = JS_ThrowTypeError(ctx, "The NodeFilter's acceptNode is not a function");
         goto done;
@@ -176,8 +177,12 @@ done:
  * A function is called with `this` undefined, an object's acceptNode with
  * the object, and a filter that runs this walker again is an
  * InvalidStateError. A retained traversal without a filter remains a pure
- * tree operation; invoking an inactive document or callback's filter is
- * refused with InvalidStateError. */
+ * tree operation. A filter whose node's document is inactive is refused
+ * with InvalidStateError, and one whose node's window has retired is
+ * asked as a live one's is (the tree is still there, as Chrome walks it);
+ * a captured filter of a retired realm throws
+ * Chrome's plain Error (d_synchronous_invoke), and an uncaptured one
+ * whose realm can no longer run is refused with InvalidStateError. */
 static int filter_node(os64_dom_t *dom, JSContext *ctx, DWalk *w, const os64_html_node_t *node)
 {
     if (w->active) {
@@ -187,7 +192,7 @@ static int filter_node(os64_dom_t *dom, JSContext *ctx, DWalk *w, const os64_htm
     /* whatToShow's bit for a node is its nodeType's, less one. */
     if ((w->what & (1u << (d_node_type(node) - 1))) == 0) return FILTER_SKIP;
     if (JS_IsNull(w->callback.captured.value)) return FILTER_ACCEPT;
-    if (!d_require_active(d_owner(dom, node), ctx)) return -1;
+    if (d_owner_look(d_owner(dom, node), ctx).is == D_OWNER_THROWN) return -1;
     if (w->callback.captured.runtime) {
         FilterCall call = {dom, w, node};
         w->active = true;
@@ -213,10 +218,12 @@ static int filter_node(os64_dom_t *dom, JSContext *ctx, DWalk *w, const os64_htm
     }
     JSValue result = JS_EXCEPTION;
     if (!JS_IsException(call)) {
-        /* acceptNode lookup can move the target or retire its activity. */
-        int eligible = d_delivery_eligible(d_owner(dom, node), ctx, call);
-        if (eligible > 0) result = JS_Call(ctx, call, self, 1, &argument);
-        else if (eligible == 0) d_error(ctx, "InvalidStateError", "The traversal's filter is inactive");
+        /* acceptNode lookup can move the target or retire a realm. A
+         * retired node's document still has its tree, and the walk goes
+         * on; a retired realm's filter is refused. */
+        os64_dom_t *owner = d_owner(dom, node);
+        if (d_owner_look(owner, ctx).is != D_OWNER_THROWN && d_require_callback(owner, ctx, call))
+            result = JS_Call(ctx, call, self, 1, &argument);
     }
     uint32_t value = 0;
     int status = JS_IsException(result) || JS_ToUint32(ctx, &value, result) < 0 ? -1 : (int)(value & 0xFFFF);
@@ -563,7 +570,11 @@ static JSValue walk_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     DWalk *w = walk_of(dom, ctx, self, kind);
-    if (w == NULL) return JS_EXCEPTION;
+    /* The walker's own binding, whichever window's member is called
+     * (internal.h § d_receiver_binding): its records are kept there. */
+    if (w == NULL || (dom = d_receiver_admit(dom, ctx, w->dom, kind == W_WALKER ? "Expected a TreeWalker"
+                                                                              : "Expected a NodeIterator")) == NULL)
+        return JS_EXCEPTION;
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
     if (set) {
@@ -626,6 +637,14 @@ static JSValue create_walk(JSContext *ctx, JSValueConst self, int argc, JSValueC
     const os64_html_node_t *document = d_node(dom, ctx, self);
     if (document == NULL) return JS_EXCEPTION;
     if (document->kind != OS64_HTML_DOCUMENT) return JS_ThrowTypeError(ctx, "Expected a document");
+    /* The walker is the document's binding's and made in its realm (DOM's
+     * "this's relevant realm"), whichever window's Document.prototype the
+     * member was taken from: the binding the document was made in, as
+     * d_wrap reads it. */
+    if (dom->cluster != NULL && os64_html_node_creation_realm(document) >= dom->cluster->count)
+        return d_error(ctx, "InvalidStateError", "Node creation realm is unavailable");
+    dom = d_creation_owner(dom, document);
+    if (dom->walks == NULL) return JS_ThrowTypeError(ctx, "Expected a document");
     if (argc < 1) return JS_ThrowTypeError(ctx, "Missing root argument");
     const os64_html_node_t *root = d_node(dom, ctx, argv[0]);
     if (root == NULL) return JS_EXCEPTION;
@@ -638,7 +657,8 @@ static JSValue create_walk(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (!d_synchronous_capture(dom, ctx, JS_IsObject(filter) ? filter : JS_NULL, &callback)) return JS_EXCEPTION;
     struct DWalks *s = dom->walks;
     sweep(dom);
-    JSValue object = JS_NewObjectClass(ctx, (int)(magic == W_WALKER ? s->walker_class : s->iterator_class));
+    JSValue object = JS_NewObjectClass(d_receiver_realm(dom, ctx),
+                                       (int)(magic == W_WALKER ? s->walker_class : s->iterator_class));
     if (JS_IsException(object)) { d_synchronous_clear(dom->engine, &callback); return object; }
     DWalk *w = d_alloc(dom, sizeof(*w));
     if (w == NULL) {
@@ -764,16 +784,16 @@ int d_walkers_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                        kWalkerAttributes[i].writable) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kWalkerMethods) / sizeof(kWalkerMethods[0]); i++)
-        if (d_method_named(dom, ctx, walker->value, kWalkerMethods[i].name, walker_member, 0,
-                           kWalkerMethods[i].magic) < 0)
+        if (d_method(dom, ctx, walker->value, kWalkerMethods[i].name, walker_member, 0,
+                     kWalkerMethods[i].magic) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kIteratorAttributes) / sizeof(kIteratorAttributes[0]); i++)
         if (d_accessor(dom, ctx, iterator->value, kIteratorAttributes[i].name, iterator_member,
                        kIteratorAttributes[i].magic, false) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kIteratorMethods) / sizeof(kIteratorMethods[0]); i++)
-        if (d_method_named(dom, ctx, iterator->value, kIteratorMethods[i].name, iterator_member, 0,
-                           kIteratorMethods[i].magic) < 0)
+        if (d_method(dom, ctx, iterator->value, kIteratorMethods[i].name, iterator_member, 0,
+                     kIteratorMethods[i].magic) < 0)
             return -1;
     const struct { const char *name; JSValueConst prototype; } kInterfaces[] = {
         {"TreeWalker", walker->value}, {"NodeIterator", iterator->value},
@@ -804,8 +824,8 @@ int d_walkers_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (JS_DefinePropertyValueStr(ctx, global, "NodeFilter", filter, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
     JSValueConst document = dom->prototypes[D_PROTO_DOCUMENT]->value;
-    if (d_method_named(dom, ctx, document, "createTreeWalker", create_walk, 1, W_WALKER) < 0 ||
-        d_method_named(dom, ctx, document, "createNodeIterator", create_walk, 1, W_ITERATOR) < 0)
+    if (d_method(dom, ctx, document, "createTreeWalker", create_walk, 1, W_WALKER) < 0 ||
+        d_method(dom, ctx, document, "createNodeIterator", create_walk, 1, W_ITERATOR) < 0)
         return -1;
     d_mutation_register(dom, &s->mutations, iterators_changed);
     return 0;

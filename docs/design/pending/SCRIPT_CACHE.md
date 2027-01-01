@@ -52,8 +52,8 @@ takes away the compiles, the serial half on the window's thread).
 ## 3. The partition — the WHOLE cache, decided up front
 
 **Every entry's key begins with the page's site**: the partition key the
-preflight cache already uses (ORIGIN.md § 5), the page's own origin's
-schemeful host, since yonder has no frames. A picture, a sheet, a classic
+preflight cache already uses (ORIGIN.md § 5, `way_partition_of`): the
+scheme and registrable domain of the document that asks. A picture, a sheet, a classic
 script and a module fetched for one site's page are kept apart from the
 same addresses fetched for another's.
 
@@ -65,7 +65,7 @@ asset (a font from a CDN, a common library) is fetched once per site rather
 than once. It is decided now because it changes every entry's key, which is
 cheap while the cache is young and a migration later.
 
-`way_hooks_t` gains the partition (`hooks_ask` already learns the page's
+`way_hooks_t` gains the partition (`hooks_ask_from` already learns the page's
 address); `way_fetch_whole` keys by it; the entry format becomes version 2,
 and a version 1 entry reads as a miss and is swept as it ages. 7a's
 companions follow their entries' keys unchanged — a companion is named by
@@ -109,8 +109,9 @@ Modules are fetched in mode `default` (HTML's "fetch a single module
 script"), so the measured pages take the first row.
 
 Not cached, booked: a response that came through a redirect (CACHE.md's
-permanent-redirect rule waits for a page that needs it), a range request,
-and anything but GET.
+permanent-redirect rule waits for a page that needs it), a range request
+(but a media element's first, `bytes=0-`: AUDIO_YONDER.md § As built
+(Y.2.3)), and anything but GET.
 
 ## 6. A hit, a stale entry, and the CORS path
 
@@ -235,7 +236,9 @@ the blob carries it and one made under another name is a miss.
   (`way_keep_confirm_varied`, rd4): one repeating `Vary: Origin` renews
   the entry and keeps its compiled form, where the plain rules would have
   let both go.
-- **7b's blob is read by the fetch job** (`module_bytecode`) for a module's
+- **7b's blob is read by the fetch job** (`script_bytecode`, which for a
+  `crossorigin` classic script says only where the entry is, its own job
+  having the decoded text the tag is of) for a module's
   request whose answer the entry holds — served kept, confirmed by a 304,
   or just stored — and rides to the module map with the answer
   (`yonder_modules_answered`); a compile is kept by 7a's write job, whose

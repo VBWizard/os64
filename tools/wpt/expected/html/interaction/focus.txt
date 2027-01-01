@@ -176,12 +176,44 @@ the-autofocus-attribute/skip-not-fully-active.html	needs a frame (IFRAME.md, Tie
 the-autofocus-attribute/supported-elements.html	opens a second window (P3a)
 the-autofocus-attribute/update-the-rendering.html	opens a second window (P3a)
 [passing]
+composed.window.html	Focus events are composed
 document-level-focus-apis/document-level-apis.html	The body element must be the active element if no element is focused
+document-level-focus-apis/document-level-apis.html	The element must be the active element if it is focused
 document-level-focus-apis/document-level-apis.html	The hasFocus() method must return false if the Document has no browsing context
+focus-file-input.html	HTML Test: file input can be programatically focused before layout
+focus-management/focus-event-targets-simple.html	Focus events fire at correct targets in correct order in simple case
+focus-management/focus-events.html	focusing on a focusable element fires a blur event at the previous focussed element
+focus-management/focus-events.html	focusing on a focusable element fires a focus event at the element
 focusgroup/tentative/ax-role-inference-owner.html	accessibilityController not available (noop)
 focusgroup/tentative/idl-reflection.html	focusGroup satisfies [SameObject]
+focusreset/focusreset-basic.tentative.html	Removing a previously focused element doesn't fire focusreset
+focusreset/focusreset-basic.tentative.html	Removing an element that was blurred before removal doesn't fire focusreset
+focusreset/focusreset-basic.tentative.html	Removing an unfocused element doesn't fire focusreset
 focusreset/focusreset-basic.tentative.html	onfocusreset is only defined on Document
+focusreset/focusreset-cancelled-by-focus-update.tentative.html	Focusing another element after the removal cancels focusreset
+focusreset/focusreset-cancelled-by-focus-update.tentative.html	Focusing another element from a MutationObserver callback cancels focusreset
+focusreset/focusreset-cancelled-by-focus-update.tentative.html	Focusing another element in a microtask that runs before the focusreset microtask cancels focusreset
+focusreset/focusreset-cancelled-by-focus-update.tentative.html	Focusing then blurring another element after the removal cancels focusreset
+focusreset/focusreset-cancelled-by-focus-update.tentative.html	Making the focused element disabled doesn't fire focusreset
+focusreset/focusreset-cancelled-by-focus-update.tentative.html	Making the focused element display:none doesn't fire focusreset
+focusreset/focusreset-cancelled-by-focus-update.tentative.html	Making the focused element hidden doesn't fire focusreset
+focusreset/focusreset-cancelled-by-focus-update.tentative.html	Re-inserting and re-focusing the same element cancels focusreset
+processing-model/focus-fixup-rule-one-no-dialogs.html	#button3
+processing-model/legend-focusable.html	legend focusable
 processing-model/legend.html	legend
+processing-model/preventScroll-nested-scroll-elements.html	focus(options) - preventScroll on nested scroll elements
+processing-model/preventScroll-textarea.html	preventScroll: true on a textarea element
 sequential-focus-navigation-and-the-tabindex-attribute/focus-tabindex-default-value.html	The default value of tabIndex attribute must be -1 for elements that are not focusable
 sequential-focus-navigation-and-the-tabindex-attribute/focus-tabindex-default-value.html	The default value of tabIndex attribute must be 0 for elements that are focusable
+the-autofocus-attribute/autofocus-area.html	autofocus works on area element
+the-autofocus-attribute/autofocus-not-processed-when-top-document-has-focused-element.html	If topDocument's focused area is topDocument but has a focused element, autofocus is not processed.
+the-autofocus-attribute/autofocus-on-stable-document.html	Autofocus should work if an element with autofocus is inserted into a document which was loaded some time ago.
+the-autofocus-attribute/first-reconnected.html	The second autofocus element wins if the first autofocus element was disconnected and reconnected before flushing the autofocus candidates.
+the-autofocus-attribute/first-when-later-but-before.html	The temporally first autofocus in the document wins, even if an element is inserted later that is previous in the document tree.
+the-autofocus-attribute/first-when-later.html	The first autofocus in the document wins, even if elements are inserted later.
+the-autofocus-attribute/first.html	The first autofocus element in the document should win.
+the-autofocus-attribute/no-autofocus-on-changing-input-type.html	Changing input type should not refocus on the element.
 the-autofocus-attribute/not-on-first-task.html	The element is not focused during the initial parsing task
+the-autofocus-attribute/queue-non-focusable.html	If the first autofocus element is not focusable, but becomes focusable before a frame, it should be focused.
+the-autofocus-attribute/skip-non-focusable.html	Non-focusable autofocus element is skipped.
+the-autofocus-attribute/spin-by-blocking-style-sheet.html	Script-blocking style sheet should pause flushing autofocus candidates.

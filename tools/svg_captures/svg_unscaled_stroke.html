@@ -1,0 +1,29 @@
+<!DOCTYPE html><meta charset="utf-8"><title>F37: non-scaling-stroke, what scale counts</title>
+<!-- Builder F37, SVG 3d: each row is the path's half widths (user units) found by bisection above, below, and past its butt end. Served by svgt_cap.sh. -->
+<body style="margin:0"><style>svg{display:block;width:100px;height:60px} .n{vector-effect:non-scaling-stroke;stroke:#000;stroke-width:10;fill:none}</style>
+<svg><path class="n" id="plain" d="M10 30 h80"/></svg>
+<div style="transform:scale(2);transform-origin:0 0;width:100px;height:60px"><svg><path class="n" id="html2" d="M10 30 h80"/></svg></div><div style="height:80px"></div>
+<div style="scale:2;transform-origin:0 0;width:100px;height:60px"><svg><path class="n" id="htmlscale" d="M10 30 h80"/></svg></div><div style="height:80px"></div>
+<div style="zoom:2"><svg><path class="n" id="htmlzoom" d="M10 30 h80"/></svg></div>
+<svg style="transform:scale(2)"><path class="n" id="svgcss" d="M10 30 h80"/></svg>
+<svg viewBox="0 0 50 30"><path class="n" id="viewbox" d="M5 15 h40"/></svg>
+<svg viewBox="0 0 50 60" preserveAspectRatio="none"><path class="n" id="aniso" d="M5 30 h40"/><path class="n" id="anisov" d="M25 10 v40"/></svg>
+<svg><g transform="rotate(30)"><path class="n" id="rot" d="M10 30 h80"/></g></svg>
+<svg><path class="n" id="skew" transform="skewX(45)" d="M10 30 h80"/><path class="n" id="zero" transform="scale(0)" d="M10 30 h80"/><path class="n" id="flat" transform="scale(1 0)" d="M10 30 h80"/></svg>
+<svg><svg viewBox="0 0 25 15" width="100" height="60"><path class="n" id="nested" d="M2 7 h20"/></svg></svg>
+<svg><path class="n" id="nsdash" transform="scale(2)" d="M0 10 h40" stroke-dasharray="10 10"/><path class="n" id="nsdashpl" transform="scale(2)" d="M0 10 h40" stroke-dasharray="1 1" pathLength="4"/></svg>
+<svg><defs><path class="n" id="defs" transform="scale(2)" d="M10 30 h80"/></defs></svg>
+<svg><g style="display:none" transform="scale(2)"><path class="n" id="gnone" d="M10 30 h80"/></g></svg>
+<script>
+var who=new URLSearchParams(location.search).get('c')||'x', out=['dpr|'+devicePixelRatio];
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+function edge(e,x,y,dx,dy){ if(!e.isPointInStroke({x:x,y:y}))return 'out'; var a=0,b=64; if(e.isPointInStroke({x:x+dx*b,y:y+dy*b}))return '>64';
+ for(var i=0;i<40;i++){var m=(a+b)/2; if(e.isPointInStroke({x:x+dx*m,y:y+dy*m}))a=m;else b=m} return a.toFixed(3); }
+function run(){
+ [['plain',50,30],['html2',50,30],['htmlscale',50,30],['htmlzoom',50,30],['svgcss',50,30],['viewbox',25,15],['aniso',25,30],['anisov',25,30],['rot',50,30],['skew',50,30],['zero',50,30],['flat',50,30],['nested',12,7],['defs',50,30],['gnone',50,30]].forEach(function(r){
+  var e=document.getElementById(r[0]), m=e.getScreenCTM(); out.push(r[0]+'|'+edge(e,r[1],r[2],0,-1)+' '+edge(e,r[1],r[2],0,1)+' '+edge(e,r[1],r[2],1,0)+'|'+[m.a,m.b,m.c,m.d].map(function(v){return +v.toFixed(4)}).join(',')); });
+ ['nsdash','nsdashpl'].forEach(function(id){var e=document.getElementById(id),s='';for(var x=0;x<40;x++)s+=e.isPointInStroke({x:x+.5,y:10.1})?'#':'.';out.push(id+'|'+s)});
+ var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n');
+}
+window.addEventListener('DOMContentLoaded',function(){setTimeout(run,300)});
+</script>

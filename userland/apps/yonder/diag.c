@@ -17,9 +17,10 @@ typedef struct {
 // (yonder_diag_reading_fact), the load timeline's
 // (yonder_diag_timeline_fact), the measuring switches' summaries
 // (yonder_diag_summary_fact), the streamed requests' block
-// (yonder_diag_streamed_one) and the MSE block (yonder_diag_mse_fact).
+// (yonder_diag_streamed_one), the MSE block (yonder_diag_mse_fact) and the
+// windows block (yonder_diag_windows_fact).
 typedef enum { ROOM_FACTS, ROOM_HEAD, ROOM_READINGS, ROOM_TIMELINE, ROOM_SUMMARY, ROOM_STREAMED, ROOM_MSE,
-               ROOMS } FactRoom;
+               ROOM_WINDOWS, ROOMS } FactRoom;
 
 // The lines that met no room are counted as distinct lines, as the file
 // says them: each is kept by its key (`gone`) so a line asked for again —
@@ -86,10 +87,22 @@ typedef struct {
     uint32_t nlargest, nslowest;
 } StreamedOnes;
 
+// What the record keeps of a page's listings (yonder_diag_listed): each
+// object in the order first listed, its name in place, and the listings of
+// objects past the table or whose names it cannot hold.
+typedef struct {
+    struct {
+        char name[YONDER_DIAG_LISTED_NAME];
+        uint32_t count;
+    } objects[YONDER_DIAG_LISTED_MAX];
+    uint32_t n, others;
+} Listed;
+
 struct yonder_diag {
     yonder_layout_stats_t layout, layout_stream;
     LayoutOnes ones, ones_stream;
     StreamedOnes streamed;
+    Listed listed;
     char *url;
     uint32_t seq;
     struct yonder_diag_claim claim;
@@ -124,6 +137,11 @@ struct yonder_diag {
         char *index;
         size_t index_len;
     } keep;
+    // THE NETWORK RECORD'S FOLDER (yonder_diag_keep_net): made, or a step
+    // that failed, which ends it; and the messages it is for, the setter's
+    // (yonder_diag_net_set).
+    bool net_made, net_failed;
+    struct yonder_net *net;
 };
 
 static char *copy(const char *s)
@@ -142,7 +160,7 @@ static char *copy(const char *s)
 // when the field ends in one), and says how many bytes went between. A shortened run is shorter than DATA_RUN_MAX, so a
 // field shortened again is unchanged, and a key looked up finds the line it
 // was stored as.
-#define DATA_RUN_MAX 200
+#define DATA_RUN_MAX YONDER_DIAG_DATA_RUN
 #define DATA_HEAD 100
 #define DATA_TAIL 40
 
@@ -584,7 +602,7 @@ static void fact_set(yonder_diag_t *d, const char *key, const char *value, FactR
     static const uint32_t kQuota[ROOMS] = {YONDER_DIAG_FACTS_MAX, YONDER_DIAG_HEAD_FACTS,
                                            YONDER_DIAG_READING_FACTS, YONDER_DIAG_TIMELINE_FACTS,
                                            YONDER_DIAG_SUMMARY_FACTS, YONDER_DIAG_STREAMED_FACTS,
-                                           YONDER_DIAG_MSE_FACTS};
+                                           YONDER_DIAG_MSE_FACTS, YONDER_DIAG_WINDOWS_FACTS};
     if (d == NULL)
         return;
     Table *t = &d->facts;
@@ -624,6 +642,25 @@ void yonder_diag_fact(yonder_diag_t *d, const char *key, const char *value)
     fact_set(d, key, value, ROOM_FACTS);
 }
 
+void yonder_diag_listed(yonder_diag_t *d, const char *object)
+{
+    if (d == NULL)
+        return;
+    Listed *l = &d->listed;
+    size_t len = os64_strlen(object);
+    for (uint32_t i = 0; i < l->n; i++)
+        if (os64_strcmp(l->objects[i].name, object) == 0) {
+            l->objects[i].count = saturating(l->objects[i].count, 1);
+            return;
+        }
+    if (l->n == YONDER_DIAG_LISTED_MAX || len >= YONDER_DIAG_LISTED_NAME) {
+        l->others = saturating(l->others, 1);
+        return;
+    }
+    os64_memcpy(l->objects[l->n].name, object, len + 1);
+    l->objects[l->n++].count = 1;
+}
+
 void yonder_diag_head_fact(yonder_diag_t *d, const char *key, const char *value)
 {
     fact_set(d, key, value, ROOM_HEAD);
@@ -647,6 +684,11 @@ void yonder_diag_summary_fact(yonder_diag_t *d, const char *key, const char *val
 void yonder_diag_mse_fact(yonder_diag_t *d, const char *key, const char *value)
 {
     fact_set(d, key, value, ROOM_MSE);
+}
+
+void yonder_diag_windows_fact(yonder_diag_t *d, const char *key, const char *value)
+{
+    fact_set(d, key, value, ROOM_WINDOWS);
 }
 
 // The plain lines whose keys begin `prefix` (or, when `whole`, are exactly
@@ -876,6 +918,23 @@ size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap)
             put_text(&o, d->facts.lines[i].b);
         puts_(&o, "\n");
     }
+    if (d->listed.n != 0 || d->listed.others != 0) {
+        puts_(&o, "listed:");
+        for (uint32_t i = 0; i < d->listed.n; i++) {
+            char count[24];
+            os64_snprintf(count, sizeof(count), " %lu", (unsigned long)d->listed.objects[i].count);
+            puts_(&o, i ? ", " : " ");
+            put_text(&o, d->listed.objects[i].name);
+            puts_(&o, count);
+        }
+        if (d->listed.others != 0) {
+            char others[40];
+            os64_snprintf(others, sizeof(others), "%sothers %lu", d->listed.n ? ", " : " ",
+                          (unsigned long)d->listed.others);
+            puts_(&o, others);
+        }
+        puts_(&o, "\n");
+    }
     if (d->nonce != 0) {
         char mark[48];
         os64_snprintf(mark, sizeof(mark), "claim: %016llx\n", (unsigned long long)d->nonce);
@@ -890,7 +949,7 @@ size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap)
     // line missing from the record is named by its room; past the lines the
     // record can tell apart (`and more not counted`) none is.
     static const char *const kRooms[ROOMS] = {"plain lines", "head lines", "readings", "timeline lines",
-                                              "summaries", "streamed lines", "MSE lines"};
+                                              "summaries", "streamed lines", "MSE lines", "windows lines"};
     uint32_t lost_in[ROOMS] = {0};
     for (uint32_t i = 0; i < d->facts.ngone; i++)
         if (d->facts.gone[i].room < ROOMS) lost_in[d->facts.gone[i].room]++;
@@ -939,23 +998,134 @@ static bool begins(const uint8_t *bytes, size_t len, size_t at, const char *magi
     return len >= at + n && os64_memcmp(bytes + at, magic, n) == 0;
 }
 
-// An SVG is text, so it is found by its element after any XML
-// declaration, white space, comments or doctype in its first kilobyte.
+// The place just after the next `end` at or after `at`, or `len` with none.
+static size_t past(const uint8_t *bytes, size_t len, size_t at, const char *end)
+{
+    size_t n = os64_strlen(end);
+    for (; at + n <= len; at++)
+        if (os64_memcmp(bytes + at, end, n) == 0)
+            return at + n;
+    return len;
+}
+
+// Whether the letters at `at` are `word` (lower case) in any case, ended by
+// something a tag's name does not hold, past a namespace prefix (`<s:svg`).
+static bool tag_word(const uint8_t *bytes, size_t len, size_t at, const char *word)
+{
+    size_t colon = at;
+    while (colon < len && bytes[colon] > ' ' && bytes[colon] != '>' && bytes[colon] != '/' && bytes[colon] != ':')
+        colon++;
+    if (colon < len && bytes[colon] == ':')
+        at = colon + 1;
+    for (; *word != '\0'; word++, at++)
+        if (at >= len || (bytes[at] | 32) != (uint8_t)*word)
+            return false;
+    return at >= len || bytes[at] <= ' ' || bytes[at] == '>' || bytes[at] == '/' || bytes[at] == '[';
+}
+
+// Text that opens with a tag, by its first element: past a byte order mark,
+// white space, an XML declaration, comments and a doctype, which names the
+// element too. NULL for bytes that open with no tag. The first MARKUP_LOOK
+// bytes are looked at, so a comment that never ends costs no more; UTF-16
+// text, known by its mark, is read from as many as WIDE_LOOK characters.
+#define MARKUP_LOOK 65536
+#define WIDE_LOOK 1024
+static const char *markup_format(const uint8_t *bytes, size_t len)
+{
+    uint8_t narrow[WIDE_LOOK];
+    bool little = begins(bytes, len, 0, "\xFF\xFE");
+    if (little || begins(bytes, len, 0, "\xFE\xFF")) {
+        size_t n = 0;
+        for (size_t i = 2; i + 1 < len && n < sizeof(narrow); i += 2) {
+            uint8_t low = bytes[little ? i : i + 1], high = bytes[little ? i + 1 : i];
+            narrow[n++] = high == 0 ? low : 0xFF;   // no letter of a tag's name
+        }
+        bytes = narrow;
+        len = n;
+    }
+    if (len > MARKUP_LOOK)
+        len = MARKUP_LOOK;
+    size_t at = begins(bytes, len, 0, "\xEF\xBB\xBF") ? 3 : 0;
+    bool tag = false;
+    while (at < len) {
+        if (bytes[at] == ' ' || (bytes[at] >= '\t' && bytes[at] <= '\r')) {
+            at++;
+            continue;
+        }
+        if (bytes[at] != '<')
+            break;
+        tag = true;
+        if (begins(bytes, len, at, "<!--")) {
+            at = past(bytes, len, at + 4, "-->");
+        } else if (begins(bytes, len, at, "<?")) {
+            at = past(bytes, len, at + 2, "?>");
+        } else {
+            size_t name = at + 1;
+            if (name < len && bytes[name] == '!' && tag_word(bytes, len, name + 1, "doctype"))
+                for (name += 8; name < len && bytes[name] <= ' ';)
+                    name++;
+            if (tag_word(bytes, len, name, "svg"))
+                return "svg";
+            if (tag_word(bytes, len, name, "html") || tag_word(bytes, len, name, "head") ||
+                tag_word(bytes, len, name, "body"))
+                return "html";
+            break;
+        }
+    }
+    return tag ? "markup" : NULL;
+}
+
+// An ISO media file (AVIF, HEIF) names its brand in its first box, `ftyp`:
+// the major one, a version, then the compatible ones to the box's end (the
+// first FTYP_LOOK bytes of it, room for some 250 of them). A
+// still of either kind may have a major brand the two share (`mif1`), so
+// AVIF is looked for among all of them first.
+#define FTYP_LOOK 1024
+static const char *ftyp_format(const uint8_t *bytes, size_t len)
+{
+    static const char *const kHeif[] = {"heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"};
+    if (!begins(bytes, len, 4, "ftyp"))
+        return NULL;
+    size_t box = (size_t)bytes[0] << 24 | (size_t)bytes[1] << 16 | (size_t)bytes[2] << 8 | bytes[3];
+    size_t end = box < len ? box : len;
+    if (end > FTYP_LOOK)
+        end = FTYP_LOOK;
+    bool heif = false;
+    for (size_t at = 8; at + 4 <= end; at += at == 8 ? 8 : 4) {
+        if (begins(bytes, end, at, "avif") || begins(bytes, end, at, "avis"))
+            return "avif";
+        for (size_t k = 0; k < sizeof(kHeif) / sizeof(kHeif[0]); k++)
+            heif = heif || begins(bytes, end, at, kHeif[k]);
+    }
+    return heif ? "heif" : NULL;
+}
+
 const char *yonder_diag_image_format(const uint8_t *bytes, size_t len)
 {
+    static const struct { const char *name; uint8_t n, bytes[12]; } kMagic[] = {
+        {"png",  8, {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}},
+        {"jpeg", 2, {0xFF, 0xD8}},
+        {"gif",  6, {'G', 'I', 'F', '8', '7', 'a'}},
+        {"gif",  6, {'G', 'I', 'F', '8', '9', 'a'}},
+        {"bmp",  2, {'B', 'M'}},
+        {"ppm",  2, {'P', '6'}},
+        {"ico",  4, {0, 0, 1, 0}},
+        {"cur",  4, {0, 0, 2, 0}},
+        {"tiff", 4, {'I', 'I', '*', 0}},
+        {"tiff", 4, {'M', 'M', 0, '*'}},
+        // JPEG XL: its bare codestream, and the file that holds one in boxes.
+        {"jxl",  2, {0xFF, 0x0A}},
+        {"jxl", 12, {0, 0, 0, 12, 'J', 'X', 'L', ' ', '\r', '\n', 0x87, '\n'}},
+    };
+    for (size_t i = 0; i < sizeof(kMagic) / sizeof(kMagic[0]); i++)
+        if (len >= kMagic[i].n && os64_memcmp(bytes, kMagic[i].bytes, kMagic[i].n) == 0)
+            return kMagic[i].name;
     if (begins(bytes, len, 0, "RIFF") && begins(bytes, len, 8, "WEBP"))
         return "webp";
-    if (begins(bytes, len, 4, "ftypavif") || begins(bytes, len, 4, "ftypavis"))
-        return "avif";
-    if (len >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0)
-        return "ico";
-    if (len >= 4 && ((bytes[0] == 'I' && bytes[1] == 'I' && bytes[2] == '*' && bytes[3] == 0) ||
-                     (bytes[0] == 'M' && bytes[1] == 'M' && bytes[2] == 0 && bytes[3] == '*')))
-        return "tiff";
-    for (size_t i = 0; i + 4 <= len && i < 1024; i++)
-        if (os64_memcmp(bytes + i, "<svg", 4) == 0)
-            return "svg";
-    return "unknown";
+    const char *name = ftyp_format(bytes, len);
+    if (name == NULL)
+        name = markup_format(bytes, len);
+    return name != NULL ? name : "unknown";
 }
 
 // ── The file ────────────────────────────────────────────────────────────
@@ -1217,10 +1387,12 @@ int64_t yonder_diag_claim(yonder_diag_t *d, const char *dir, bool keep)
         if (!kept_path(d, dir, ".txt", path, sizeof(path)) || !claim_file(d, path))
             continue;
         // Its kept files' names must be fresh too, whether or not this
-        // record keeps its page: no page's bytes and no folder by that
-        // name left from before, which a reader would pair with this
-        // record. With `keep`, the folder is made here.
+        // record keeps its page or its messages: no page's bytes and no
+        // folder by those names left from before, which a reader would
+        // pair with this record. With `keep`, the page's folder is made
+        // here; the messages' is made at the first message kept.
         bool fresh = kept_path(d, dir, ".html", html, sizeof(html)) && os64_stat(html, &e) != 0 &&
+                     kept_path(d, dir, ".net", folder, sizeof(folder)) && os64_stat(folder, &e) != 0 &&
                      kept_path(d, dir, ".d", folder, sizeof(folder)) && os64_stat(folder, &e) != 0;
         if (fresh && !keep)
             return claim_take(d, dir, path) ? 0 : YONDER_DIAG_UNCLAIMED;
@@ -1414,6 +1586,57 @@ int64_t yonder_diag_keep_resource(const yonder_diag_claim_t *c, yonder_diag_kept
     }
     os64_free(text);
     return keep_failed(d);
+}
+
+void yonder_diag_net_set(yonder_diag_t *d, struct yonder_net *net)
+{
+    if (d != NULL)
+        d->net = net;
+}
+
+struct yonder_net *yonder_diag_net(const yonder_diag_t *d)
+{
+    return d != NULL ? d->net : NULL;
+}
+
+bool yonder_diag_net_name(const yonder_diag_t *d, char *out, size_t cap)
+{
+    char name[96];
+    if (!yonder_diag_file_name(d, name, sizeof(name)))
+        return false;
+    name[os64_strlen(name) - 4] = '\0';
+    int n = os64_snprintf(out, cap, "%s.net", name);
+    return n > 0 && (size_t)n < cap;
+}
+
+int64_t yonder_diag_keep_net(const yonder_diag_claim_t *c, const char *file, const void *bytes, size_t n)
+{
+    if (c == NULL)
+        return 0;
+    yonder_diag_t *d = c->record;
+    char folder[OS64_PATH_MAX], path[OS64_PATH_MAX];
+    if (d->net_failed || file == NULL || file[0] == '\0' || os64_strchr(file, '/') != NULL ||
+        !kept_path(d, c->dir, ".net", folder, sizeof(folder)))
+        return -1;
+    int p = os64_snprintf(path, sizeof(path), "%s/%s", folder, file);
+    if (p <= 0 || (size_t)p >= sizeof(path)) {
+        d->net_failed = true;
+        return -1;
+    }
+    // Made here, where nothing was at the claim: one there now is
+    // another's, which mkdir refuses.
+    if (!d->net_made) {
+        if (os64_mkdir(folder) != 0) {
+            d->net_failed = true;
+            return -1;
+        }
+        d->net_made = true;
+    }
+    if (!write_whole(path, bytes, n)) {
+        d->net_failed = true;
+        return -1;
+    }
+    return 0;
 }
 
 // The sequence a name `<anything>-<digits>.txt` carries, 0 for any other.

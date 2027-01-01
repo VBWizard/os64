@@ -317,7 +317,7 @@ LIBFLOW_PROGRAMS := flowdump yonder
 LIBWAY_PROGRAMS := wend yonder
 # The page's garb (libgarb): its probe, and whoever parses a page's sheets
 # and cascades them for libflow.
-LIBGARB_PROGRAMS := garbdump flowdump yonder
+LIBGARB_PROGRAMS := garbdump hovercost flowdump yonder
 # libtls's own probes, and yonder, which calls the entropy door
 # (os64_tls_entropy) itself for crypto.getRandomValues.
 LIBTLS_PROGRAMS := tlslibtest tlstransportprobe yonder h2probe
@@ -543,7 +543,7 @@ APP_EXTRA_OBJS_$(1) := $(if $(filter $(1),$(PAGER_APPS)),$(PAGER_OBJ)) \
                        $(if $(filter $(1),tlsinputtest),$(TLS_INPUT_TEST_OBJS)) \
                        $(if $(filter $(1),tlslibtest tlstransportprobe h2probe),$(OBJ)/pic/libtls/test/trust_vectors.c.o)
 APP_EXTRA_LIBS_$(1) := $(if $(filter $(1),yonder),$(LIBSVG_SO) $(LIBDRAW2D_SO)) \
-                       $(if $(filter $(1),htmltest wend pagetest flowdump yonder garbdump),$(LIBHTML_SO)) \
+                       $(if $(filter $(1),htmltest wend pagetest flowdump yonder garbdump hovercost),$(LIBHTML_SO)) \
                        $(if $(filter $(1),domtest yonder),$(LIBDOM_SO) $(LIBJS_SO) $(LIBPAGE_SO) $(LIBHTML_SO)) \
                        $(if $(filter $(1),$(LIBFLOW_PROGRAMS)),$(LIBFLOW_SO)) \
                        $(if $(filter $(1),$(LIBWAY_PROGRAMS)),$(LIBWAY_SO)) \

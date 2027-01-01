@@ -1,6 +1,7 @@
 #include "internal.h"
 #include <png/png.h>
 #include <math.h>
+#include "os64/fmt.h"
 
 enum { I_DRAW,I_SMOOTH,I_QUALITY,I_EXPORT,I_WIDTH,I_HEIGHT,I_COMPLETE,I_CORS,I_CURRENT };
 void os64_dom_set_images(os64_dom_t *dom,const os64_dom_image_provider_t *provider)
@@ -24,6 +25,10 @@ static os64_dom_image_status_t image_acquire(os64_dom_t *dom,const os64_html_nod
 {
     *view=(os64_dom_image_view_t){0};
     *loan=(DImageLoan){0};
+    // HTML loads nothing for a document no window shows (one a script made,
+    // one its window has left): its image has no source, so it is asked of
+    // nobody and owed no event until it is adopted into one a window shows.
+    if(os64_html_node_document(node)!=dom->document->document){view->empty=true;return OS64_DOM_IMAGE_PENDING;}
     if(!dom->image_provider.acquire||!d_provider_enter(dom))return OS64_DOM_IMAGE_PENDING;
     *loan=(DImageLoan){dom,dom->image_provider};
     return loan->provider.acquire(loan->provider.opaque,node,pixels,view);
@@ -77,7 +82,9 @@ JSValue d_image_dimension(os64_dom_t *dom,JSContext *ctx,const os64_html_node_t 
     if(image_attribute_size(os64_html_attr(node,height?"height":"width"),&value))
         return JS_NewUint32(ctx,value);
     dom=d_owner(dom,node);
-    if(!d_require_active(dom,ctx))return JS_EXCEPTION;
+    d_owner_t owner=d_owner_live(dom,ctx);
+    if(owner.is!=D_OWNER_LIVE)
+        return d_owner_refusal(ctx,owner,height?D_INERT_HTMLIMAGEELEMENT_HEIGHT:D_INERT_HTMLIMAGEELEMENT_WIDTH);
     os64_dom_image_view_t view;
     DImageLoan loan;
     os64_dom_image_status_t status=image_acquire(dom,node,false,&view,&loan);
@@ -85,15 +92,278 @@ JSValue d_image_dimension(os64_dom_t *dom,JSContext *ctx,const os64_html_node_t 
     image_release(&loan,&view);
     return JS_NewUint32(ctx,value);
 }
+static bool image_element(const os64_html_node_t *n)
+{ return n&&n->kind==OS64_HTML_ELEMENT&&n->ns==OS64_HTML_NS_HTML&&n->tag==OS64_HTML_TAG_IMG; }
 void d_image_changed(os64_dom_t *dom,const os64_html_change_t *change)
 {
-    if(change->kind!=OS64_HTML_CHANGE_ATTR||change->attr_ns||
-       (os64_strcmp(change->attr_local,"src")&&os64_strcmp(change->attr_local,"crossorigin")&&
-        os64_strcmp(change->attr_local,"srcset")&&os64_strcmp(change->attr_local,"sizes")))return;
-    DValue *e=d_find(dom,change->target);
+    // A picture's children choose its img's source, so a change among
+    // them, an img put in or taken out included, is a change of source
+    // for its decodes.
+    const os64_html_node_t *t=change->target;
+    if(change->kind==OS64_HTML_CHANGE_CHILDREN&&t&&t->kind==OS64_HTML_ELEMENT&&
+       t->ns==OS64_HTML_NS_HTML&&t->tag==OS64_HTML_TAG_PICTURE) {
+        for(const os64_html_node_t *c=t->first_child;c;c=c->next) {
+            DValue *e=image_element(c)?d_find(dom,c):NULL;
+            if(e)d_image_decodes_changed(e);
+        }
+        DValue *gone=change->nremoved==1&&image_element(change->removed)?d_find(dom,change->removed):NULL;
+        if(gone)d_image_decodes_changed(gone);
+        return;
+    }
+    if(change->kind!=OS64_HTML_CHANGE_ATTR||change->attr_ns||!t||t->kind!=OS64_HTML_ELEMENT||t->ns!=OS64_HTML_NS_HTML)return;
+    const char *name=change->attr_local;
+    bool srcset=!os64_strcmp(name,"srcset")||!os64_strcmp(name,"sizes");
+    // A value set to what it was leaves the request, and its decodes, as
+    // they were (Chrome resolves them after the load).
+    const os64_html_attr_t *now=os64_html_attr(t,change->attr_name);
+    bool same=now&&change->attr_old&&os64_strlen(now->value)==change->attr_old_len&&
+              !os64_memcmp(now->value,change->attr_old,change->attr_old_len);
+    if(t->tag==OS64_HTML_TAG_SOURCE) {
+        // A picture's source chooses for each img after it, so a change to
+        // what the choice reads is a change of source for their decodes,
+        // whether or not the source itself was ever wrapped. The binding
+        // cannot see the host's choice, so a change that leaves it where
+        // it was rejects too (DEBTS.md § Classic browser scripting).
+        const os64_html_node_t *picture=t->parent;
+        if(!picture||picture->kind!=OS64_HTML_ELEMENT||picture->ns!=OS64_HTML_NS_HTML||
+           picture->tag!=OS64_HTML_TAG_PICTURE||
+           (!srcset&&os64_strcmp(name,"media")&&os64_strcmp(name,"type")))return;
+        bool moved=false;
+        for(const os64_html_node_t *c=t->next;c;c=c->next) {
+            DValue *e=image_element(c)?d_find(dom,c):NULL;
+            if(!e)continue;
+            if(!e->image_generation)e->image_reported=false;
+            if(!same)d_image_decodes_changed(e);
+            moved=true;
+        }
+        if(moved)d_images_moved(dom);
+        return;
+    }
+    if(t->tag!=OS64_HTML_TAG_IMG||(!srcset&&os64_strcmp(name,"src")&&os64_strcmp(name,"crossorigin")))return;
+    DValue *e=d_find(dom,t);
     if(!e)return;
-    if(!e->image_generation)e->image_reported=false;
+    // HTML updates the image data at every set of `src`, whatever it was
+    // set to: a picture already had is told again, and one its new address
+    // asks for is told when it is.
+    if(!e->image_generation||!os64_strcmp(name,"src"))e->image_reported=false;
+    if(!same)d_image_decodes_changed(e);
     d_images_moved(dom);
+}
+
+/* ── img.decode() (HTML § 4.8.4.4; MEMBERS.md slice 4a) ─────────────────
+ * The provider's answer, asked for status alone (no pixels), decides: READY
+ * resolves; BROKEN and REFUSED reject with EncodingError; PENDING keeps
+ * the promise for the request's load or error, which the host reports
+ * through os64_dom_image_settle after it dispatches the event, so the
+ * promise settles after `load` as Chrome orders them. A change to the
+ * image's source, or a move to another document, rejects what is kept;
+ * removal from the document does not. A binding torn down drops what is
+ * kept unsettled with its registry. */
+
+// Settles and empties `e`'s kept decodes: each resolved with undefined, or
+// rejected with an EncodingError, neither of which runs page code. Inside a
+// task (`outcome` given) through the realm's own call, which a task needs
+// for the budget; inside a running script (`outcome` NULL) directly.
+static void decodes_settle(os64_dom_t *dom,JSContext *ctx,DValueMore *more,bool resolve,os64_js_outcome_t *outcome)
+{
+    if(!more->decodes||!more->decodes_owed)return;
+    JSValue list=more->decodes->value;
+    uint32_t n=more->decodes_owed;
+    more->decodes->value=JS_UNDEFINED;
+    more->decodes_owed=0;
+    more->decodes_doomed=false;
+    for(uint32_t i=0;i<n && d_delivery_active(dom);i++) {
+        JSValue fn=JS_GetPropertyUint32(ctx,list,2*i+(resolve?0:1));
+        JSValue arg=resolve?JS_UNDEFINED:d_dom_exception_new(dom,ctx,"EncodingError","The source image cannot be decoded");
+        if(!JS_IsException(fn)&&!JS_IsException(arg)) {
+            if(outcome) {
+                os64_js_outcome_t call;
+                os64_js_realm_call(dom->realm,OS64_JS_ABI_ID,fn,JS_UNDEFINED,1,&arg,NULL,&call);
+                d_outcome_fold(outcome,&call);
+            } else JS_FreeValue(ctx,JS_Call(ctx,fn,JS_UNDEFINED,1,&arg));
+        }
+        // A runtime that must stop keeps its exception and settles no more.
+        bool stop=!outcome&&JS_HasException(ctx)&&!d_exception_catchable(ctx);
+        if(!outcome&&!stop&&JS_HasException(ctx))JS_FreeValue(ctx,JS_GetException(ctx));
+        JS_FreeValue(ctx,arg);
+        JS_FreeValue(ctx,fn);
+        if(stop)break;
+    }
+    JS_FreeValue(ctx,list);
+}
+// `e`'s kept decodes rejected for a change of its request. A change a
+// script made rejects at once; one made with no script running (the
+// host's) leaves them for the request's next report, which rejects them,
+// and an image it left with no source has no report (DEBTS.md).
+static void decodes_reject(DValue *e)
+{
+    DValueMore *more=e->more;
+    if(!more||!more->decodes_owed)return;
+    os64_js_outcome_t access;
+    JSContext *ctx=os64_js_turn_open(e->dom->runtime)?os64_js_realm_context(e->dom->realm,OS64_JS_ABI_ID,&access):NULL;
+    if(ctx)decodes_settle(e->dom,ctx,more,false,NULL);
+    else more->decodes_doomed=true;
+}
+void d_image_decodes_changed(DValue *e)
+{
+    if(!e->more)return;
+    e->more->image_changes++;
+    decodes_reject(e);
+}
+void d_images_adopted(os64_dom_t *from,const os64_html_node_t *root)
+{
+    // A wrapper is listed on the window that made it, which for an img
+    // adopted before is not the one it leaves now.
+    if(!from)return;
+    bool wrapped=from->nimages!=0;
+    for(size_t i=0;from->cluster && i<from->cluster->count && !wrapped;++i)
+        wrapped=from->cluster->members[i]->nimages!=0;
+    if(!wrapped)return;
+    for(const os64_html_node_t *at=root;at;at=os64_html_shadow_including_next(root,at)) {
+        if(at->kind!=OS64_HTML_ELEMENT||at->ns!=OS64_HTML_NS_HTML||at->tag!=OS64_HTML_TAG_IMG)continue;
+        DValue *e=d_find(from,at);
+        if(!e)continue;
+        // Its new document may be one it was reported in before.
+        e->image_reported=false;
+        d_image_decodes_changed(e);
+    }
+}
+bool os64_dom_image_settle(os64_dom_t *dom,const os64_html_node_t *node,bool failed,os64_js_outcome_t *outcome)
+{
+    if(!dom||!node||!d_delivery_active(dom))return false;
+    DValue *e=d_find(dom,node);
+    if(!e||!e->more)return false;
+    // Only the decodes kept when this report was taken, and only while the
+    // source is the one reported: a handler that changed it (rejecting
+    // those at once) and decoded again kept promises for the new request.
+    bool armed=e->more->report_armed&&e->more->report_changes==e->more->image_changes;
+    e->more->report_armed=false;
+    if(!armed||!e->more->decodes_owed)return false;
+    // The promises settle in the realm of the wrapper's maker, but the
+    // request was the reporting binding's: an img adopted from a
+    // same-origin window decodes in its new document, whose provider this
+    // is, and a move away since then has already rejected what it kept.
+    os64_dom_t *owner=e->dom;
+    bool resolve=!failed&&!e->more->decodes_doomed&&os64_html_node_document(node)==dom->document->document;
+    char name[OS64_JS_SOURCE_NAME_CAP];
+    os64_snprintf(name,sizeof(name),"%.*s#image-decode",(int)(sizeof(name)-40),owner->url?owner->url:"about:blank");
+    // Between tasks on a live realm the begin fails only once the runtime
+    // has failed for good, when nothing kept here can be settled again.
+    if(os64_js_realm_task_begin(owner->realm,OS64_JS_ABI_ID,name,outcome)==OS64_JS_OK) {
+        os64_js_outcome_t access;
+        JSContext *ctx=os64_js_realm_context(owner->realm,OS64_JS_ABI_ID,&access);
+        if(ctx)decodes_settle(owner,ctx,e->more,resolve,outcome);
+        else d_outcome_fold(outcome,&access);
+        d_task_finish(owner,outcome);
+    }
+    d_task_close(owner,name,outcome);
+    return true;
+}
+// A decode of an image already complete, at its microtask: resolved when
+// the source is unchanged since the call and the image READY, else
+// rejected, so a change made in the same turn wins.
+static JSValue decode_job(JSContext *ctx,int argc,JSValueConst *argv)
+{
+    (void)argc;
+    os64_dom_t *dom=d_binding(ctx);
+    const os64_html_node_t *node=dom?d_node(dom,ctx,argv[2]):NULL;
+    if(!node) {
+        if(!JS_HasException(ctx))return JS_UNDEFINED;
+        if(!d_exception_catchable(ctx))return JS_EXCEPTION;
+        JS_FreeValue(ctx,JS_GetException(ctx));
+        return JS_UNDEFINED;
+    }
+    dom=d_owner(dom,node);
+    DValue *e=d_find(dom,node);
+    uint32_t changes=0;
+    JS_ToUint32(ctx,&changes,argv[3]);
+    bool ready=false;
+    if(e&&d_more_peek(e)->image_changes==changes&&d_delivery_active(dom)&&
+       os64_html_node_document(node)==dom->document->document) {
+        os64_dom_image_view_t view;
+        DImageLoan loan;
+        ready=image_acquire(dom,node,false,&view,&loan)==OS64_DOM_IMAGE_READY&&!view.pending&&!view.empty;
+        image_release(&loan,&view);
+    }
+    JSValue arg=ready?JS_UNDEFINED:d_dom_exception_new(dom,ctx,"EncodingError","The source image cannot be decoded");
+    if(JS_IsException(arg))return JS_EXCEPTION;
+    JSValue r=JS_Call(ctx,argv[ready?0:1],JS_UNDEFINED,1,&arg);
+    JS_FreeValue(ctx,arg);
+    return r;
+}
+JSValue d_image_decode_member(os64_dom_t *dom,JSContext *ctx,JSValueConst self,const os64_html_node_t *node,
+                              int magic,int argc,JSValueConst *argv)
+{
+    (void)magic,(void)argc,(void)argv;
+    JSValue resolving[2];
+    // The img's (d_object_realm says why).
+    JSValue promise=JS_NewPromiseCapability(d_object_realm(ctx,self),resolving);
+    if(JS_IsException(promise))return promise;
+    dom=d_owner(dom,node);
+    DValue *e=d_find(dom,node);
+    // A document with no window, or a host with no images: nothing will
+    // decode. No selected source (the provider's `empty`, which a picture's
+    // sources decide) is the same.
+    int kind=!e||!dom->image_provider.acquire||os64_html_node_document(node)!=dom->document->document?0:-1;
+    os64_dom_image_view_t view;
+    DImageLoan loan;
+    if(kind<0) {
+        // A retired window's image decodes nothing, as Chrome's does not.
+        d_owner_t owner=d_owner_live(dom,ctx);
+        if(owner.is!=D_OWNER_LIVE){kind=owner.is==D_OWNER_INERT?0:2;}
+        else {
+            os64_dom_image_status_t status=image_acquire(dom,node,false,&view,&loan);
+            kind=view.empty?0:view.pending||status==OS64_DOM_IMAGE_PENDING?1:3;
+            image_release(&loan,&view);
+        }
+    }
+    JSValue settled=JS_UNDEFINED;
+    if(kind==0) {
+        JSValue error=d_dom_exception_new(dom,ctx,"EncodingError","The source image cannot be decoded");
+        settled=JS_IsException(error)?error:JS_Call(ctx,resolving[1],JS_UNDEFINED,1,&error);
+        JS_FreeValue(ctx,error);
+    } else if(kind==1) {
+        // Kept against the img's change count, which counts the DOM's
+        // changes to what chooses its source; a request the host replaces
+        // with no such change (a resize choosing another candidate) leaves
+        // the count, and they settle at the replacement's report (DEBTS.md).
+        DValueMore *more=d_more(dom,ctx,e);
+        if(!more)settled=JS_EXCEPTION;
+        else {
+            if(!more->decodes)more->decodes=d_retain(dom,ctx,JS_NewArray(ctx));
+            else if(JS_IsUndefined(more->decodes->value))more->decodes->value=JS_NewArray(ctx);
+            if(!more->decodes||JS_IsException(more->decodes->value)) {
+                if(more->decodes)more->decodes->value=JS_UNDEFINED;
+                settled=JS_EXCEPTION;
+            }
+            // Defined, not set: a set would ask a setter a page put on
+            // Array.prototype. A pair half written is past decodes_owed.
+            else if(JS_DefinePropertyValueUint32(ctx,more->decodes->value,2*more->decodes_owed,
+                                                 JS_DupValue(ctx,resolving[0]),JS_PROP_C_W_E)<0||
+                    JS_DefinePropertyValueUint32(ctx,more->decodes->value,2*more->decodes_owed+1,
+                                                 JS_DupValue(ctx,resolving[1]),JS_PROP_C_W_E)<0)
+                settled=JS_EXCEPTION;
+            else more->decodes_owed++;
+        }
+    } else if(kind==3) {
+        // The change count lives in the wrapper's DValueMore, made here so
+        // a change before the microtask is counted.
+        DValueMore *more=d_more(dom,ctx,e);
+        JSValueConst job[4]={resolving[0],resolving[1],self,JS_NewUint32(ctx,more?more->image_changes:0)};
+        if(!more||JS_EnqueueJobOwned(ctx,NULL,NULL,decode_job,4,job)<0)settled=JS_EXCEPTION;
+    } else settled=JS_EXCEPTION;
+    // A failure rejects (WebIDL: an operation returning a promise turns its
+    // exceptions into one), unless the runtime made it uncatchable.
+    if(JS_IsException(settled)&&d_exception_catchable(ctx)) {
+        JSValue error=JS_GetException(ctx);
+        settled=JS_Call(ctx,resolving[1],JS_UNDEFINED,1,&error);
+        JS_FreeValue(ctx,error);
+    }
+    JS_FreeValue(ctx,resolving[0]);
+    JS_FreeValue(ctx,resolving[1]);
+    if(JS_IsException(settled)){JS_FreeValue(ctx,promise);return JS_EXCEPTION;}
+    JS_FreeValue(ctx,settled);
+    return promise;
 }
 /* The provider's answers (os64_dom_image_provider_t) beside the binding's
  * own image_serial: 0 when the provider gives none. */
@@ -121,7 +391,14 @@ static bool image_owed(os64_dom_t *dom,DValue *e,const os64_html_node_t **node,b
     image_release(&loan,&view);
     if(!d_delivery_active(dom)){*stop=true;return false;}
     if(skip||status==OS64_DOM_IMAGE_PENDING)return false;
-    if(consume){e->image_reported=true;e->image_generation=generation;}
+    if(consume) {
+        e->image_reported=true;e->image_generation=generation;
+        // The decodes this report is for: those kept now, under this count.
+        if(e->more) {
+            e->more->report_armed=e->more->decodes_owed!=0;
+            e->more->report_changes=e->more->image_changes;
+        }
+    }
     if(node)*node=e->node;
     if(failed)*failed=status!=OS64_DOM_IMAGE_READY;
     return true;
@@ -129,29 +406,57 @@ static bool image_owed(os64_dom_t *dom,DValue *e,const os64_html_node_t **node,b
 bool os64_dom_image_event(os64_dom_t *dom,const os64_html_node_t **node,bool *failed,bool consume)
 {
     if(!d_delivery_active(dom)||!dom->options.modern||!dom->image_provider.acquire)return false;
-    image_update(dom);
-    if(!d_delivery_active(dom))return false;
-    // Read before the pass, so a change the pass itself causes (a source
-    // read for the first time, a request the update below submits) moves
-    // the key the next pass reads.
-    uint64_t quiet=image_quiet_key(dom);
-    if(quiet && quiet==dom->image_quiet)return false;
-    uint64_t visited=0;
-    bool owed=false,stop=false;
-    // Each member's wrapped images, the newest first, as `values` holds them.
-    size_t members=dom->cluster?dom->cluster->count:1;
-    for(size_t i=0;i<members && !owed && !stop;++i) {
-        os64_dom_t *storage=dom->cluster?dom->cluster->members[i]:dom;
-        for(size_t k=storage->nimages;k>0 && !owed && !stop;--k,visited++)
-            owed=image_owed(dom,storage->images[k-1],node,failed,consume,&stop);
+    // Two looks at most. The first can discover a detached new Image whose
+    // source was never read by script or layout, and the update after it
+    // submits that before an idle host sleeps. The provider may settle it
+    // there and then (a picture it holds already, an address it refuses),
+    // with no arrival to come, so the second look answers with the event a
+    // host that sleeps on "none" would never be asked for. Its own update
+    // comes first though one has just run: a provider refused as it sent a
+    // picture off tells its selections so at the update after.
+    for(int look=0;look<2;look++) {
+        image_update(dom);
+        if(!d_delivery_active(dom))return false;
+        // Read before the look, so a change the look itself causes (a source
+        // read for the first time, a request the update after it submits)
+        // moves the key the next one reads.
+        uint64_t quiet=image_quiet_key(dom);
+        if(quiet && quiet==dom->image_quiet)return false;
+        uint64_t visited=0;
+        bool owed=false,stop=false;
+        // Each member's wrapped images, the newest first, as `values` holds them.
+        size_t members=dom->cluster?dom->cluster->count:1;
+        for(size_t i=0;i<members && !owed && !stop;++i) {
+            os64_dom_t *storage=dom->cluster?dom->cluster->members[i]:dom;
+            for(size_t k=storage->nimages;k>0 && !owed && !stop;--k,visited++)
+                owed=image_owed(dom,storage->images[k-1],node,failed,consume,&stop);
+        }
+        dom->checks_visited+=visited;
+        if(owed||stop)return owed;
+        image_update(dom);
+        dom->image_quiet=quiet;
+        // The same key, or a provider that gives none: nothing was found.
+        if(!d_delivery_active(dom)||image_quiet_key(dom)==quiet)return false;
     }
-    dom->checks_visited+=visited;
-    if(owed||stop)return owed;
-    // The probes above can discover a detached new Image whose source was
-    // never read by script or layout. Submit it before an idle host sleeps.
-    image_update(dom);
-    dom->image_quiet=quiet;
     return false;
+}
+void os64_dom_images_read(os64_dom_t *dom)
+{
+    if(!d_delivery_active(dom)||!dom->options.modern||!dom->image_provider.acquire)return;
+    size_t members=dom->cluster?dom->cluster->count:1;
+    for(size_t i=0;i<members;++i) {
+        os64_dom_t *storage=dom->cluster?dom->cluster->members[i]:dom;
+        for(size_t k=storage->nimages;k>0;--k) {
+            const os64_html_node_t *node=storage->images[k-1]->node;
+            os64_dom_t *owner=image_element(node)?d_owner(dom,node):NULL;
+            if(!owner||!d_delivery_active(owner))continue;
+            os64_dom_image_view_t view;
+            DImageLoan loan;
+            (void)image_acquire(owner,node,false,&view,&loan);
+            image_release(&loan,&view);
+            if(!d_delivery_active(dom))return;
+        }
+    }
 }
 static JSValue image_member(JSContext *ctx,JSValueConst self,int argc,JSValueConst *argv,int magic,JSValue *data)
 {
@@ -161,7 +466,8 @@ static JSValue image_member(JSContext *ctx,JSValueConst self,int argc,JSValueCon
         return JS_ThrowTypeError(ctx,"Expected an HTMLImageElement");
     if((magic&~D_SET)==I_CORS) {
         if(magic&D_SET) {
-            if(argc&&JS_IsNull(argv[0])) {
+            // A DOMString?: undefined converts to null, which removes it.
+            if(!argc||JS_IsNull(argv[0])||JS_IsUndefined(argv[0])) {
                 int64_t status=d_set_attr(dom,node,"crossorigin",NULL,0,true);
                 return status==OS64_HTML_OK?JS_UNDEFINED:d_page_error(ctx,status);
             }
@@ -173,7 +479,12 @@ static JSValue image_member(JSContext *ctx,JSValueConst self,int argc,JSValueCon
         return !cors?JS_NULL:JS_NewString(ctx,os64_streq_nocase(cors->value,"use-credentials")?"use-credentials":"anonymous");
     }
     dom=d_owner(dom,node);
-    if(!d_require_active(dom,ctx))return JS_EXCEPTION;
+    d_owner_t owner=d_owner_live(dom,ctx);
+    if(owner.is!=D_OWNER_LIVE)
+        return d_owner_refusal(ctx,owner,magic==I_CURRENT?D_INERT_HTMLIMAGEELEMENT_CURRENTSRC
+                                       :magic==I_COMPLETE?D_INERT_HTMLIMAGEELEMENT_COMPLETE
+                                       :magic==I_HEIGHT?D_INERT_HTMLIMAGEELEMENT_NATURALHEIGHT
+                                       :D_INERT_HTMLIMAGEELEMENT_NATURALWIDTH);
     os64_dom_image_view_t view;
     DImageLoan loan;
     os64_dom_image_status_t status=image_acquire(dom,node,false,&view,&loan);
@@ -250,7 +561,9 @@ static JSValue draw_from_source(JSContext *ctx,os64_dom_t *dom,DValue *e,const o
         image.surface=(draw2d_surface_t){(void *)bitmap.pixels,bitmap.width,bitmap.height,bitmap.stride,bitmap.capacity,DRAW2D_ARGB8_PREMULTIPLIED};
         image.origin_clean=canvas_origin_clean(d_more_peek(source)->canvas);
     } else {
-        if(!d_require_active(source_owner,ctx))return JS_EXCEPTION;
+        // A retired window's image draws nothing, as one not yet decoded.
+        d_owner_t owner=d_owner_live(source_owner,ctx);
+        if(owner.is!=D_OWNER_LIVE)return owner.is==D_OWNER_INERT?JS_UNDEFINED:JS_EXCEPTION;
         os64_dom_image_status_t status=image_acquire(source_owner,source_node,true,&image,&loan);
         if(status!=OS64_DOM_IMAGE_READY) {
             image_release(&loan,&image);
@@ -322,10 +635,10 @@ static JSValue member(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
 }
 int d_canvas_images_install(os64_dom_t *dom,JSContext *ctx,JSValueConst prototype)
 {
-    if(d_method_named(dom,ctx,prototype,"drawImage",member,3,I_DRAW)<0||
+    if(d_method(dom,ctx,prototype,"drawImage",member,3,I_DRAW)<0||
        d_accessor(dom,ctx,prototype,"imageSmoothingEnabled",member,I_SMOOTH,true)<0||
        d_accessor(dom,ctx,prototype,"imageSmoothingQuality",member,I_QUALITY,true)<0||
-       d_method_named(dom,ctx,dom->prototypes[D_PROTO_CANVAS]->value,"toDataURL",exported,0,I_EXPORT)<0)return -1;
+       d_method(dom,ctx,dom->prototypes[D_PROTO_CANVAS]->value,"toDataURL",exported,0,I_EXPORT)<0)return -1;
     JSValueConst image=dom->prototypes[D_PROTO_IMAGE]->value;
     return d_accessor(dom,ctx,image,"naturalWidth",image_member,I_WIDTH,false)<0||
         d_accessor(dom,ctx,image,"naturalHeight",image_member,I_HEIGHT,false)<0||

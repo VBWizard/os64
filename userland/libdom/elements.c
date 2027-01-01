@@ -21,10 +21,11 @@
  * One row of the Modern Web table, naming nothing of window's: the
  * interfaces row (classic.c) names the interfaces. */
 
-static const char *const kLinkDestinations[] = {
-    "fetch", "font", "image", "script", "style", "track", "json", "text",
-    "audioworklet", "paintworklet", "serviceworker", "sharedworker", "worker", NULL,
-};
+/* What a link's `as` reflects: the values Chrome 159 answers
+ * (tools/members/chrome159_link_as.txt). HTML's list is longer, and a page
+ * reads this to learn what a preload may be for (DIVERGENCES.md). The
+ * loaders read the attribute, not this. */
+static const char *const kLinkDestinations[] = {"fetch", "font", "image", "script", "style", "track", NULL};
 static const char *const kScopes[] = {"row", "col", "rowgroup", "colgroup", NULL};
 const char *const d_referrer_policies[] = {
     "", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin",
@@ -120,7 +121,7 @@ static const DReflection kRows[] = {
 };
 
 /* The members that are no plain reflection, numbered after the rows. */
-enum { E_TITLE_TEXT = 256, E_LINK_CORS, E_ANCHOR_TEXT, E_SCRIPT_TEXT };
+enum { E_TITLE_TEXT = 256, E_LINK_CORS, E_ANCHOR_TEXT, E_SCRIPT_TEXT, E_SCRIPT_CONTENT, E_SCRIPT_INNER };
 _Static_assert(sizeof(kRows) / sizeof(kRows[0]) < E_TITLE_TEXT, "the rows are numbered below E_TITLE_TEXT");
 
 static JSValue element_member(JSContext *ctx, JSValueConst this_value, int argc, JSValueConst *argv, int magic,
@@ -137,7 +138,7 @@ static JSValue element_member(JSContext *ctx, JSValueConst this_value, int argc,
     d_kinds_t own = magic == E_TITLE_TEXT ? D_KIND(D_PROTO_TITLE)
                    : magic == E_LINK_CORS ? D_KIND(D_PROTO_LINK)
                    : magic == E_ANCHOR_TEXT ? D_KIND(D_PROTO_ANCHOR)
-                   : magic == E_SCRIPT_TEXT ? D_KIND(D_PROTO_SCRIPT) : kRows[magic].on;
+                   : magic >= E_SCRIPT_TEXT ? D_KIND(D_PROTO_SCRIPT) : kRows[magic].on;
     if (D_KIND(d_node_kind(node)) != own) return JS_ThrowTypeError(ctx, "Illegal invocation");
     if (magic == E_LINK_CORS) {
         if (!set) {
@@ -145,7 +146,8 @@ static JSValue element_member(JSContext *ctx, JSValueConst this_value, int argc,
             return cors == NULL ? JS_NULL : JS_NewString(ctx,
                 os64_streq_nocase(cors->value, "use-credentials") ? "use-credentials" : "anonymous");
         }
-        if (JS_IsNull(value)) {
+        // A DOMString?: undefined converts to null, which removes it.
+        if (JS_IsNull(value) || JS_IsUndefined(value)) {
             int64_t status = d_set_attr(dom, node, "crossorigin", NULL, 0, true);
             return status == OS64_HTML_OK ? JS_UNDEFINED : d_page_error(ctx, status);
         }
@@ -156,18 +158,30 @@ static JSValue element_member(JSContext *ctx, JSValueConst this_value, int argc,
         JS_FreeCString(ctx, text);
         return status == OS64_HTML_OK ? JS_UNDEFINED : d_page_error(ctx, status);
     }
-    if (magic != E_TITLE_TEXT && magic != E_ANCHOR_TEXT && magic != E_SCRIPT_TEXT)
+    if (magic == E_SCRIPT_INNER)
+        return d_rendered_text_member(dom, ctx, node, D_RENDERED_SCRIPT, set, value);
+    if (magic < E_TITLE_TEXT)
         return set ? d_reflection_set(dom, ctx, node, &kRows[magic], value)
                    : d_reflection_get(dom, ctx, node, &kRows[magic]);
     /* A title's and a script's text is its child text, an anchor's its
      * descendants' (textContent's answer). */
     if (!set)
-        return magic == E_ANCHOR_TEXT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT) : d_child_text(dom, ctx, node);
+        return magic == E_ANCHOR_TEXT || magic == E_SCRIPT_CONTENT ? d_content_get(dom, ctx, node, D_TEXT_CONTENT)
+                                                                   : d_child_text(dom, ctx, node);
     /* String replace all: textContent's setter, with the value a string
-     * first (null is "null" here). */
-    JSValue text = JS_ToString(ctx, value);
+     * first (null is "null" here, and "" for textContent). A script's two
+     * are Trusted Types sinks (TRUSTED_TYPES.md § 3.1, rows 13 and 14). */
+    bool script = magic == E_SCRIPT_TEXT || magic == E_SCRIPT_CONTENT;
+    JSValue given = !script ? JS_DupValue(ctx, value)
+        : d_trusted_text(dom, node, ctx, value, D_TRUSTED_SCRIPT, magic == E_SCRIPT_TEXT
+                         ? D_SINK_OF("HTMLScriptElement", "text", D_SINK_SET, D_EMPTY_NONE)
+                         : D_SINK_OF("HTMLScriptElement", "textContent", D_SINK_SET, D_EMPTY_NULLISH));
+    if (JS_IsException(given)) return given;
+    bool empty = magic == E_SCRIPT_CONTENT && (JS_IsNull(given) || JS_IsUndefined(given));
+    JSValue text = empty ? JS_NewString(ctx, "") : JS_ToString(ctx, given);
+    JS_FreeValue(ctx, given);
     if (JS_IsException(text)) return text;
-    JSValue result = d_content_set(dom, ctx, node, D_TEXT_CONTENT, text);
+    JSValue result = d_content_set(dom, ctx, node, script ? D_SCRIPT_CONTENT : D_TEXT_CONTENT, text);
     JS_FreeValue(ctx, text);
     return result;
 }
@@ -188,21 +202,15 @@ int d_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_ANCHOR]->value, "text", element_member, E_ANCHOR_TEXT,
                    true) < 0)
         return -1;
-    if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, "text", element_member, E_SCRIPT_TEXT,
-                   true) < 0)
-        return -1;
-    if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_LINK]->value, "crossOrigin", element_member,
-                   E_LINK_CORS, true) < 0)
-        return -1;
-    /* WindowEventHandlers, which a body has as window has them: the
-     * handlers of window's events that GlobalEventHandlers (every
-     * element's) does not name. */
-    static const int kWindowHandlers[] = {
-        D_EVENT_POPSTATE, D_EVENT_HASHCHANGE, D_EVENT_ONLINE, D_EVENT_OFFLINE, D_EVENT_LANGUAGECHANGE,
-        D_EVENT_MESSAGE, D_EVENT_MESSAGEERROR, D_EVENT_UNHANDLEDREJECTION, D_EVENT_REJECTIONHANDLED,
-    };
-    JSValueConst body = dom->prototypes[D_PROTO_BODY]->value;
-    for (size_t i = 0; i < sizeof(kWindowHandlers) / sizeof(kWindowHandlers[0]); i++)
-        if (d_event_handler(dom, ctx, body, kWindowHandlers[i]) < 0) return -1;
-    return 0;
+    /* A script's textContent and innerText are its own, and its sinks: the
+     * ones it would inherit check nothing. */
+    static const struct { const char *name; int magic; } kScript[] = {
+        {"text", E_SCRIPT_TEXT}, {"textContent", E_SCRIPT_CONTENT}, {"innerText", E_SCRIPT_INNER}};
+    for (size_t i = 0; i < sizeof(kScript) / sizeof(kScript[0]); i++)
+        if (d_accessor(dom, ctx, dom->prototypes[D_PROTO_SCRIPT]->value, kScript[i].name, element_member,
+                       kScript[i].magic, true) < 0)
+            return -1;
+    /* A body's WindowEventHandlers are event.c's, with window's. */
+    return d_accessor(dom, ctx, dom->prototypes[D_PROTO_LINK]->value, "crossOrigin", element_member,
+                      E_LINK_CORS, true) < 0 ? -1 : 0;
 }

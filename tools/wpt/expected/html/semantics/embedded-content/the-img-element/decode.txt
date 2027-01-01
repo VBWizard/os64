@@ -1,0 +1,46 @@
+# WPT's html/semantics/embedded-content/the-img-element/decode in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh html/semantics/embedded-content/the-img-element/decode --update
+# rewrites [passing].
+[required]
+[excluded]
+[passing]
+image-decode-path-changes.html	HTMLImageElement.prototype.decode(), src/srcset mutation tests. src changes fail decode.
+image-decode-path-changes.html	HTMLImageElement.prototype.decode(), src/srcset mutation tests. src changes fail decode; following bad decode fails.
+image-decode-path-changes.html	HTMLImageElement.prototype.decode(), src/srcset mutation tests. src changes fail decode; following good png decode succeeds.
+image-decode-path-changes.html	HTMLImageElement.prototype.decode(), src/srcset mutation tests. src changes fail decode; following good svg decode succeeds.
+image-decode-path-changes.html	HTMLImageElement.prototype.decode(), src/srcset mutation tests. src changes to the same path succeed.
+image-decode-path-changes.html	HTMLImageElement.prototype.decode(), src/srcset mutation tests. srcset changes fail decode.
+image-decode-path-changes.html	HTMLImageElement.prototype.decode(), src/srcset mutation tests. srcset changes fail decode; following bad decode fails.
+image-decode-path-changes.html	HTMLImageElement.prototype.decode(), src/srcset mutation tests. srcset changes fail decode; following good decode succeeds.
+image-decode-picture.html	HTMLImageElement.prototype.decode(), picture tests. Corrupt image in src fails decode.
+image-decode-picture.html	HTMLImageElement.prototype.decode(), picture tests. Image with PNG data URL source decodes with undefined.
+image-decode-picture.html	HTMLImageElement.prototype.decode(), picture tests. Image with PNG source decodes with undefined.
+image-decode-picture.html	HTMLImageElement.prototype.decode(), picture tests. Image with SVG source decodes with undefined.
+image-decode-picture.html	HTMLImageElement.prototype.decode(), picture tests. Image with multiple sources decodes with undefined.
+image-decode-picture.html	HTMLImageElement.prototype.decode(), picture tests. Image without srcset fails decode.
+image-decode-picture.html	HTMLImageElement.prototype.decode(), picture tests. Multiple decodes for images with src succeed.
+image-decode-picture.html	HTMLImageElement.prototype.decode(), picture tests. Non-existent source fails decode.
+image-decode-with-quick-attach.html	HTMLImageElement.prototype.decode(), attach to DOM before promise resolves.: src cached
+image-decode-with-quick-attach.html	HTMLImageElement.prototype.decode(), attach to DOM before promise resolves.: src in empty picture not cached
+image-decode-with-quick-attach.html	HTMLImageElement.prototype.decode(), attach to DOM before promise resolves.: src in picture with source cached
+image-decode-with-quick-attach.html	HTMLImageElement.prototype.decode(), attach to DOM before promise resolves.: src in picture with source not cached
+image-decode-with-quick-attach.html	HTMLImageElement.prototype.decode(), attach to DOM before promise resolves.: src not cached
+image-decode-with-quick-attach.html	HTMLImageElement.prototype.decode(), attach to DOM before promise resolves.: srcset
+image-decode-with-quick-attach.html	HTMLImageElement.prototype.decode(), attach to DOM before promise resolves.: srcset in empty picture
+image-decode-with-quick-attach.html	HTMLImageElement.prototype.decode(), attach to DOM before promise resolves.: srcset in picture with source
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Adopted active image into inactive document fails decode.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Adopted inactive image into active document succeeds.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Corrupt image in src fails decode.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Image (legacy) without src/srcset fails decode.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Image with PNG data URL src decodes with undefined.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Image with PNG src decodes with undefined.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Image with PNG srcset decodes with undefined.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Image with SVG src decodes with undefined.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Image with SVG srcset decodes with undefined.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Image without src/srcset fails decode.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Inactive document fails decode.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Multiple decodes for images with src succeed.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Multiple decodes for images with srcset succeed.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Non-existent src fails decode.
+image-decode.html	HTMLImageElement.prototype.decode(), basic tests. Non-existent srcset fails decode.

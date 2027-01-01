@@ -17,7 +17,7 @@ static Page *tree_frame(Page *parent, const os64_html_node_t *frame, const char 
     child->state=os64_page_state_create(child->way.doc,0);
     child->scripting=child->modern=true;
     os64_strcopy(child->way.url,sizeof(child->way.url),"http://fixture.test/frame");
-    child->scripts=scripts_host(child->way.doc,child->state,child->way.url,false,child->serial,NULL,true);
+    child->scripts=scripts_host(child->way.doc,child->state,child->way.url,false,child->serial,NULL,true,child);
     return child;
 }
 
@@ -79,30 +79,34 @@ static void page_tree_shown(void) {
 
     /* The finders. */
     check(page_of_doc(child->way.doc)==child && page_of_host(child->scripts)==child &&
-          scripts_for(child->serial)==child->scripts && scripts_doc(child->scripts)==child->way.doc &&
-          page_of_serial(child->serial)==child && page_of_identity(child->identity)==child &&
-          page_of_doc(nested->way.doc)==nested && scripts_for(second->serial)==second->scripts,
+          scripts_for_document(child->serial)==child->scripts && scripts_for_window(child->serial)==child->scripts && scripts_doc(child->scripts)==child->way.doc &&
+          page_of_identity(child->identity)==child &&
+          page_of_doc(nested->way.doc)==nested && scripts_for_document(second->serial)==second->scripts,
         "page tree: every finder answers a frame");
     check(page_of_doc(page_doc(&g.page))==&g.page && page_of_host(g.page.scripts)==&g.page &&
-          scripts_for(yonder_scripts_serial(g.page.scripts))==g.page.scripts &&
-          page_of_identity(g.page.identity)==&g.page && page_of_serial(g.page.serial)==&g.page,
+          scripts_for_window(yonder_scripts_window_serial(g.page.scripts))==g.page.scripts &&
+          page_of_identity(g.page.identity)==&g.page,
         "page tree: and still the root");
-    check(page_of_serial(g.pages_made+1)==NULL && page_of_identity(g.pages_made+1)==NULL &&
-          scripts_for(g.pages_made+1)==NULL,
+    check(page_of_identity(g.pages_made+1)==NULL &&
+          scripts_for_document(g.pages_made+1)==NULL && scripts_for_window(g.pages_made+1)==NULL,
         "page tree: a number no Page holds finds none");
 
-    /* A sheet naming the frame. */
+    /* A sheet the frame's table waits for, and one no table does. */
     uint64_t root_serial=g.page.serial;
     int32_t root_sheets_waiting=g.page.sheets_waiting;
     Sheet *named=sheet_new(child,NULL,NULL,-1,-1);
     check(named!=NULL && child->nsheets==1 && child->sheets[0]==named,"page tree: the frame's table takes an entry");
     child->sheets[0]->waiting=child->sheets[0]->holds=true;
     child->sheets_waiting=1;
-    yonder_sheet_job_t sheet_job={.page=child->serial,.index=0};
-    sheet_arrived(&sheet_job,NULL);
+    child->sheets[0]->id=++pool_ids;
+    yonder_sheet_job_t sheet_job={.kind=YONDER_JOB_SHEET};
+    sheet_arrived(pool_ids+1,&sheet_job,NULL);
+    sheet_arrived(0,&sheet_job,NULL);
+    check(child->sheets[0]->waiting && child->sheets_waiting==1,"page tree: another job's answer is nobody's");
+    sheet_arrived(pool_ids,&sheet_job,NULL);
     check(!child->sheets[0]->waiting && child->sheets_waiting==0 &&
           g.page.serial==root_serial && g.page.sheets_waiting==root_sheets_waiting,
-        "page tree: a sheet naming the frame is the frame's");
+        "page tree: a sheet the frame waits for is the frame's");
 
     /* Pictures naming the frame: one that comes, one that fails, and one
      * still waiting when a job naming a page gone arrives for its index. */
@@ -127,15 +131,15 @@ static void page_tree_shown(void) {
           g.page.waiting==root_waiting && g.page.kept_bytes==root_kept && g.page.picture_jobs==root_jobs &&
           !g.pictures_moved && !g.pictures_judge_owed && s_layout_resources.pictures==revision,
         "page tree: a picture naming the frame settles on the frame, the page on screen and its layout untouched");
-    /* The badge is the page on screen's: a stale one stands in for it, so
-     * a frame's failure that reached it would be seen recounting. */
+    /* The badge counts the record of the page on screen, which its frames'
+     * pictures are on: a stale one is seen recounted. */
     uint32_t badge_missing=g.badge_missing, badge_failed=g.badge_failed;
     g.badge_missing=g.badge_failed=77;
     yonder_picture_job_t failed_job=picture_job; failed_job.index=1;
     picture_arrived(&failed_job,NULL);
     check(child->pics[1].state==PIC_FAILED && child->waiting==1 && child->picture_jobs==2 &&
-          g.badge_missing==77 && g.badge_failed==77,
-        "page tree: a frame's failed picture is the frame's, the window's badge untouched");
+          g.badge_missing!=77 && g.badge_failed!=77,
+        "page tree: a frame's failed picture is the frame's, and the window's badge follows the record it is on");
     g.badge_missing=badge_missing; g.badge_failed=badge_failed;
     yonder_picture_job_t *stale=os64_calloc(1,sizeof(*stale));
     *stale=picture_job; stale->index=2; stale->generation=g.pages_made+1;
@@ -246,7 +250,7 @@ static void page_tree_arriving(void) {
     Page *child=tree_frame(&g.stream.page,frame,
         "<!doctype html><p>frame</p><script>setTimeout(function(){},500)</script>");
     check(frame!=NULL && child!=NULL && tree_frame_run(child) && page_of_doc(child->way.doc)==child &&
-          page_of_identity(child->identity)==child && scripts_for(child->serial)==child->scripts,
+          page_of_identity(child->identity)==child && scripts_for_document(child->serial)==child->scripts,
         "page tree: a frame of the arriving page is found");
     if(child==NULL) { loop_drop(); return; }
     stream_post_verdict(true,OS64_FETCH_OK,"");

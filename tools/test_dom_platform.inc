@@ -39,7 +39,7 @@ static void dom_screen_cases(void)
         "screen: screen and devicePixelRatio are [Replaceable]");
     fixture_free(&f);
     os64_dom_options_t options = os64_dom_default_options();
-    options.screen = (os64_dom_screen_t){1920, 1080, 1920, 1040, 30};
+    options.screen = (os64_dom_screen_t){1920, 1080, 1920, 1040, 30, 0, 0};
     options.zoom = view_zoom_of;
     view_zoom = 1250;
     f = fixture_new(&options);
@@ -47,14 +47,42 @@ static void dom_screen_cases(void)
     dom_script(&f, STORAGE_ASSERT
         "assert(devicePixelRatio===1.25&&screen.width===1536&&screen.height===864&&screen.availHeight===832,"
         "'CSS pixels at the zoom: '+[devicePixelRatio,screen.width,screen.height,screen.availHeight]);"
-        "assert(screen.colorDepth===30&&screen.pixelDepth===30);",
+        "assert(screen.colorDepth===30&&screen.pixelDepth===30);"
+        "assert(screen.availLeft===0&&screen.availTop===0,'the area begins at the corner');",
         "screen: the host's display, in CSS pixels at the zoom");
     view_zoom = 500;
     dom_script(&f, STORAGE_ASSERT "assert(devicePixelRatio===0.5&&screen.width===3840);",
                "screen: the zoom is read when asked");
     view_zoom = 1000;
     fixture_free(&f);
-    options.screen = (os64_dom_screen_t){768, 1024, 768, 1024, 24};
+    /* An area that begins away from the display's corner: past a panel
+     * along the left of a display above the origin's, then below a panel
+     * along the top of a display left of it. A place, not a length, so
+     * either may be negative. */
+    options.screen = (os64_dom_screen_t){1920, 1080, 1880, 1040, 24, 40, -1920};
+    view_zoom = 1250;
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT
+        "assert(screen.availLeft===32&&screen.availTop===-1536,'at the zoom: '+[screen.availLeft,screen.availTop]);"
+        "var p=Object.getPrototypeOf(screen),d=Object.getOwnPropertyDescriptor(p,'availLeft');"
+        "assert(d&&d.get.name==='get availLeft'&&d.set===undefined&&d.enumerable&&d.configurable,'an attribute');"
+        "var k=Object.keys(p);assert(k.indexOf('pixelDepth')<k.indexOf('availLeft')&&"
+        "k.indexOf('availLeft')+1===k.indexOf('availTop'),'after pixelDepth, as Chrome lists them: '+k.join());"
+        "assert(!('isExtended' in screen),'isExtended is the Chrome agent\\'s');",
+        "screen: where the area a window may take begins");
+    view_zoom = 1000;
+    fixture_free(&f);
+    options.screen = (os64_dom_screen_t){1920, 1080, 1920, 1040, 24, -1920, 40};
+    view_zoom = 1250;
+    f = fixture_new(&options);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, STORAGE_ASSERT
+        "assert(screen.availLeft===-1536&&screen.availTop===32,'at the zoom: '+[screen.availLeft,screen.availTop]);",
+        "screen: an area that begins left of the origin");
+    view_zoom = 1000;
+    fixture_free(&f);
+    options.screen = (os64_dom_screen_t){768, 1024, 768, 1024, 24, 0, 0};
     options.zoom = NULL;
     f = fixture_new(&options);
     if (!fixture_ready(&f)) return;
@@ -80,6 +108,8 @@ static void dom_performance_cases(void)
     for (int i = 0; i < OS64_DOM_TIMING_COUNT; i++) view_timing.at[i] = OS64_DOM_TIMING_NOT_YET;
     view_timing.at[OS64_DOM_TIMING_FETCH_START] = 0;
     view_timing.at[OS64_DOM_TIMING_RESPONSE_START] = 2000;
+    view_timing.at[OS64_DOM_TIMING_UNLOAD_START] = 2100;
+    view_timing.at[OS64_DOM_TIMING_UNLOAD_END] = 2300;
     view_timing.at[OS64_DOM_TIMING_DOM_LOADING] = 2500;
     view_timing.type = OS64_DOM_NAVIGATE_RELOADED;
     view_timing.redirects = 2;
@@ -98,11 +128,12 @@ static void dom_performance_cases(void)
         "var t=performance.timing;assert(t===performance.timing&&t instanceof PerformanceTiming);"
         "assert(t.navigationStart===1700000000123&&t.fetchStart===1700000000123&&t.requestStart===t.fetchStart);"
         "assert(t.responseStart===1700000000125&&t.domLoading===1700000000125&&t.domInteractive===0);"
-        "assert(t.secureConnectionStart===t.fetchStart&&t.unloadEventStart===0&&t.redirectEnd===0);"
+        "assert(t.secureConnectionStart===t.fetchStart&&t.unloadEventStart===1700000000125&&t.unloadEventEnd===1700000000125&&t.redirectEnd===0);"
         "assert(t.loadEventEnd===0&&t.toJSON().responseStart===t.responseStart&&Object.keys(t.toJSON()).length===21);"
         "var n=performance.navigation;assert(n.type===1&&n.redirectCount===2&&n.TYPE_RELOAD===1&&PerformanceNavigation.TYPE_BACK_FORWARD===2);"
         "var nav=performance.getEntriesByType('navigation');assert(nav.length===1);nav=nav[0];"
         "assert(nav.name==='https://example.test/page?q'&&nav.entryType==='navigation'&&nav.startTime===0);"
+        "assert(nav.unloadEventStart===2.1&&nav.unloadEventEnd===2.3);"
         "assert(nav.duration===0&&nav.responseStart===2&&nav.domInteractive===0&&nav.type==='reload'&&nav.redirectCount===2);"
         "assert(nav.initiatorType==='navigation'&&nav.nextHopProtocol==='http/1.1'&&Array.isArray(nav.serverTiming)&&Object.isFrozen(nav.serverTiming)&&nav.serverTiming.length===0);"
         "assert(nav instanceof PerformanceEntry&&nav instanceof PerformanceResourceTiming&&nav instanceof PerformanceNavigationTiming);"
@@ -193,6 +224,73 @@ static void dom_performance_cases(void)
         "performance.clearMeasures();assert(performance.getEntries().length===1,'the navigation entry stays');"
         "throws('SyntaxError',()=>performance.measure('x','m1'));",
         "performance: measure, the queries and clearing");
+    /* THE PAGE'S TIME for an event (CLOCKS.md § 4): a script's Event is
+     * stamped now on the page's timeline, floored as now() is; a host's
+     * event carries the instant the host gives it, 0 before the origin; a
+     * message carries its post; a load its milestone. */
+    view_us = 1000000 + 20000049;
+    dom_script(&f, STORAGE_ASSERT
+        "var e=new Event('x');assert(e.timeStamp===20000,'floored on the page timeline: '+e.timeStamp);"
+        "assert(e.timeStamp===performance.now());"
+        "globalThis.stamps=[];addEventListener('clock-probe',ev=>stamps.push(ev.timeStamp));"
+        "addEventListener('load',ev=>stamps.push(ev.timeStamp));"
+        "addEventListener('message',ev=>stamps.push(ev.timeStamp));",
+        "clocks: a script's event");
+    os64_js_outcome_t clock_out;
+    os64_dom_event_t probe = {.type = "clock-probe", .at_us = 1000000 + 15000077};
+    check(os64_dom_dispatch(f.binding, NULL, &probe, NULL, &clock_out) == OS64_JS_OK, "clocks: a carried instant");
+    probe.at_us = 500000;
+    check(os64_dom_dispatch(f.binding, NULL, &probe, NULL, &clock_out) == OS64_JS_OK, "clocks: an instant before the origin");
+    view_timing.at[OS64_DOM_TIMING_LOAD_START] = 7000;
+    os64_dom_event_t load = {.type = "load", .at_us = 1000000 + 7000};
+    check(os64_dom_dispatch(f.binding, NULL, &load, NULL, &clock_out) == OS64_JS_OK, "clocks: a load at its milestone");
+    view_us = 1000000 + 21000000;
+    dom_script(&f, STORAGE_ASSERT "postMessage('m','*');", "clocks: a post");
+    view_us += 5000;
+    check(os64_dom_message_fire(f.binding, &clock_out) && clock_out.status == OS64_JS_OK, "clocks: the message delivered");
+    dom_script(&f, STORAGE_ASSERT
+        "assert(stamps.join()==='15000,0,7,21000','the carried instants: '+stamps.join());"
+        "assert(stamps[2]===performance.getEntriesByType('navigation')[0].loadEventStart,'load at loadEventStart');",
+        "clocks: carried instants on the page timeline");
+    /* performance.memory, each row Chrome 159's (kit perf_memory
+     * DESIGN_STATE.md § 1), its numbers this runtime's. Last of the
+     * fixture's cases that read the clock, since it moves it 50 ms. */
+    dom_script(&f, STORAGE_ASSERT
+        "var P=Performance.prototype,d=Object.getOwnPropertyDescriptor(P,'memory');"
+        "assert(d&&d.get.name==='get memory'&&d.get.length===0&&d.set===undefined&&d.enumerable&&d.configurable);"
+        "var k=Object.getOwnPropertyNames(P);assert(k.indexOf('memory')===k.indexOf('navigation')+1,'after navigation: '+k.join());"
+        "throws('TypeError',()=>P.memory);throws('TypeError',()=>d.get.call({}));"
+        "var m=performance.memory;assert(m!==performance.memory,'a new object each read');"
+        "assert(Object.prototype.toString.call(m)==='[object MemoryInfo]'&&typeof MemoryInfo==='undefined'&&!('MemoryInfo' in window));"
+        "var I=Object.getPrototypeOf(m),t=Object.getOwnPropertyDescriptor(I,Symbol.toStringTag);"
+        "assert(t&&t.value==='MemoryInfo'&&!t.writable&&!t.enumerable&&t.configurable);"
+        "assert(Object.getPrototypeOf(I)===Object.prototype&&!I.hasOwnProperty('constructor')&&m.constructor===Object);"
+        "assert(Object.getOwnPropertyNames(I).join()==='totalJSHeapSize,usedJSHeapSize,jsHeapSizeLimit');"
+        "assert(Object.keys(m).length===0&&Object.getOwnPropertyNames(m).length===0);"
+        "var f=[];for(var n in m)f.push(n);assert(f.join()==='totalJSHeapSize,usedJSHeapSize,jsHeapSizeLimit','for-in: '+f.join());"
+        "for(var n of f){var g=Object.getOwnPropertyDescriptor(I,n);"
+        "assert(g.get.name==='get '+n&&g.get.length===0&&g.set===undefined&&g.enumerable&&g.configurable);"
+        "throws('TypeError',()=>g.get.call({}));throws('TypeError',()=>g.get.call(performance))}"
+        "assert(JSON.stringify(m)==='{}'&&Object.isExtensible(m)&&!Object.isFrozen(m)&&m.toJSON===undefined);"
+        "var u=m.usedJSHeapSize;m.usedJSHeapSize=5;assert(m.usedJSHeapSize===u,'a sloppy assignment is ignored');"
+        "throws('TypeError',()=>{'use strict';m.usedJSHeapSize=5});"
+        "assert(Number.isInteger(m.usedJSHeapSize)&&Number.isInteger(m.totalJSHeapSize)&&Number.isInteger(m.jsHeapSizeLimit));"
+        "assert(m.usedJSHeapSize>0&&m.usedJSHeapSize<=m.totalJSHeapSize&&m.totalJSHeapSize<=m.jsHeapSizeLimit,"
+        "[m.usedJSHeapSize,m.totalJSHeapSize,m.jsHeapSizeLimit].join());"
+        "globalThis.m0=m;globalThis.held=[];for(var i=0;i<20000;i++)held.push({i:i,s:'x'+i});"
+        "var m1=performance.memory;assert(m1.usedJSHeapSize===m0.usedJSHeapSize&&m1.totalJSHeapSize===m0.totalJSHeapSize,"
+        "'a read within 50 ms repeats the sample');",
+        "performance: memory, its shape and its numbers");
+    view_us += 49999;
+    dom_script(&f, STORAGE_ASSERT
+        "var m=performance.memory;assert(m.usedJSHeapSize===m0.usedJSHeapSize,'49.999 ms later: the same sample');",
+        "performance: memory repeats its sample for 50 ms");
+    view_us += 1;
+    dom_script(&f, STORAGE_ASSERT
+        "var m=performance.memory;assert(m.usedJSHeapSize>m0.usedJSHeapSize+500000&&m.totalJSHeapSize>=m.usedJSHeapSize&&"
+        "m.jsHeapSizeLimit===m0.jsHeapSizeLimit,'50 ms later a new sample counts what script holds: '+[m0.usedJSHeapSize,m.usedJSHeapSize]);"
+        "assert(m0.usedJSHeapSize<m.usedJSHeapSize,'an old MemoryInfo keeps its own numbers');held=null;",
+        "performance: memory takes a new sample at 50 ms");
     dom_script(&f, STORAGE_ASSERT
         "var heard=0;performance.addEventListener('x',()=>heard++,{once:true});"
         "performance.dispatchEvent(new Event('x'));performance.dispatchEvent(new Event('x'));assert(heard===1);"
@@ -235,6 +333,7 @@ static void dom_performance_cases(void)
         "performance.getEntriesByType('navigation')[0].toJSON()",
         "JSON.stringify(performance.toJSON())",
         "new PerformanceMark('n').toJSON()",
+        "var m=performance.memory;m.usedJSHeapSize+m.totalJSHeapSize+m.jsHeapSizeLimit",
     };
     engine_sweep("performance", kEngine, sizeof(kEngine) / sizeof(kEngine[0]), &options);
 }

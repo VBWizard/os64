@@ -86,6 +86,18 @@ typedef enum {
 yonder_specifier_t yonder_import_map_resolve(yonder_import_map_t *window, const char *base, const char *specifier,
                                              char **out);
 
+// Which rule a BLOCKED specifier met, for the words of its error.
+typedef struct {
+    char *asked;            // the specifier as the map was asked for it, the caller's to free; NULL on no memory
+    const char *key;        // the rule's key, the map's, good until the map changes
+    bool null;              // the rule is null; else its address did not hold the answer
+} yonder_specifier_block_t;
+
+// yonder_import_map_resolve, saying in `*block` what blocked a specifier it
+// answers BLOCKED for (all zero for any other answer).
+yonder_specifier_t yonder_import_map_resolve_by(yonder_import_map_t *window, const char *base, const char *specifier,
+                                                char **out, yonder_specifier_block_t *block);
+
 // The map as text, its rules in the order resolution reads them: one line
 // `imports\t<key>\t<address>` per rule, then `scope\t<prefix>\t<key>\t
 // <address>` for each scope's, an address `null` for a null rule (a scope

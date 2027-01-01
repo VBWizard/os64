@@ -69,7 +69,10 @@ static void modern_names_free(char **names, size_t n)
  * document row puts on a document's prototype, left out of a document's
  * levels alone, since an element's hidden, dir and title are its own and
  * every page's (Symbol.toStringTag is a symbol, which no list of names
- * holds).
+ * holds). A script's textContent and innerText are the rows' as its text is,
+ * on its own level alone: HTMLScriptElement.prototype has all three in
+ * Chrome 159 (tt_captures/chrome_hand_slots.txt, "a script's own members of
+ * text"), and Node's and HTMLElement's stay compared.
  * malloc'd; NULL when the script did not run. */
 static char *modern_chain_shape(DomFixture *f)
 {
@@ -79,12 +82,22 @@ static char *modern_chain_shape(DomFixture *f)
         "document.createElement('a'),document.createElement('script'),holder.firstChild,holder.firstChild.firstChild,"
         "document.createTextNode('t'),document.createComment('c'),document.createDocumentFragment(),"
         "document.doctype,document.implementation,document.implementation.createHTMLDocument('')];"
-        "var row=/(^constructor$|^isPointInFill$|^getClientRects$|_NODE$|^DOCUMENT_POSITION_|^onscroll$|^onresize$|^oninvalid$|^scrollingElement$"
+        "var row=/(^constructor$|^(isPointInFill|pathLength|getPointAtLength|getTotalLength|isPointInStroke|getBBox|createSVGRect|createSVGPoint|createSVGMatrix|createSVGTransform|createSVGTransformFromMatrix|getCTM|getScreenCTM)$|^SVG_ZOOMANDPAN_|^getClientRects$|_NODE$|^DOCUMENT_POSITION_|^onscroll$|^onresize$|^oninvalid$|^scrollingElement$"
         "|^defaultView$|^(willValidate|validity|validationMessage|checkValidity|reportValidity|setCustomValidity)$"
         "|^(valueAsNumber|valueAsDate|stepUp|stepDown)$"
         "|^(text|link|vLink|aLink|bgColor|background|onpopstate|onhashchange|ononline|onoffline|onlanguagechange"
         "|onmessage|onmessageerror|onunhandledrejection|onrejectionhandled)$"
-        "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|animationstart|animationend|animationiteration|animationcancel)$"
+        "|^on(pointerdown|pointerup|pointermove|pointerover|pointerout|pointerenter|pointerleave|pointercancel|gotpointercapture|lostpointercapture|mouseenter|mouseleave|auxclick|pointerrawupdate|animationstart|animationend|animationiteration|animationcancel"
+        "|transitionrun|transitionstart|transitionend|transitioncancel"
+        "|webkitanimationstart|webkitanimationend|webkitanimationiteration|webkittransitionend)$"
+        "|^on(pageshow|pagehide|unload)$"
+        /* MEMBERS.md's slice 3: the uncounted handler types (event.c's kUncounted) */
+        "|^on(beforeinput|beforematch|beforetoggle|cancel|close|command|contentvisibilityautostatechange|contextlost"
+        "|contextmenu|contextrestored|cuechange|dblclick|drag|dragend|dragenter|dragleave|dragover|dragstart|drop"
+        "|formdata|scrollend|securitypolicyviolation|select|selectstart|selectionchange|toggle|wheel|copy|cut|paste"
+        "|pointerlockchange|pointerlockerror|afterprint|beforeprint|beforeunload"
+        "|storage|gamepadconnected|gamepaddisconnected|pagereveal|pageswap|devicemotion|deviceorientation"
+        "|encrypted|waitingforkey|enterpictureinpicture|leavepictureinpicture)$"
         "|^on(loadstart|progress|suspend|abort|emptied|stalled|loadedmetadata|loadeddata|canplay|canplaythrough|playing|waiting|seeking|seeked|ended|durationchange|timeupdate|play|pause|ratechange|volumechange)$"
         "|^(setPointerCapture|releasePointerCapture|hasPointerCapture)$|^(animate|getAnimations)$"
         "|^(requestFullscreen|webkitRequestFullscreen|webkitRequestFullScreen|onfullscreenchange|onfullscreenerror)$"
@@ -96,10 +109,18 @@ static char *modern_chain_shape(DomFixture *f)
         "|^(target|download|ping|hreflang|type|referrerPolicy|coords|charset|name|rev|shape)$"
         "|^(accept|alt|autocomplete|defaultChecked|defaultValue|dirName|disabled|formAction|formEnctype|formMethod"
         "|formNoValidate|formTarget|height|indeterminate|max|maxLength|min|minLength|multiple|pattern|placeholder"
-        "|readOnly|required|size|src|step|width|align|useMap|form|labels|files|localName|namespaceURI|prefix|baseURI)$)/;"
-        "var documentRow=/^(readyState|onreadystatechange|visibilityState|hidden|onvisibilitychange|referrer|"
+        "|readOnly|required|size|src|step|width|align|useMap|form|labels|files|localName|namespaceURI|prefix|baseURI)$"
+        /* MEMBERS.md's table (members.c) */
+        "|^(role|aria[A-Z]\\w*|elementTiming|part|translate|accessKey|draggable|spellcheck|autocapitalize"
+        "|writingSuggestions|autocorrect|contentEditable|isContentEditable|enterKeyHint|inputMode"
+        "|virtualKeyboardPolicy|nonce|autofocus|webkitdirectory|async|crossOrigin|fetchPriority|event|htmlFor"
+        "|integrity|click|focus|blur|scrollIntoView|checkVisibility|decode|x|y|currentCSSZoom"
+        "|customElementRegistry|webkitMatchesSelector|getElementsByTagNameNS|isDefaultNamespace"
+        "|lookupNamespaceURI|lookupPrefix|getHTML|setHTMLUnsafe|(append|prepend|before|after|replaceWith)HTMLUnsafe)$)/;"
+        "var documentRow=/^(customElementRegistry|getElementsByTagNameNS|readyState|onreadystatechange|visibilityState|hidden|onvisibilitychange|referrer|"
         "activeElement|hasFocus|currentScript|title|prerendering|onprerenderingchange|domain|URL|documentURI|"
         "wasDiscarded|compatMode|dir|characterSet|charset|inputEncoding|contentType|lastModified|rootElement|"
+        "fgColor|linkColor|vlinkColor|alinkColor|"
         "clear|getSelection|createElementNS|importNode|adoptNode|links|scripts|createTreeWalker|createNodeIterator|"
         "createCDATASection|createProcessingInstruction|elementFromPoint|elementsFromPoint|timeline|"
         "exitFullscreen|webkitExitFullscreen|webkitCancelFullScreen|fullscreenElement|fullscreenEnabled|fullscreen|"
@@ -107,7 +128,8 @@ static char *modern_chain_shape(DomFixture *f)
         "globalThis.chainShape=nodes.map(function(n){var levels=[];"
         "for(var p=Object.getPrototypeOf(n);p&&p!==Object.prototype;p=Object.getPrototypeOf(p))"
         "levels.push(Object.getOwnPropertyNames(p).filter(function(k){"
-        "return !row.test(k)&&!(n.nodeType===9&&documentRow.test(k))}).sort().join(','));"
+        "return !row.test(k)&&!(n.nodeType===9&&documentRow.test(k))&&"
+        "!(n.nodeName==='SCRIPT'&&!levels.length&&(k==='textContent'||k==='innerText'))}).sort().join(','));"
         "return levels.join(' / ')}).join('\\n');", "modern-chain-shape"))
         return NULL;
     os64_js_outcome_t outcome;
@@ -121,6 +143,73 @@ static char *modern_chain_shape(DomFixture *f)
     JS_FreeValue(ctx, shape);
     JS_FreeValue(ctx, global);
     return copy;
+}
+
+/* navigator.userActivation (window.c), its shape as Chrome 159's (kit
+ * frames-f3/click CLICK3_STATE.md, U1) and its answers the provider's, asked
+ * at every read. */
+static struct { bool answer, active, been; unsigned asked; } activation_host;
+static bool activation_state_of(void *opaque, bool *active, bool *been)
+{
+    (void)opaque;
+    activation_host.asked++;
+    *active = activation_host.active;
+    *been = activation_host.been;
+    return activation_host.answer;
+}
+static void dom_user_activation_cases(void)
+{
+    DomFixture f = fixture_new(NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, MODERN_ASSERT
+        "assert(typeof UserActivation==='function'&&UserActivation.length===0,'the interface');"
+        "var g=Object.getOwnPropertyDescriptor(globalThis,'UserActivation');"
+        "assert(g.writable&&!g.enumerable&&g.configurable,'its global');"
+        "var t1=false,t2=false;try{new UserActivation()}catch(x){t1=x instanceof TypeError}"
+        "try{UserActivation()}catch(x){t2=x instanceof TypeError}assert(t1&&t2,'not constructible');"
+        "var P=UserActivation.prototype;"
+        "assert(Object.getOwnPropertyNames(P).sort().join()==='constructor,hasBeenActive,isActive',"
+        "Object.getOwnPropertyNames(P).join());"
+        "['hasBeenActive','isActive'].forEach(function(n){var d=Object.getOwnPropertyDescriptor(P,n);"
+        "assert(typeof d.get==='function'&&d.set===undefined&&d.enumerable&&d.configurable,n+': a getter');"
+        "assert(d.get.name==='get '+n,n+': its name '+d.get.name);"
+        "var t=false;try{d.get.call({})}catch(x){t=x instanceof TypeError}assert(t,n+': a plain this');"
+        "t=false;try{d.get.call(navigator)}catch(x){t=x instanceof TypeError}assert(t,n+': another object');});"
+        "var n=Object.getOwnPropertyDescriptor(Navigator.prototype,'userActivation');"
+        "assert(n&&typeof n.get==='function'&&n.set===undefined&&n.enumerable&&n.configurable,'the member');"
+        "var t3=false;try{n.get.call({})}catch(x){t3=x instanceof TypeError}assert(t3,'the member: a plain this');"
+        "assert(!Object.getOwnPropertyDescriptor(navigator,'userActivation'),'on the prototype');"
+        "var u=navigator.userActivation;"
+        "assert(u===navigator.userActivation&&u instanceof UserActivation,'one object');"
+        "assert(Object.getPrototypeOf(u)===P&&Object.getOwnPropertyNames(u).length===0,'no own names');"
+        "assert(Object.prototype.toString.call(u)==='[object UserActivation]'&&JSON.stringify(u)==='{}','its tag');"
+        "assert(u.isActive===false&&u.hasBeenActive===false,'no provider: false');",
+        "user activation: the interface and the member");
+
+    os64_dom_user_activation_t provider = {.opaque = NULL, .state = activation_state_of};
+    activation_host = (__typeof__(activation_host)){.answer = true, .active = true, .been = true};
+    os64_dom_set_user_activation(f.binding, &provider);
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===true&&u.hasBeenActive===true,'the provider answers');",
+        "user activation: the provider's answer");
+    check(activation_host.asked == 2, "user activation: the provider asked at each read");
+    activation_host.active = false;
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===false&&u.hasBeenActive===true,'transient gone');",
+        "user activation: nothing kept between reads");
+    activation_host.active = true;
+    activation_host.answer = false;
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===false&&u.hasBeenActive===false,'declined');",
+        "user activation: a provider that declines answers false");
+    activation_host.answer = true;
+    os64_dom_set_user_activation(f.binding, NULL);
+    unsigned asked = activation_host.asked;
+    dom_script(&f, MODERN_ASSERT
+        "var u=navigator.userActivation;assert(u.isActive===false&&u.hasBeenActive===false,'removed');",
+        "user activation: no provider after removal");
+    check(activation_host.asked == asked, "user activation: a removed provider is not asked");
+    fixture_free(&f);
 }
 
 static void dom_modern_cases(void)
@@ -139,7 +228,10 @@ static void dom_modern_cases(void)
         /* slice 4's names: longhands, shorthands, aliases, flow-relative names */
         "assert('aspectRatio' in s&&'outline' in s&&'outline-offset' in s&&'wordWrap' in s);"
         "assert('marginInlineStart' in s&&'margin-inline' in s&&'borderBlockEnd' in s);"
-        "s.marginInlineStart='3px';assert(s.getPropertyValue('margin-inline-start')==='3px'&&s.marginLeft==='');"
+        /* libgarb maps the flow-relative name onto its physical longhand,
+         * so either name reads it (DEBTS.md, "An inline style keeps its
+         * text as written"). */
+        "s.marginInlineStart='3px';assert(s.getPropertyValue('margin-inline-start')==='3px'&&s.marginLeft==='3px');"
         "s.setProperty('animation-name','spin');assert(s.getPropertyValue('animation-name')==='spin');",
         "modern-on-style-member");
     /* The CSS namespace (css.c): its shape, and escape's rules, a code
@@ -172,7 +264,13 @@ static void dom_modern_cases(void)
         "[['(display: grid'],true],"
         /* The grammar failing is false, a `not` before it included. */
         "[['not'],false],[['not foo'],false],[['(color: red) or'],false],[['not (foo)'],true],"
-        "[['--x','a)'],false],[['--a.b','1'],true]];"
+        "[['--x','a)'],false],[['--a.b','1'],true],"
+        /* An attachment drawn as `scroll` is read and not supported. */
+        "[['background-attachment','scroll'],true],[['background-attachment','fixed'],false],"
+        "[['background-attachment','local'],false],[['background','red fixed'],false],"
+        "[['background','red local'],false],[['background','red scroll'],true],"
+        "[['(background-attachment: fixed)'],false],[['not (background-attachment: fixed)'],true],"
+        "[['not (background: red local)'],true]];"
         "var wrong=cases.filter(c=>CSS.supports.apply(CSS,c[0])!==c[1]).map(c=>JSON.stringify(c[0]));"
         "assert(wrong.length===0,'wrong: '+wrong.join(' '));"
         /* style is [PutForwards=cssText]: assigning it sets the text. */
@@ -180,14 +278,33 @@ static void dom_modern_cases(void)
         "assert(b.style.color==='red'&&b.getAttribute('style').indexOf('red')>=0,'style forwards to cssText');"
         "b.style='';assert(b.style.color==='','and back');",
         "modern-on-css-supports");
+    /* Transitions' names and values, as Chrome 159 answers them
+     * (TRANSITIONS.md § 9): -webkit- twins of all but transition-behavior,
+     * which came after the prefix. */
+    dom_script(&f, MODERN_ASSERT
+        "var cases=[[['-webkit-transition-behavior','normal'],false],[['transition','none 1s'],true],"
+        "[['transition','opacity 1s, none'],false],[['transition-property','all'],true],"
+        "[['transition-property','opacity, all'],true],[['transition','inherit'],true],"
+        "[['transition-property','default'],false],[['transition','unset'],true],"
+        "[['transition-duration','1s, -1s'],false],[['transition-delay','-1s'],true],"
+        "[['transition','opacity 1s ease-in 2s allow-discrete'],true],[['transition','allow-discrete opacity'],true],"
+        "[['transition','opacity normal normal'],false],[['transition-behavior','allow-discrete, normal'],true],"
+        "[['-webkit-transition-property','opacity'],true],[['transition',''],false],"
+        "[['transition-property','-webkit-transform, foo'],true]];"
+        "var wrong=cases.filter(c=>CSS.supports.apply(CSS,c[0])!==c[1]).map(c=>JSON.stringify(c[0]));"
+        "assert(wrong.length===0,'wrong: '+wrong.join(' '));"
+        "var s=document.body.style;"
+        "assert(!('webkitTransitionBehavior' in s)&&!('WebkitTransitionBehavior' in s),'no prefixed behavior');"
+        "assert('transitionBehavior' in s&&'webkitTransitionDelay' in s&&'WebkitTransition' in s&&'transition' in s);",
+        "modern-on-transition-names");
     dom_script(&f, MODERN_ASSERT
         "function tag(o){return Object.prototype.toString.call(o)}"
-        "assert(tag(document.body)==='[object HTMLBodyElement]'&&tag(document)==='[object Document]');"
+        "assert(tag(document.body)==='[object HTMLBodyElement]'&&tag(document)==='[object HTMLDocument]');"
         "assert(tag(document.createElement('section'))==='[object HTMLElement]');"
         "assert(tag(document.createElement('input'))==='[object HTMLInputElement]');"
         "assert(tag(document.createTextNode('t'))==='[object Text]'&&tag(document.createComment('c'))==='[object Comment]');"
         "var holder=document.createElement('div');holder.innerHTML='<svg></svg>';"
-        "assert(tag(holder.firstChild)==='[object SVGGraphicsElement]');"
+        "assert(tag(holder.firstChild)==='[object SVGSVGElement]');"
         "assert(tag(document.createElement('option'))==='[object HTMLOptionElement]');"
         "assert(tag(new DocumentFragment())==='[object DocumentFragment]');"
         "var d=Object.getOwnPropertyDescriptor(HTMLElement.prototype,Symbol.toStringTag);"
@@ -323,12 +440,22 @@ static void dom_modern_cases(void)
         "assert(String(new MouseEvent('x'))==='[object MouseEvent]');"
         "var u=new UIEvent('u');assert(u.view===null&&u.detail===0&&u.which===0&&!u.bubbles,'UIEvent defaults');"
         "u=new UIEvent('u',{bubbles:true,view:window,detail:2**32+5,which:7});"
-        "assert(u.bubbles&&u.view===window&&u.detail===5&&u.which===7,'UIEventInit');"
+        /* UIEventInit's which is never read: which is a mouse event's
+         * button plus one, a KeyboardEvent's keyCode, any other's 0 (Chrome
+         * 159: kit frames-f3/click T5_STATE.md § 1d). */
+        "assert(u.bubbles&&u.view===window&&u.detail===5&&u.which===0,'UIEventInit');"
+        "assert(new KeyboardEvent('k',{which:7}).which===0&&new KeyboardEvent('k',{keyCode:9,which:7}).which===9&&"
+        "new KeyboardEvent('k',{charCode:5}).which===0&&new FocusEvent('f',{which:7}).which===0&&"
+        "new InputEvent('i',{which:7}).which===0&&new CompositionEvent('c',{which:7}).which===0,"
+        "'which: the keyCode, else 0');"
         "throws(()=>new UIEvent('u',{view:{}}),'a view is a window');throws(()=>new UIEvent('u',{view:document}));"
         "throws(()=>new UIEvent(),'a type');"
         "var m=new MouseEvent('m');"
         "assert(m.screenX===0&&m.clientX===0&&m.pageX===0&&m.button===0&&m.buttons===0&&m.relatedTarget===null&&"
-        "!m.ctrlKey&&m.which===0&&m.detail===0,'MouseEvent defaults');"
+        /* which is the button plus one (Chrome 159: kit frames-f3/click
+         * DESIGN_STATE.md § C1.D, new MouseEvent('mouseover') reads 1) */
+        "!m.ctrlKey&&m.which===1&&m.detail===0,'MouseEvent defaults');"
+        "assert(new MouseEvent('m',{which:7,button:2}).which===3,'a MouseEvent\\'s which is never its own');"
         "m=new MouseEvent('m',{clientX:1.5,clientY:-2,screenX:7,screenY:8,button:65537,buttons:-1,ctrlKey:true,"
         "modifierCapsLock:true,relatedTarget:document.body,detail:3});"
         "assert(m.clientX===1.5&&m.x===1.5&&m.clientY===-2&&m.pageX===1.5&&m.pageY===-2&&m.screenX===7&&"
@@ -343,15 +470,17 @@ static void dom_modern_cases(void)
         "var at=document.createAttribute('a');assert(new FocusEvent('f',{relatedTarget:at}).relatedTarget===at);"
         "var et=new EventTarget();assert(new FocusEvent('f',{relatedTarget:et}).relatedTarget===et,'a plain target');"
         "var order=[],init=new Proxy({},{get(t,k){if(typeof k==='string')order.push(k)}});new MouseEvent('m',init);"
-        "assert(order.join()==='bubbles,cancelable,detail,view,which,altKey,ctrlKey,metaKey,modifierAltGraph,"
+        "assert(order.join()==='bubbles,cancelable,detail,sourceCapabilities,view,altKey,ctrlKey,metaKey,modifierAltGraph,"
         "modifierCapsLock,modifierFn,modifierFnLock,modifierHyper,modifierNumLock,modifierScrollLock,modifierSuper,"
-        "modifierSymbol,modifierSymbolLock,shiftKey,button,buttons,clientX,clientY,relatedTarget,screenX,screenY',"
+        "modifierSymbol,modifierSymbolLock,shiftKey,button,buttons,clientX,clientY,movementX,movementY,relatedTarget,"
+        "screenX,screenY',"
         "'WebIDL reads the dictionary in order: '+order.join());"
         "order.length=0;new KeyboardEvent('k',init);"
         "assert(order.slice(order.indexOf('shiftKey')).join()==='shiftKey,charCode,code,isComposing,key,keyCode,location,"
         "repeat','KeyboardEventInit\\'s own, in order: '+order.join());"
         "order.length=0;new InputEvent('i',init);"
-        "assert(order.join()==='bubbles,cancelable,detail,view,which,data,dataTransfer,inputType,isComposing,targetRanges',"
+        "assert(order.join()==='bubbles,cancelable,detail,sourceCapabilities,view,data,dataTransfer,inputType,isComposing,"
+        "targetRanges',"
         "'InputEventInit\\'s: '+order.join());"
         "var k=new KeyboardEvent('k',{key:'q',code:'KeyQ',location:3,repeat:true,isComposing:true,charCode:113,"
         "keyCode:81,which:81,shiftKey:true});"
@@ -363,7 +492,7 @@ static void dom_modern_cases(void)
         "i=new InputEvent('i',{data:'z',inputType:'insertText',targetRanges:[],dataTransfer:null});"
         "assert(i.data==='z'&&i.inputType==='insertText'&&Array.isArray(i.getTargetRanges())&&"
         "i.getTargetRanges()!==i.getTargetRanges(),'InputEventInit');"
-        "throws(()=>new InputEvent('i',{dataTransfer:{}}),'no DataTransfer');"
+        "throws(()=>new InputEvent('i',{dataTransfer:{}}),'a DataTransfer or null');"
         "throws(()=>new InputEvent('i',{targetRanges:[1]}),'no StaticRange');"
         "assert(new CompositionEvent('c').data===''&&new CompositionEvent('c',{data:'x'}).data==='x');"
         "var form=document.createElement('form'),btn=document.createElement('button');form.append(btn);"
@@ -407,10 +536,21 @@ static void dom_modern_cases(void)
         "form.addEventListener('submit',e=>{got.push(e);e.preventDefault()});"
         "btn.click();assert(got.length===2&&got[0]instanceof MouseEvent&&got[0].view===window&&got[0].detail===0&&"
         "!got[0].isTrusted,'click() is a MouseEvent');"
-        "assert(got[1]instanceof SubmitEvent&&got[1].submitter===btn&&!got[1].isTrusted,"
-        "'its submission\\'s submitter is the button');"
-        "form.requestSubmit();assert(got.length===3&&got[2].submitter===null,'requestSubmit() has none');"
-        "form.requestSubmit(btn);assert(got[3].submitter===btn,'requestSubmit(button)\\'s is the button');"
+        /* Chrome 159 (kit frames-f3/click, the c1c capture's T2 rows) */
+        "assert(got[0].pointerId===-1&&got[0].pointerType===''&&!got[0].isPrimary&&got[0].which===1,"
+        "'click()\\'s pointer: id -1, no type, not primary, which 1');"
+        /* Chrome 159 (kit frames-f3/click, chrome_c1_submit.txt): the
+         * submission's SubmitEvent is trusted whoever asked (its composed is
+         * read where shadow trees make it a member: test_dom_events.inc's
+         * ui-host-chrome.js). */
+        "assert(got[1]instanceof SubmitEvent&&got[1].submitter===btn&&got[1].isTrusted,"
+        "'its submission\\'s submitter is the button, trusted');"
+        "form.requestSubmit();assert(got.length===3&&got[2].submitter===null&&got[2].isTrusted,"
+        "'requestSubmit() has none, trusted');"
+        "form.requestSubmit(btn);assert(got[3].submitter===btn&&got[3].isTrusted,"
+        "'requestSubmit(button)\\'s is the button, trusted');"
+        "var resets=[];form.addEventListener('reset',e=>resets.push(e.isTrusted+' '+e.bubbles));"
+        "form.reset();assert(resets.join()==='true true','form.reset()\\'s reset is trusted: '+resets);"
         /* DOM § 2.9: a MouseEvent click a script dispatches activates its
          * target, or the nearest ancestor that has an activation behaviour. */
         "var sp=btn.appendChild(document.createElement('span'));got.length=0;"
@@ -425,8 +565,13 @@ static void dom_modern_cases(void)
         "var box=document.createElement('input');box.type='checkbox';form.append(box);var heard=[];"
         "box.addEventListener('click',e=>heard.push('click:'+box.checked));"
         "box.addEventListener('input',()=>heard.push('input'));box.addEventListener('change',()=>heard.push('change'));"
+        "var made=[];for(var t of ['input','change'])box.addEventListener(t,e=>made.push(e.type+' '+e.isTrusted));"
         "box.dispatchEvent(new MouseEvent('click'));"
         "assert(box.checked&&heard.join()==='click:true,input,change','pre-activation, then input and change: '+heard);"
+        /* Chrome 159 (kit frames-f3/click, the c1 capture's T6 rows): the
+         * events a script's click makes a checkbox fire are trusted (their
+         * composed: test_dom_events.inc's ui-host-chrome.js). */
+        "assert(made.join()==='input true,change true','its input and change are trusted: '+made);"
         "heard.length=0;box.addEventListener('click',e=>e.preventDefault(),{once:true});"
         "box.dispatchEvent(new MouseEvent('click',{cancelable:true}));"
         "assert(box.checked&&heard.join()==='click:false','a cancelled click puts the box back: '+heard);"
@@ -759,7 +904,7 @@ static void dom_modern_cases(void)
         "F.acceptCharset='utf-8';F.noValidate=true;"
         "assert(F.getAttribute('accept-charset')==='utf-8'&&F.hasAttribute('novalidate'),'set');"
         "F.rel='noopener nofollow';assert(F.relList.length===2&&F.relList.contains('noopener')&&"
-        "F.relList.supports('noopener')===false,'rel and relList');"
+        "F.relList.supports('noopener')&&F.relList.supports('opener')&&!F.relList.supports('nofollow'),'rel and relList');"
         /* elements: listed elements, an image button left out */
         "F.innerHTML='<input name=a><fieldset name=fs><output name=o>x</output></fieldset>"
         "<input type=image name=img><input type=radio name=r value=1><input type=radio name=r value=2>"
@@ -1113,7 +1258,8 @@ static void dom_modern_cases(void)
         "var n=navigator,N=Navigator.prototype;"
         "assert(n.appCodeName==='Mozilla'&&n.product==='Gecko'&&n.productSub==='20100101'&&n.vendor===''&&"
         "n.vendorSub===''&&n.onLine===true&&n.hardwareConcurrency===4&&n.maxTouchPoints===0&&"
-        "n.pdfViewerEnabled===false&&n.javaEnabled()===false,'the constants, yonder\\'s own agent in Gecko\\'s mode');"
+        "n.pdfViewerEnabled===false&&n.javaEnabled()===false&&n.webdriver===false,"
+        "'the constants, yonder\\'s own agent in Gecko\\'s mode');"
         "assert(n.language==='en-US'&&n.languages===n.languages&&n.languages.length===2&&"
         "n.languages[0]==='en-US'&&n.languages[1]==='en'&&Object.isFrozen(n.languages),"
         "'the locale and its language, one frozen list');"
@@ -1121,7 +1267,7 @@ static void dom_modern_cases(void)
         "throws(function(){structuredClone(n.mimeTypes)},'DataCloneError')&&"
         "structuredClone(n.languages).join()==='en-US,en','the lists are platform objects, languages an array');"
         "['appCodeName','product','vendor','language','languages','onLine','cookieEnabled','hardwareConcurrency',"
-        "'maxTouchPoints','pdfViewerEnabled','plugins','mimeTypes'].forEach(function(k){"
+        "'maxTouchPoints','pdfViewerEnabled','plugins','mimeTypes','webdriver'].forEach(function(k){"
         "var d=Object.getOwnPropertyDescriptor(N,k);assert(d&&d.get.name==='get '+k&&!d.set&&d.enumerable,k);"
         "assert(!own(n,k),k+' on the prototype');"
         "assert(throws(function(){d.get.call({})},'TypeError'),k+'\\'s brand')});"
@@ -1234,7 +1380,10 @@ static void dom_modern_cases(void)
         "assert(Object.getPrototypeOf(Node.prototype)===EventTarget.prototype&&Object.getPrototypeOf(Node)===EventTarget,'Node inherits EventTarget');"
         "assert(!Object.prototype.hasOwnProperty.call(Node.prototype,'addEventListener')&&"
         "typeof Node.prototype.addEventListener==='function','Node inherits the methods');"
-        "assert(Object.getPrototypeOf(window)===Window.prototype&&Object.getPrototypeOf(Window.prototype)===EventTarget.prototype,'the window chain');"
+        "assert(Object.getPrototypeOf(window)===Window.prototype&&"
+        "Object.prototype.toString.call(Object.getPrototypeOf(Window.prototype))==='[object WindowProperties]'&&"
+        "Object.getPrototypeOf(Object.getPrototypeOf(Window.prototype))===EventTarget.prototype,"
+        "'the window chain: WindowProperties between Window.prototype and EventTarget.prototype');"
         "assert(window instanceof Window&&window instanceof EventTarget&&Object.getPrototypeOf(Window)===EventTarget,'Window inherits EventTarget');"
         "assert(!Object.prototype.hasOwnProperty.call(window,'addEventListener')&&"
         "window.addEventListener===EventTarget.prototype.addEventListener,'the window inherits them');"
@@ -1399,7 +1548,8 @@ static void dom_modern_cases(void)
             "DB.setAttribute('href','rel/');assert(D.baseURI==='about:blank','one that will not resolve: its fallback');",
             "modern-on-base-uri");
     /* The page's style sheets (sheets.c): document.styleSheets, live, by
-     * libpage's rule; a sheet made once a node, and a node's `sheet`. */
+     * libpage's rule; a node's sheet kept until its element's sheet is made
+     * again (rules.c), and a node's `sheet`. */
     if (fixture_ready(&f))
         dom_script(&f, MODERN_ASSERT
             "assert(typeof StyleSheetList==='function'&&typeof StyleSheet==='function'&&"
@@ -1413,7 +1563,8 @@ static void dom_modern_cases(void)
             "var S=s.sheet;assert(S instanceof CSSStyleSheet&&S===s.sheet&&S.type==='text/css'&&S.href===null&&"
             "S.ownerNode===s&&S.title==='T'&&S.disabled===false&&S.parentStyleSheet===null&&S.ownerRule===null,"
             "'a style element\\'s sheet');"
-            "s.title='';assert(S.title===null,'an empty title is none');"
+            "s.title='';assert(s.sheet.title===null&&S.ownerNode===s&&s.sheet===S,"
+            "'an empty title is none, and a title set keeps the sheet');"
             "var k=document.createElement('link');k.rel='stylesheet';k.href='/x.css';document.head.appendChild(k);"
             "assert(L.length===n+2&&L[n+1]===k.sheet&&k.sheet.href==='https://example.test/x.css'&&"
             "k.sheet.title===null,'a linked sheet, its address resolved');"

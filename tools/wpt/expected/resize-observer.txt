@@ -5,6 +5,13 @@
 [required]
 [excluded]
 [passing]
+calculate-depth-for-node.html	"Calculate depth for node" algorithm with Shadow DOM
+change-layout-in-error.html	Changing layout in window error handler should not result in lifecyle loop when resize observer loop limit is reached.
+eventloop.html	ResizeObserver implemented
+eventloop.html	guard
+eventloop.html	test0: multiple notifications inside same event loop
+eventloop.html	test1: depths of shadow roots
+eventloop.html	test2: move target in dom while inside event loop
 fragments.html	Removing 2nd fragment
 fragments.html	Single fragment
 idlharness.window.html	Element includes ChildNode: member names are unique
@@ -22,6 +29,9 @@ idlharness.window.html	ResizeObserver interface: existence and properties of int
 idlharness.window.html	ResizeObserver interface: observer must inherit property "disconnect()" with the proper type
 idlharness.window.html	ResizeObserver interface: observer must inherit property "observe(Element, optional ResizeObserverOptions)" with the proper type
 idlharness.window.html	ResizeObserver interface: observer must inherit property "unobserve(Element)" with the proper type
+idlharness.window.html	ResizeObserver interface: operation disconnect()
+idlharness.window.html	ResizeObserver interface: operation observe(Element, optional ResizeObserverOptions)
+idlharness.window.html	ResizeObserver interface: operation unobserve(Element)
 idlharness.window.html	ResizeObserver must be primary interface of observer
 idlharness.window.html	ResizeObserverEntry creator
 idlharness.window.html	ResizeObserverEntry interface object length

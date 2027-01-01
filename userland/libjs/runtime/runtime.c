@@ -42,6 +42,12 @@ struct os64_js_realm {
     struct os64_js_module *modules;
     JSValue promise_then;
     bool retired; /* eligibility only; contexts and values stay retained */
+    /* Retired by its frame's removal (os64_js_realm_retire_removed): its
+     * callbacks keep running as promise jobs (job_eligible). Decided when
+     * the realm retires and never changed after. */
+    bool retired_by_removal;
+    /* A retired realm none of whose jobs runs again (os64_js_realm_close_jobs). */
+    bool jobs_closed;
     bool failed; /* irreversible executable containment; backing stays charged */
     bool staged, setup_complete;
     JSJobGroup setup_jobs; /* stable until engine teardown releases entries */
@@ -50,6 +56,13 @@ struct os64_js_realm {
     unsigned installing;
     int32_t output_handle;
     uint32_t console_depth;
+    /* Line mode (os64_js_install_output_lines): `line` gathers what the
+     * output writes until a line ends, starting with the prefix, so each
+     * line reaches the handle in one write. NULL in the plain mode, which
+     * writes each piece as it comes. A host allocation, freed by destroy. */
+    char *line;
+    size_t line_used, line_prefix;
+    bool line_continues;
 };
 
 typedef struct SetupCall {
@@ -96,6 +109,13 @@ struct JSOwnerRuntimeScope {
     os64_js_realm_t *realm;
     JSOwnerLoan loan;
 };
+typedef struct {
+    uint8_t *byte;
+    void (*phase)(bool finishing);
+    uint64_t overflows;
+    os64_js_task_metrics_t *metrics;
+    uint8_t saved[LEDGER_DEPTH + 1];
+} ExecutionMarker;
 struct os64_js_runtime {
     JSRuntime *engine;
     JSPortAllocator allocator;
@@ -116,6 +136,9 @@ struct os64_js_runtime {
     size_t rejection_capacity, rejection_count, rejection_used;
     int64_t deadline, host_error;
     uint64_t jobs, discarded_jobs;
+    /* Where the evaluation under way leaves its completion value when it
+     * is a string (os64_js_realm_run_string); NULL for every other run. */
+    os64_js_string_result_t *string_result;
     os64_js_status_t failure;
     os64_js_limit_t failed_limit;
     os64_js_failure_record_t failure_record;
@@ -138,10 +161,10 @@ struct os64_js_runtime {
     /* The ledger (os64_js_ledger_*), NULL while off; samples every
      * ledger_period ticks once ledger_profile, the last at ledger_sampled. */
     ledger_t *ledger;
-    bool ledger_profile;
+    bool ledger_profile, ledger_entered;
+    unsigned observer_depth;
     uint64_t ledger_period, ledger_sampled, ledger_since;
-    /* This activation opened the ledger's ENGINE frame (ledger_activate). */
-    bool ledger_entered;
+    ExecutionMarker *marker;
 };
 
 uint64_t js_owner_runtime_incarnation(const os64_js_runtime_t *runtime)
@@ -254,6 +277,22 @@ static JSOwnerStatus owner_ticket_realm(const os64_js_runtime_t *runtime, JSOwne
     if (!binding || !binding->assigned || binding->realm_index >= runtime->realm_count) return JS_OWNER_STALE;
     *out = (os64_js_realm_t *)&runtime->realms[binding->realm_index];
     return JS_OWNER_OK;
+}
+
+/* What the engine still counted given out once it had freed everything
+ * (patch 0068's report), after a teardown whose leak report is clean. The
+ * suites build with OS64_JS_TEARDOWN_CHECK and stop on a remainder: a
+ * count gone wrong, or, where blocks are not tracked, a value or string
+ * the embedder never freed. A shipped program carries on, since those
+ * bytes are not worth a crash at a page's close. */
+static void teardown_checked(const JSPortAllocator *allocator)
+{
+#ifdef OS64_JS_TEARDOWN_CHECK
+    if (allocator->engine_left_at_teardown != 0)
+        jsport_fatal("engine blocks still counted at runtime teardown", __FILE__, __LINE__);
+#else
+    (void)allocator;
+#endif
 }
 
 static os64_js_realm_t *primary(os64_js_runtime_t *runtime)
@@ -465,12 +504,10 @@ static bool observe(os64_js_runtime_t *runtime)
     return runtime->failure != OS64_JS_OK;
 }
 
-/* ── The ledger's doors (os64_js_ledger_*, js_engine.h) ─────────────────
- * The engine's hooks (patch 0045) and the runtime's own frames (its
- * activation, its compiles) each push a frame on the clock below and pop it
- * when the work ends. The engine keeps the hooks it opened a bracket with
- * until the bracket closes, so a hook finds the ledger gone if it was
- * disabled inside one, and does nothing. */
+/* The engine's hooks (patch 0045) and runtime activation serve the
+ * execution marker and the ledger independently. The ledger also times
+ * compiles. A marker alone needs no clock. The engine closes each bracket
+ * with the hooks that opened it, even if the ledger was disabled inside. */
 JS_PUBLIC uint64_t os64_js_ledger_now(void)
 {
     uint32_t lo, hi;
@@ -478,9 +515,50 @@ JS_PUBLIC uint64_t os64_js_ledger_now(void)
     return ((uint64_t)hi << 32) | lo;
 }
 
+/* A host task can alternate listeners and checkpoints. Report the
+ * admitted boundary each time so the next listener resumes callback time. */
+static void marker_phase(os64_js_runtime_t *runtime, bool finishing)
+{
+    if (runtime->marker != NULL && runtime->marker->phase != NULL)
+        runtime->marker->phase(finishing);
+}
+
+static inline os64_js_task_metrics_t *dispatch_metrics(os64_js_runtime_t *runtime)
+{
+    os64_js_task_metrics_t *m = runtime->marker ? runtime->marker->metrics : NULL;
+    return m && m->active ? m : NULL;
+}
+
+/* Track shared hook nesting even with just the ledger attached. A raw
+ * JS_Call can open brackets outside a runtime activation. Do not attach
+ * either observer partway through one. The extra saved byte restores the
+ * enclosing category after the entire overflow region unwinds. */
+static void marker_push(os64_js_runtime_t *runtime, uint8_t category)
+{
+    unsigned at = runtime->observer_depth++;
+    ExecutionMarker *marker = runtime->marker;
+    if (marker == NULL) return;
+    if (at >= LEDGER_DEPTH) {
+        marker->overflows++;
+        if (at > LEDGER_DEPTH) return;
+        category = OS64_JS_MARK_UNKNOWN;
+    }
+    marker->saved[at] = __atomic_load_n(marker->byte, __ATOMIC_RELAXED);
+    __atomic_store_n(marker->byte, category, __ATOMIC_RELAXED);
+}
+
+static void marker_pop(os64_js_runtime_t *runtime)
+{
+    unsigned at = --runtime->observer_depth;
+    ExecutionMarker *marker = runtime->marker;
+    if (marker != NULL && at <= LEDGER_DEPTH)
+        __atomic_store_n(marker->byte, marker->saved[at], __ATOMIC_RELAXED);
+}
+
 static void ledger_native_enter(void *opaque, JSCFunctionData *function, int magic)
 {
     os64_js_runtime_t *runtime = opaque;
+    marker_push(runtime, OS64_JS_MARK_NATIVE);
     if (runtime->ledger != NULL)
         ledger_push(runtime->ledger, LEDGER_NATIVE, os64_js_ledger_now(), (const void *)function, magic);
 }
@@ -488,6 +566,7 @@ static void ledger_native_enter(void *opaque, JSCFunctionData *function, int mag
 static void ledger_script_enter(void *opaque)
 {
     os64_js_runtime_t *runtime = opaque;
+    marker_push(runtime, OS64_JS_MARK_ENGINE);
     if (runtime->ledger != NULL)
         ledger_push(runtime->ledger, LEDGER_ENGINE, os64_js_ledger_now(), NULL, 0);
 }
@@ -495,6 +574,7 @@ static void ledger_script_enter(void *opaque)
 static void ledger_collector_enter(void *opaque)
 {
     os64_js_runtime_t *runtime = opaque;
+    marker_push(runtime, OS64_JS_MARK_GC);
     if (runtime->ledger != NULL)
         ledger_push(runtime->ledger, LEDGER_COLLECTOR, os64_js_ledger_now(), NULL, 0);
 }
@@ -502,6 +582,7 @@ static void ledger_collector_enter(void *opaque)
 static void ledger_leave(void *opaque)
 {
     os64_js_runtime_t *runtime = opaque;
+    marker_pop(runtime);
     if (runtime->ledger != NULL)
         ledger_pop(runtime->ledger, os64_js_ledger_now());
 }
@@ -531,6 +612,7 @@ static void ledger_end(os64_js_runtime_t *runtime)
  * (os64_js_ledger_enable); one disabled during a call has nothing to close. */
 static void ledger_activate(os64_js_runtime_t *runtime)
 {
+    if (runtime->marker != NULL) marker_push(runtime, OS64_JS_MARK_ENGINE);
     if (runtime->ledger != NULL && !runtime->ledger_entered) {
         ledger_push(runtime->ledger, LEDGER_ENGINE, os64_js_ledger_now(), NULL, 0);
         runtime->ledger_entered = true;
@@ -539,6 +621,7 @@ static void ledger_activate(os64_js_runtime_t *runtime)
 
 static void ledger_deactivate(os64_js_runtime_t *runtime)
 {
+    if (runtime->marker != NULL) marker_pop(runtime);
     if (runtime->ledger_entered && runtime->ledger != NULL)
         ledger_pop(runtime->ledger, os64_js_ledger_now());
     runtime->ledger_entered = false;
@@ -566,12 +649,39 @@ static void ledger_profile_sample(os64_js_runtime_t *runtime)
     runtime->ledger_sampled = now;
     JSFrameLocation at, caller;
     ledger_place_t here = {0}, from = {0};
-    if (!JS_GetFrameLocation(runtime->realms[0].context, 0, &at))
+    os64_js_task_metrics_t *m = dispatch_metrics(runtime);
+    if (m) {
+        m->polls++;
+        if (m->in_job) m->job_polls++;
+    }
+    if (!JS_GetFrameLocation(runtime->realms[0].context, 0, &at)) {
+        if (m) m->other++;
         return;
+    }
     ledger_place_of(&at, &here);
     if (JS_GetFrameLocation(runtime->realms[0].context, 1, &caller))
         ledger_place_of(&caller, &from);
-    ledger_sample(runtime->ledger, now, &here, &from);
+    ledger_sample_t *row = ledger_sample(runtime->ledger, now, &here, &from);
+    if (!m) return;
+    // Classify ENGINE polls by the profiler's existing frame identity.
+    // A C frame can also be an unmarked host operation.
+    ledger_t *l = runtime->ledger;
+    if (!l->depth || l->depth > LEDGER_DEPTH || l->stack[l->depth - 1].kind != LEDGER_ENGINE) {
+        m->other++;
+    } else if (!here.function) {
+        m->c_frame++;
+    } else {
+        m->bytecode++;
+        if (!row || !m->serial) {
+            m->missed++;
+            return;
+        }
+        if (row->dispatch != m->serial) {
+            row->dispatch = m->serial;
+            row->hits = 0;
+        }
+        if (++row->hits > m->hottest_pair) m->hottest_pair = row->hits;
+    }
 }
 
 static int interrupt(JSRuntime *engine, void *opaque)
@@ -661,6 +771,7 @@ static JSModuleDef *module_load(JSContext *context, const char *name, void *opaq
 static void module_free(os64_js_runtime_t *runtime, struct os64_js_module *module);
 static void caught(os64_js_runtime_t *runtime, JSContext *context, JSValueConst error);
 static void discard_exception(JSContext *context);
+static int error_fields(JSContext *context, JSValueConst error, JSValue fields[3]);
 static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueConst value,
                                  os64_js_outcome_t *out);
 
@@ -878,39 +989,211 @@ static void discard_exception(JSContext *context)
     JS_FreeValue(context, secondary);
 }
 
-/* Conversion and property access can execute script. Keep the original turn
- * armed and the public entry guard held while extracting diagnostics. */
+/* Appends a frame's line at *at: each of `parts` (NULL ends them), then
+ * the newline that ends it; false once one did not fit, leaving what did.
+ * A byte of a part below 0x20, and 0x7F, is written as '?': a function's
+ * name is the page's to write, and a line break in one would make a frame
+ * two lines, the first of them in any place it liked. */
+static bool stack_put(char *out, size_t cap, size_t *at, const char *const *parts)
+{
+    for (; *parts != NULL; parts++)
+        for (const char *p = *parts; *p != 0; p++) {
+            if (*at + 1 >= cap) return false;
+            unsigned char c = (unsigned char)*p;
+            out[(*at)++] = c < 0x20 || c == 0x7F ? '?' : (char)c;
+            out[*at] = 0;
+        }
+    if (*at + 1 >= cap) return false;
+    out[(*at)++] = '\n';
+    out[*at] = 0;
+    return true;
+}
+
+JS_PUBLIC bool os64_js_error_stack(JSContext *context, JSValue error, char *out, size_t cap, bool *truncated)
+{
+    if (truncated != NULL) *truncated = false;
+    if (out == NULL || cap == 0) return false;
+    out[0] = 0;
+    int count = context != NULL ? JS_GetErrorFrames(context, error, 0, NULL, 0) : -1;
+    if (count < 0) return false;
+    size_t at = 0;
+    bool whole = true;
+    for (int i = 0; i < count && whole; i++) {
+        JSErrorFrame frame;
+        JS_GetErrorFrames(context, error, i, &frame, 1);
+        const char *file = frame.file != JS_ATOM_NULL ? JS_AtomToCString(context, frame.file) : NULL;
+        const char *name = JS_IsString(frame.name) ? JS_ToCString(context, frame.name) : NULL;
+        if ((frame.file != JS_ATOM_NULL && file == NULL) || (JS_IsString(frame.name) && name == NULL)) {
+            discard_exception(context);
+            whole = false;
+        }
+        char place[32] = "";
+        if (frame.line != 0)
+            os64_snprintf(place, sizeof(place), ":%d:%d", frame.line, frame.column);
+        const char *shown = name != NULL && name[0] != 0 ? name : "<anonymous>";
+        /* A frame with a function and no script is "f (<anonymous>)", as
+         * V8 writes it, so that a name is never the last thing on a line,
+         * where a reader takes the place from. A host implementation's
+         * frame is written as a script's: the record is the host's, and
+         * keeps the place a page's `stack` does not show. */
+        if (whole && frame.kind == JS_ERROR_FRAME_COMPILE)
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", file, place, NULL});
+        else if (whole && frame.kind == JS_ERROR_FRAME_NATIVE)
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, " (native)", NULL});
+        else if (whole)
+            whole = stack_put(out, cap, &at, (const char *const[]){"    at ", shown, " (",
+                                                                   file != NULL ? file : "<anonymous>", place, ")", NULL});
+        if (file != NULL) JS_FreeCString(context, file);
+        if (name != NULL) JS_FreeCString(context, name);
+    }
+    if (truncated != NULL) *truncated = !whole;
+    return true;
+}
+
+JS_PUBLIC int os64_js_error_field(JSContext *context, JSValueConst value, const char *key, JSValue *out)
+{
+    *out = JS_UNDEFINED;
+    if (!JS_IsObject(value)) return 0;
+    JSAtom atom = JS_NewAtom(context, key);
+    if (atom == JS_ATOM_NULL) return -1;
+    int status = 0;
+    JSValue at = JS_DupValue(context, value);
+    while (JS_IsObject(at) && JS_GetValueKind(context, at) != JS_VALUE_KIND_PROXY) {
+        JSPropertyDescriptor desc;
+        int has = JS_GetOwnProperty(context, &desc, at, atom);
+        if (has < 0) {
+            status = -1;
+            break;
+        }
+        if (has > 0) {
+            if (!(desc.flags & JS_PROP_GETSET) && JS_IsString(desc.value)) *out = desc.value;
+            else JS_FreeValue(context, desc.value);
+            JS_FreeValue(context, desc.getter);
+            JS_FreeValue(context, desc.setter);
+            break;
+        }
+        JSValue next = JS_GetPrototype(context, at);
+        JS_FreeValue(context, at);
+        at = next;
+        if (JS_IsException(at)) {
+            at = JS_UNDEFINED;
+            status = -1;
+        }
+    }
+    JS_FreeValue(context, at);
+    JS_FreeAtom(context, atom);
+    return status;
+}
+
+typedef struct {
+    const char *text;
+    size_t length;
+} ErrorPiece;
+
+/* The pieces of an Error's head, from its name and message by length
+ * (either may be empty, neither NULL; a NUL inside is text):
+ * os64_js_error_head says how they are laid out. How many of pieces[] to
+ * write. */
+static int error_head_pieces(const char *name, size_t name_length, const char *message,
+                             size_t message_length, ErrorPiece pieces[3])
+{
+    if (name_length == 0 || message_length == 0) {
+        pieces[0] = name_length == 0 ? (ErrorPiece){message, message_length} : (ErrorPiece){name, name_length};
+        return 1;
+    }
+    pieces[0] = (ErrorPiece){name, name_length};
+    pieces[1] = (ErrorPiece){": ", 2};
+    pieces[2] = (ErrorPiece){message, message_length};
+    return 3;
+}
+
+JS_PUBLIC bool os64_js_error_head(JSContext *context, JSValueConst error, char *out, size_t cap, bool *truncated)
+{
+    if (truncated != NULL) *truncated = false;
+    if (out == NULL || cap == 0) return false;
+    out[0] = 0;
+    JSValue fields[3];
+    if (error_fields(context, error, fields) < 0) {
+        discard_exception(context);
+        return false;
+    }
+    size_t lengths[2] = {0, 0};
+    const char *name = JS_IsUndefined(fields[0]) ? "" : JS_ToCStringLen(context, &lengths[0], fields[0]);
+    const char *message = JS_IsUndefined(fields[1]) ? "" : JS_ToCStringLen(context, &lengths[1], fields[1]);
+    bool made = name != NULL && message != NULL;
+    if (!made) {
+        discard_exception(context);
+    } else {
+        ErrorPiece pieces[3];
+        int count = error_head_pieces(name, lengths[0], message, lengths[1], pieces);
+        size_t at = 0;
+        bool whole = true;
+        for (int i = 0; i < count; i++) {
+            size_t n = pieces[i].length < cap - 1 - at ? pieces[i].length : cap - 1 - at;
+            os64_memcpy(out + at, pieces[i].text, n);
+            at += n;
+            whole = whole && n == pieces[i].length;
+        }
+        out[at] = 0;
+        if (truncated != NULL) *truncated = !whole;
+    }
+    if (name != NULL && !JS_IsUndefined(fields[0])) JS_FreeCString(context, name);
+    if (message != NULL && !JS_IsUndefined(fields[1])) JS_FreeCString(context, message);
+    for (int i = 0; i < 3; i++) JS_FreeValue(context, fields[i]);
+    return made;
+}
+
+/* An Error's head as the uncaught report lays it out (os64_js_error_head):
+ * no getter, no trap. */
+static void diagnostic_error(JSContext *context, JSValueConst error, os64_js_outcome_t *out)
+{
+    char head[sizeof(out->message)];
+    bool cut = false;
+    if (!os64_js_error_head(context, error, head, sizeof(head), &cut)) return;
+    copy_text(out->message, sizeof(out->message), head);
+    out->diagnostic_truncated |= cut;
+}
+
+/* The uncaught report runs what other browsers run for it (CHROME_LIKE.md
+ * CL.40): nothing for an Error (its head, diagnostic_error) or a Proxy;
+ * ToString for anything else, a Symbol by String(), which runs nothing.
+ * Conversion can execute script, so keep the original turn armed and the
+ * public entry guard held while extracting diagnostics. */
 static void diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueConst value,
                        os64_js_outcome_t *out)
 {
     copy_text(out->message, sizeof(out->message), "JavaScript exception; diagnostic unavailable");
     if (observe(runtime)) return;
-    const char *text = JS_ToCString(context, value);
-    if (text != NULL) {
-        out->diagnostic_truncated |= copy_text(out->message, sizeof(out->message), text);
-        JS_FreeCString(context, text);
+    JSValueKind kind = JS_GetValueKind(context, value);
+    if (kind == JS_VALUE_KIND_ERROR) {
+        diagnostic_error(context, value, out);
+    } else if (kind == JS_VALUE_KIND_PROXY) {
+        copy_text(out->message, sizeof(out->message), "[object Proxy]");
     } else {
-        discard_exception(context);
-    }
-    if (!JS_IsObject(value) || observe(runtime)) return;
-    JSValue stack = JS_GetPropertyStr(context, value, "stack");
-    if (JS_IsException(stack)) {
-        discard_exception(context);
-    } else if (JS_IsString(stack)) {
-        text = JS_ToCString(context, stack);
+        JSValue string = JS_IsSymbol(value) ? JS_StringFunction(context, value) : JS_ToString(context, value);
+        const char *text = JS_IsException(string) ? NULL : JS_ToCString(context, string);
+        JS_FreeValue(context, string);
         if (text != NULL) {
-            out->diagnostic_truncated |= copy_text(out->stack_trace, sizeof(out->stack_trace), text);
+            out->diagnostic_truncated |= copy_text(out->message, sizeof(out->message), text);
             JS_FreeCString(context, text);
         } else {
             discard_exception(context);
         }
     }
-    JS_FreeValue(context, stack);
+    if (!JS_IsObject(value) || observe(runtime)) return;
+    /* The frames are the engine's capture, which no script can change, and
+     * only those: a host reads a place from this text, and a `stack` is
+     * the page's to write, so a value holding no capture leaves it empty. */
+    bool cut = false;
+    if (os64_js_error_stack(context, value, out->stack_trace, sizeof(out->stack_trace), &cut))
+        out->diagnostic_truncated |= cut;
 }
 
 /* A checkpoint must not create more jobs by calling a rejection reason's
- * toString. Read string data on a real Error, or render a primitive; other
- * objects keep the fixed fallback. Error proxies do not pass JS_IsError. */
+ * toString. Read string data on a real Error (its own `message`, and its
+ * frames from the engine's capture, os64_js_error_stack, never its
+ * `stack`, as diagnostic says), or render a primitive; other objects keep
+ * the fixed fallback. Error proxies do not pass JS_IsError. */
 static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context, JSValueConst value,
                                  os64_js_outcome_t *out)
 {
@@ -920,12 +1203,10 @@ static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context,
         return;
     }
     if (!JS_IsError(context, value) || observe(runtime)) return;
-    const char *names[] = {"message", "stack"};
-    char *fields[] = {out->message, out->stack_trace};
-    const size_t sizes[] = {sizeof(out->message), sizeof(out->stack_trace)};
-    for (size_t i = 0; i < 2 && !observe(runtime); i++) {
-        JSAtom name = JS_NewAtom(context, names[i]);
-        if (name == JS_ATOM_NULL) { discard_exception(context); break; }
+    JSAtom name = JS_NewAtom(context, "message");
+    if (name == JS_ATOM_NULL) {
+        discard_exception(context);
+    } else {
         JSPropertyDescriptor descriptor = {0};
         int present = JS_GetOwnProperty(context, &descriptor, value, name);
         JS_FreeAtom(context, name);
@@ -934,7 +1215,7 @@ static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context,
             if (JS_IsString(descriptor.value)) {
                 const char *text = JS_ToCString(context, descriptor.value);
                 if (text != NULL) {
-                    out->diagnostic_truncated |= copy_text(fields[i], sizes[i], text);
+                    out->diagnostic_truncated |= copy_text(out->message, sizeof(out->message), text);
                     JS_FreeCString(context, text);
                 } else discard_exception(context);
             }
@@ -943,6 +1224,9 @@ static void rejection_diagnostic(os64_js_runtime_t *runtime, JSContext *context,
             JS_FreeValue(context, descriptor.setter);
         }
     }
+    bool cut = false;
+    if (!observe(runtime) && os64_js_error_stack(context, value, out->stack_trace, sizeof(out->stack_trace), &cut))
+        out->diagnostic_truncated |= cut;
 }
 
 static os64_js_status_t enter(os64_js_runtime_t *runtime, os64_js_outcome_t *out)
@@ -986,26 +1270,99 @@ static void sticky(os64_js_runtime_t *runtime, os64_js_outcome_t *out)
     out->host_error = runtime->host_error;
 }
 
-static bool job_context_eligible(os64_js_runtime_t *runtime, JSContext *context)
+/* Which retired realms a job may name and still run. `retired` is any
+ * retirement; `removed` is a realm os64_js_realm_retire_removed retired
+ * (its frame was removed, not navigated away from). A failed realm, a
+ * staged one outside its own setup, and a retired realm whose jobs were
+ * closed (os64_js_realm_close_jobs: the page that kept it is going) never
+ * run anything.
+ *
+ *   job                          realm named    runs when retired?  Chrome 159 (kit chrome_f36_nav.txt)
+ *   promise job                  incumbent      yes, either kind    old code's .then(pageCb): 1 removed, 1 navigated
+ *   promise job                  owner, entry   only removed        old async after await: 1 removed, 0 navigated;
+ *                                                                   page .then(oldFn): 1 removed, 0 navigated
+ *   finalization cleanup job     any            no
+ *   finalization task            any            no
+ *   host job (no callback        owner,         no                  old code's queueMicrotask: 0 navigated
+ *     settings)                  activity                           (a removed frame's: DEBTS.md)
+ *   Web IDL callback             entry,         no                  old code's setTimeout: 0
+ *     (settings_call_admits)     incumbent
+ *
+ * A promise job here is one with callback settings, which it has once the
+ * host has called os64_js_enable_promise_settings; before that it is judged
+ * as a host job. A neutral reaction (os64_js_enable_neutral_promise_settings,
+ * the browser jobs) names no entry or incumbent, so its owner decides.
+ * A promise job (a reaction, a dynamic import) is queued with no activity;
+ * a FinalizationRegistry's cleanup job carries its registry's realm as
+ * activity, which is how job_eligible tells them apart. A promise job's
+ * owner is its handler's realm and its entry the realm the handler runs
+ * in, so a removed frame's `await` resumes and a page reaction whose
+ * handler is the removed frame's function runs, while after a navigation
+ * neither does. Whoever registered the reaction (the incumbent) does not
+ * stop it in either case. What a job then does is still each act's own
+ * gate: a retired realm acts on nothing. A retired realm's jobs are bound
+ * as a live realm's are: they count against the turn's jobs_per_turn, and
+ * a job's code against the time budget. */
+static bool job_context_eligible(os64_js_runtime_t *runtime, JSContext *context, bool removed_runs,
+                                 bool retired_runs)
 {
     if (context == NULL) return true;
     os64_js_realm_t *realm = realm_for_context(runtime, context);
     if (realm == NULL) jsport_fatal("job owner membership", __FILE__, __LINE__);
-    return !realm->failed && !realm->retired && (!realm->staged || runtime->setup_realm == realm);
+    bool retired_ok = !realm->retired || retired_runs || (removed_runs && realm->retired_by_removal);
+    return !realm->failed && !realm->jobs_closed && retired_ok && (!realm->staged || runtime->setup_realm == realm);
 }
 
 static bool job_eligible(os64_js_runtime_t *runtime, const JSJobInfo *info, JSJobGroup *group, bool task)
 {
     if (realm_for_context(runtime, info->context) == NULL)
         jsport_fatal("job execution context membership", __FILE__, __LINE__);
-    bool owner = job_context_eligible(runtime, info->owner);
-    bool activity = job_context_eligible(runtime, info->activity);
     JSContext *entry, *incumbent;
-    if ((task ? JS_PeekFinalizationTaskSettings : JS_PeekJobCallbackSettings)
-            (runtime->engine, group, &entry, &incumbent, NULL))
-        return owner && activity && job_context_eligible(runtime, entry) &&
-               job_context_eligible(runtime, incumbent);
-    return owner && activity;
+    if (task) {
+        bool owner = job_context_eligible(runtime, info->owner, false, false);
+        bool activity = job_context_eligible(runtime, info->activity, false, false);
+        if (JS_PeekFinalizationTaskSettings(runtime->engine, group, &entry, &incumbent, NULL))
+            return owner && activity && job_context_eligible(runtime, entry, false, false) &&
+                   job_context_eligible(runtime, incumbent, false, false);
+        return owner && activity;
+    }
+    if (JS_PeekJobCallbackSettings(runtime->engine, group, &entry, &incumbent, NULL)) {
+        bool promise = info->activity == NULL;
+        return job_context_eligible(runtime, info->owner, promise, false) &&
+               job_context_eligible(runtime, info->activity, false, false) &&
+               job_context_eligible(runtime, entry, promise, false) &&
+               job_context_eligible(runtime, incumbent, promise, promise);
+    }
+    return job_context_eligible(runtime, info->owner, false, false) &&
+           job_context_eligible(runtime, info->activity, false, false);
+}
+
+// Keep timing state out of the ordinary job path. Grouped setup jobs and
+// finalization tasks have separate lifetimes. A nested drain sharing this
+// dispatch counts its own jobs, with time included in the enclosing job.
+static __attribute__((noinline)) int marked_job(os64_js_runtime_t *runtime)
+{
+    os64_js_task_metrics_t *m = dispatch_metrics(runtime);
+    if (!m) return JS_ExecuteJobGroup(runtime->engine, NULL, NULL);
+    uint64_t index = ++m->jobs;
+    if (m->in_job) return JS_ExecuteJobGroup(runtime->engine, NULL, NULL);
+
+    m->in_job = true;
+    uint64_t start = os64_js_ledger_now();
+    int result = JS_ExecuteJobGroup(runtime->engine, NULL, NULL);
+    uint64_t end = os64_js_ledger_now();
+    m->in_job = false;
+    if (end < start || end - start > UINT64_MAX - m->job_ticks) {
+        m->clock_invalid = true;
+    } else {
+        uint64_t elapsed = end - start;
+        m->job_ticks += elapsed;
+        if (!m->longest_index || elapsed > m->longest_ticks) {
+            m->longest_ticks = elapsed;
+            m->longest_index = index;
+        }
+    }
+    return result;
 }
 
 /* One visit: 2 discarded, 1 executed, -1 exception, 0 empty/limited.
@@ -1015,6 +1372,8 @@ static int step_job(os64_js_runtime_t *runtime, JSJobGroup *group, bool task, JS
     JSJobInfo info;
     if (!(task ? JS_PeekFinalizationTask : JS_PeekJobGroup)(runtime->engine, group, &info)) return 0;
     if (!job_eligible(runtime, &info, group, task)) {
+        os64_js_task_metrics_t *m = !task && !group ? dispatch_metrics(runtime) : NULL;
+        if (m) m->discarded++;
         (task ? JS_DiscardFinalizationTask : JS_DiscardJobGroup)(runtime->engine, group);
         runtime->discarded_jobs++;
         return 2;
@@ -1036,7 +1395,11 @@ static int step_job(os64_js_runtime_t *runtime, JSJobGroup *group, bool task, JS
     /* Admit queries under the existing job guard. Prepared neutral reactions
      * have no entry; their invoked code can still supply current/incumbent. */
     if (prepared) runtime->settings_calls = &settings;
-    int result = (task ? JS_ExecuteFinalizationTask : JS_ExecuteJobGroup)(runtime->engine, group, NULL);
+    int result;
+    if (!task && !group && runtime->marker)
+        result = marked_job(runtime);
+    else
+        result = (task ? JS_ExecuteFinalizationTask : JS_ExecuteJobGroup)(runtime->engine, group, NULL);
     if (prepared) runtime->settings_calls = settings.previous;
     if (runtime->failure_records_enabled) runtime->failure_job = previous;
     *context = report ? report : info.owner != NULL ? info.owner : info.context;
@@ -1317,6 +1680,7 @@ static os64_js_status_t create_with_teardown(const os64_js_config_t *config,
             ? &jsport_tracked_malloc_functions : &jsport_malloc_functions, &runtime->allocator);
     if (runtime->engine != NULL) {
         JS_SetMemoryLimit(runtime->engine, runtime->allocator.allocation_limit);
+        JS_SetMallocUsedAtTeardown(runtime->engine, &runtime->allocator.engine_left_at_teardown);
         JS_SetMaxStackSize(runtime->engine, limits->stack_bytes);
         JS_SetRuntimeOpaque(runtime->engine, runtime);
         JS_SetCollectorClock(runtime->engine, os64_js_ledger_now);
@@ -1329,7 +1693,10 @@ static os64_js_status_t create_with_teardown(const os64_js_config_t *config,
             JS_FreeValue(realm->context, realm->promise_then);
             JS_FreeContext(realm->context);
         }
-        if (runtime->engine != NULL) JS_FreeRuntime(runtime->engine);
+        if (runtime->engine != NULL) {
+            JS_FreeRuntime(runtime->engine);
+            teardown_checked(&runtime->allocator);
+        }
         /* Construction owns no caller handles; leftovers here are an invariant
          * failure, not the binding-leak exception selected for normal destroy. */
         if (runtime->allocator.blocks != NULL)
@@ -1628,6 +1995,34 @@ JS_PUBLIC os64_js_status_t os64_js_realm_retire(os64_js_realm_t *realm,
     return OS64_JS_OK;
 }
 
+JS_PUBLIC os64_js_status_t os64_js_realm_retire_removed(os64_js_realm_t *realm,
+                                                      const char *caller_abi,
+                                                      os64_js_outcome_t *outcome)
+{
+    /* The kind is decided by the retirement that happens: a realm already
+     * retired (a navigation left it) stays as it was. */
+    bool first = realm != NULL && !realm->retired;
+    os64_js_status_t result = os64_js_realm_retire(realm, caller_abi, outcome);
+    if (result == OS64_JS_OK && first) realm->retired_by_removal = true;
+    return result;
+}
+
+JS_PUBLIC os64_js_status_t os64_js_realm_close_jobs(os64_js_realm_t *realm, const char *caller_abi,
+                                                  os64_js_outcome_t *outcome)
+{
+    os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
+    if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
+    if (outcome_in_use(runtime, outcome)) return OS64_JS_BUSY;
+    os64_memset(outcome, 0, sizeof(*outcome));
+    if (runtime == NULL || caller_abi == NULL || !realm_member(runtime, realm))
+        return status(outcome, OS64_JS_BAD_ARGUMENT, "member realm and ABI are required");
+    if (os64_strcmp(caller_abi, OS64_JS_ABI_ID) != 0)
+        return status(outcome, OS64_JS_ABI_MISMATCH, "binding header ABI mismatch");
+    if (!realm->retired) return status(outcome, OS64_JS_ADMISSION_REFUSED, "realm is not retired");
+    realm->jobs_closed = true;
+    return OS64_JS_OK;
+}
+
 os64_js_status_t js_owner_runtime_retire(os64_js_runtime_t *runtime, const char *caller_abi,
     JSOwnerTicket ticket, os64_js_outcome_t *outcome)
 {
@@ -1672,13 +2067,18 @@ static os64_js_status_t settings_open(os64_js_runtime_t *runtime, const char **w
     }
     return OS64_JS_OK;
 }
-static os64_js_status_t settings_admits(os64_js_runtime_t *runtime, os64_js_realm_t *realm, const char **why)
+/* Whether `realm` may answer for a role. `origin` asks only whose code is
+ * running (os64_js_query_origin_realm): a retired realm still answers that,
+ * since its functions still run; a failed one does not. Every other caller
+ * asks whether the realm may act, which a retired realm may not. */
+static os64_js_status_t settings_admits_as(os64_js_runtime_t *runtime, os64_js_realm_t *realm, bool origin,
+                                          const char **why)
 {
     if (realm == NULL || !realm_member(runtime, realm)) {
         *why = "settings realm is not a member";
         return OS64_JS_ADMISSION_REFUSED;
     }
-    if (realm->retired) {
+    if (realm->retired && (!origin || realm->failed)) {
         *why = "settings realm has retired";
         return realm->failed ? OS64_JS_REALM_FAILED : OS64_JS_REALM_RETIRED;
     }
@@ -1687,6 +2087,11 @@ static os64_js_status_t settings_admits(os64_js_runtime_t *runtime, os64_js_real
         return OS64_JS_REALM_INSTALLING;
     }
     return OS64_JS_OK;
+}
+
+static os64_js_status_t settings_admits(os64_js_runtime_t *runtime, os64_js_realm_t *realm, const char **why)
+{
+    return settings_admits_as(runtime, realm, false, why);
 }
 
 /* Querying attribution must not consume an exception or run the clock while
@@ -1744,7 +2149,7 @@ static os64_js_status_t settings_call_admits(os64_js_runtime_t *runtime, os64_js
 }
 
 /* The scope itself: publishes the call to settings queries, then runs body
- * under entry and incumbent. False when the engine's nesting limit refuses. */
+ * under entry and incumbent. False when the engine refuses the scope. */
 static bool settings_scope_run(os64_js_runtime_t *runtime, os64_js_realm_t *entry,
     os64_js_realm_t *incumbent, os64_js_outcome_t *outcome, os64_js_settings_body_t *body,
     void *opaque, JSValue *value)
@@ -1776,7 +2181,7 @@ JS_PUBLIC os64_js_status_t os64_js_realm_with_settings(os64_js_realm_t *entry,
         if (result != OS64_JS_OK) return result;
     }
     bool admitted = settings_scope_run(runtime, entry, incumbent, outcome, body, opaque, value);
-    if (!admitted) status(outcome, OS64_JS_ADMISSION_REFUSED, "settings scope nesting limit reached");
+    if (!admitted) status(outcome, OS64_JS_ADMISSION_REFUSED, "the engine refused the settings scope");
     else if (JS_IsException(*value)) outcome->status = OS64_JS_EXCEPTION;
     if (observe(runtime)) sticky(runtime, outcome);
     outcome->jobs_pending = JS_IsJobPending(runtime->engine);
@@ -1807,26 +2212,40 @@ JS_PUBLIC os64_js_status_t os64_js_enable_host_settings(os64_js_runtime_t *runti
     return OS64_JS_OK;
 }
 
-static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
-                                        os64_js_status_t *refused, const char **why);
+static os64_js_realm_t *settings_lookup_as(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
+                                           bool origin, os64_js_status_t *refused, const char **why);
 
-static int job_incumbent_capture(JSContext *context, JSContext **incumbent, void *opaque)
+/* The incumbent a job's registration records, or -1 when none may be. A
+ * promise reaction (`retired_ok`) may be registered by a retired realm's
+ * code: job_eligible's table runs it whichever way the realm retired. A
+ * FinalizationRegistry's registration may not. */
+static int job_incumbent_capture_as(os64_js_runtime_t *runtime, JSContext **incumbent, bool retired_ok)
 {
-    (void)context;
-    os64_js_runtime_t *runtime = opaque;
     *incumbent = NULL;
     /* Private interface installation is trusted bootstrap. It cannot expose
      * checked author settings; its transaction keeps the existing job policy. */
     if (runtime->setup_realm != NULL) return 0;
     /* os64_js_settings_realm's checks, without an outcome to zero: the
-     * engine asks once a Promise reaction. */
+     * engine asks once a registration. */
     const char *why;
     os64_js_status_t refused;
     if (settings_open(runtime, &why) != OS64_JS_OK) return -1;
-    os64_js_realm_t *realm = settings_lookup(runtime, OS64_JS_SETTINGS_INCUMBENT, &refused, &why);
+    os64_js_realm_t *realm = settings_lookup_as(runtime, OS64_JS_SETTINGS_INCUMBENT, retired_ok, &refused, &why);
     if (!realm) return -1;
     *incumbent = realm->context;
     return 0;
+}
+
+static int promise_incumbent_capture(JSContext *context, JSContext **incumbent, void *opaque)
+{
+    (void)context;
+    return job_incumbent_capture_as(opaque, incumbent, true);
+}
+
+static int job_incumbent_capture(JSContext *context, JSContext **incumbent, void *opaque)
+{
+    (void)context;
+    return job_incumbent_capture_as(opaque, incumbent, false);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_enable_promise_settings(os64_js_runtime_t *runtime,
@@ -1834,7 +2253,7 @@ JS_PUBLIC os64_js_status_t os64_js_enable_promise_settings(os64_js_runtime_t *ru
 {
     os64_js_status_t result = os64_js_enable_host_settings(runtime, caller_abi, outcome);
     if (result != OS64_JS_OK) return result;
-    JS_SetHostPromiseIncumbent(runtime->engine, job_incumbent_capture, runtime);
+    JS_SetHostPromiseIncumbent(runtime->engine, promise_incumbent_capture, runtime);
     return OS64_JS_OK;
 }
 
@@ -1922,7 +2341,7 @@ static JSValue host_settings_dispatch(os64_js_realm_t *entry, os64_js_realm_t *i
                                       scoped ? scoped_settings_body : settings_body, &call, &value);
     runtime->settings_calls = call.previous;
     if (!admitted)
-        return JS_ThrowInternalError(entry->context, "settings scope nesting limit reached");
+        return JS_ThrowInternalError(entry->context, "the engine refused the settings scope");
     return value;
 }
 
@@ -1958,9 +2377,9 @@ static bool settings_scope_active(const os64_js_runtime_t *runtime)
 
 /* The realm answering for a role, once settings_open has passed; NULL with
  * the refusal and its reason otherwise. Shared by the checked and the fast
- * forms. */
-static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
-                                        os64_js_status_t *refused, const char **why)
+ * forms. `origin` admits a retired realm (settings_admits_as). */
+static os64_js_realm_t *settings_lookup_as(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
+                                           bool origin, os64_js_status_t *refused, const char **why)
 {
     if (!settings_role_valid(role)) {
         *refused = OS64_JS_BAD_ARGUMENT;
@@ -1973,10 +2392,16 @@ static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_sett
         return NULL;
     }
     os64_js_realm_t *realm = realm_for_context(runtime, settings_context(runtime, role));
-    *refused = settings_admits(runtime, realm, why);
+    *refused = settings_admits_as(runtime, realm, origin, why);
     if (*refused != OS64_JS_OK) return NULL;
     owner_legacy_escape(runtime);
     return realm;
+}
+
+static os64_js_realm_t *settings_lookup(os64_js_runtime_t *runtime, os64_js_settings_role_t role,
+                                        os64_js_status_t *refused, const char **why)
+{
+    return settings_lookup_as(runtime, role, false, refused, why);
 }
 
 JS_PUBLIC os64_js_realm_t *os64_js_settings_realm(os64_js_runtime_t *runtime,
@@ -2145,7 +2570,7 @@ JS_PUBLIC os64_js_status_t os64_js_query_callback_with_settings(const os64_js_qu
                                        callback_settings_body, &invocation, value);
     os64_js_status_t result = !admitted ? OS64_JS_ADMISSION_REFUSED
         : JS_IsException(*value) ? OS64_JS_EXCEPTION : OS64_JS_OK;
-    if (!admitted) *why = "settings scope nesting limit reached";
+    if (!admitted) *why = "the engine refused the settings scope";
     if (observe_sticky(runtime)) {
         *why = "runtime has failed";
         result = runtime->failure;
@@ -2512,6 +2937,16 @@ JS_PUBLIC os64_js_realm_t *os64_js_query_settings_realm(const os64_js_query_t *q
     return settings_lookup(query->_runtime, role, &refused, &why);
 }
 
+JS_PUBLIC os64_js_realm_t *os64_js_query_origin_realm(const os64_js_query_t *query,
+    os64_js_settings_role_t role)
+{
+    if (!query_open(query)) return NULL;
+    const char *why;
+    os64_js_status_t refused;
+    if (settings_open(query->_runtime, &why) != OS64_JS_OK) return NULL;
+    return settings_lookup_as(query->_runtime, role, true, &refused, &why);
+}
+
 JS_PUBLIC os64_js_status_t os64_js_query_budget(const os64_js_query_t *query)
 {
     if (!query_open(query)) return OS64_JS_BAD_ARGUMENT;
@@ -2533,12 +2968,27 @@ JS_PUBLIC os64_js_status_t os64_js_query_callback_capture(const os64_js_query_t 
     return OS64_JS_OK;
 }
 
+/* A set slot is read without the lock: it is written once, by the release
+ * store below, so a thread that sees it non-zero sees the id whole, and
+ * the lock's word is shared by every thread that runs script only while a
+ * slot is first assigned (a binding calls this on nearly every host call).
+ * The engine allocates into a local, so the slot has that one writer. A
+ * caller that reads a slot directly is ordered after the store as long as
+ * the slot passed through this function on its own thread first, which is
+ * what a binding's installation does. */
 JS_PUBLIC JSClassID os64_js_class_id(JSClassID *slot)
 {
     if (slot == NULL) return 0;
+    JSClassID id = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (id != 0) return id;
     while (__atomic_exchange_n(&class_lock, 1, __ATOMIC_ACQUIRE))
         __asm__ volatile("pause");
-    JSClassID id = JS_NewClassID(slot);
+    id = __atomic_load_n(slot, __ATOMIC_RELAXED);
+    if (id == 0) {
+        JSClassID fresh = 0;
+        id = JS_NewClassID(&fresh);
+        __atomic_store_n(slot, id, __ATOMIC_RELEASE);
+    }
     __atomic_store_n(&class_lock, 0, __ATOMIC_RELEASE);
     return id;
 }
@@ -2755,6 +3205,44 @@ typedef struct {
     os64_js_bytecode_t *bytecode;
 } EvalBody;
 
+/* `value`, the evaluation's completion, into `out` as os64_js_string_result_t
+ * says. The engine's UTF-8 keeps a lone surrogate as its three bytes
+ * (ED A0..BF xx), which the replacement character's three bytes overwrite in
+ * place. A copy the engine's memory refuses leaves nothing half made, so its
+ * refusal is taken back off the allocator's sticky flags, as blob_keep's is. */
+static void string_take(os64_js_realm_t *realm, JSValueConst value, os64_js_string_result_t *out)
+{
+    if (!JS_IsString(value)) return;
+    os64_js_runtime_t *runtime = realm->runtime;
+    unsigned failures = runtime->allocator.failures;
+    size_t length = 0;
+    const char *text = JS_ToCStringLen(realm->context, &length, value);
+    if (text == NULL) {
+        discard_exception(realm->context);
+        runtime->allocator.failures = failures;
+        out->kind = OS64_JS_STRING_NO_MEMORY;
+        return;
+    }
+    char *copy = length <= out->cap ? os64_malloc(length + 1) : NULL;
+    if (copy == NULL) {
+        out->kind = length > out->cap ? OS64_JS_STRING_TOO_LONG : OS64_JS_STRING_NO_MEMORY;
+    } else {
+        os64_memcpy(copy, text, length);
+        copy[length] = '\0';
+        for (size_t i = 0; i + 2 < length; ++i)
+            if ((uint8_t)copy[i] == 0xED && ((uint8_t)copy[i + 1] & 0xE0) == 0xA0) {
+                copy[i] = (char)0xEF;
+                copy[i + 1] = (char)0xBF;
+                copy[i + 2] = (char)0xBD;
+                i += 2;
+            }
+        out->kind = OS64_JS_STRING_GIVEN;
+        out->text = copy;
+        out->length = length;
+    }
+    JS_FreeCString(realm->context, text);
+}
+
 static JSValue eval_body(JSContext *context, void *opaque)
 {
     EvalBody *call = opaque;
@@ -2785,6 +3273,8 @@ static JSValue eval_body(JSContext *context, void *opaque)
         ledger_end(realm->runtime);
         if (!JS_IsException(value)) value = JS_EvalFunction(context, value);
     }
+    if (realm->runtime->string_result != NULL && !JS_IsException(value))
+        string_take(realm, value, realm->runtime->string_result);
     return value;
 }
 
@@ -2825,7 +3315,9 @@ static os64_js_status_t execute_body(os64_js_realm_t *realm, const char *source_
         runtime->deadline = now + (int64_t)(runtime->limits.execution_ms * 1000);
         runtime->turn = true;
         runtime->turn_owner = realm;
+        marker_phase(runtime, false);
         invoke_body(realm, body, opaque, scoped, outcome);
+        marker_phase(runtime, true);
     }
     return OS64_JS_OK;
 }
@@ -2914,6 +3406,7 @@ JS_PUBLIC os64_js_status_t os64_js_drain_jobs(os64_js_runtime_t *runtime,
         return refuse(runtime, outcome, OS64_JS_BUSY, "a task is open; its checkpoints drain jobs");
     if (!runtime->turn && JS_IsJobPending(runtime->engine))
         jsport_fatal("jobs outside a runtime turn", __FILE__, __LINE__);
+    if (runtime->turn) marker_phase(runtime, true);
     uint64_t count = 0;
     while (JS_IsJobPending(runtime->engine) && count < slice_jobs && !observe(runtime)) {
         count++;
@@ -2952,6 +3445,42 @@ JS_PUBLIC os64_js_status_t os64_js_realm_run(os64_js_realm_t *realm,
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
     return complete_run(runtime, eval_text(realm, source, length, source_name, NULL, outcome), outcome);
+}
+
+JS_PUBLIC os64_js_status_t os64_js_realm_run_string(os64_js_realm_t *realm,
+                                     const void *source, size_t length,
+                                     const char *source_name,
+                                     os64_js_string_result_t *result,
+                                     os64_js_outcome_t *outcome)
+{
+    os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
+    if (result == NULL) {
+        os64_js_status_t entered = enter(runtime, outcome);
+        if (entered != OS64_JS_OK) return entered;
+        return refuse(runtime, outcome, OS64_JS_BAD_ARGUMENT, "a string result is required");
+    }
+    result->kind = OS64_JS_STRING_NONE;
+    result->text = NULL;
+    result->length = 0;
+    if (runtime == NULL)
+        return complete_run(runtime, eval_text(realm, source, length, source_name, NULL, outcome), outcome);
+    /* A run asked inside another's turn is refused BUSY before it
+     * evaluates; putting the field back leaves the outer run's result
+     * where its value lands. */
+    os64_js_string_result_t *saved = runtime->string_result;
+    runtime->string_result = result;
+    os64_js_status_t status = eval_text(realm, source, length, source_name, NULL, outcome);
+    runtime->string_result = saved;
+    status = complete_run(runtime, status, outcome);
+    /* A runtime that failed after the value was read, in this turn's end or
+     * its jobs, gives no string: a failed run leaves NONE. */
+    if (runtime->failure != OS64_JS_OK) {
+        os64_free(result->text);
+        result->kind = OS64_JS_STRING_NONE;
+        result->text = NULL;
+        result->length = 0;
+    }
+    return status;
 }
 
 os64_js_status_t js_owner_runtime_run(os64_js_runtime_t *runtime, const char *caller_abi,
@@ -3239,7 +3768,7 @@ static os64_js_status_t owner_with_settings(os64_js_runtime_t *runtime, const ch
             metadata->callback_invocations--;
         }
         runtime->settings_calls = call.previous;
-        if (!admitted) status(outcome, OS64_JS_ADMISSION_REFUSED, "settings scope nesting limit reached");
+        if (!admitted) status(outcome, OS64_JS_ADMISSION_REFUSED, "the engine refused the settings scope");
         if (observe(runtime)) sticky(runtime, outcome);
         outcome->jobs_pending = JS_IsJobPending(runtime->engine);
         outcome->jobs_executed = runtime->jobs;
@@ -3448,6 +3977,7 @@ static os64_js_status_t begin_task(os64_js_runtime_t *runtime, os64_js_realm_t *
     runtime->turn_owner = realm;
     runtime->task = true;
     realm->evaluated = true;
+    marker_phase(runtime, false);
     return OS64_JS_OK;
 }
 
@@ -3511,7 +4041,7 @@ static os64_js_status_t realm_call(os64_js_realm_t *realm, const char *caller_ab
     CallBody call = {entry ? entry->context : realm->context,
                      JS_DupValue(realm->context, function), this_value, argc, argv};
     JSContext *callback_context = JS_GetFunctionRealm(call.context, call.function);
-    if (callback_context != NULL && !job_context_eligible(runtime, callback_context)) {
+    if (callback_context != NULL && !job_context_eligible(runtime, callback_context, false, false)) {
         JS_FreeValue(realm->context, call.function);
         return refuse(runtime, outcome,
             realm_for_context(runtime, callback_context)->failed ? OS64_JS_REALM_FAILED : OS64_JS_REALM_RETIRED,
@@ -3519,6 +4049,7 @@ static os64_js_status_t realm_call(os64_js_realm_t *realm, const char *caller_ab
     }
     JSValue value = JS_EXCEPTION;
     if (callback_context != NULL) {
+        marker_phase(runtime, false);
         if (entry != NULL || runtime->host_settings_enabled)
             value = host_settings(entry ? entry : realm, incumbent, call_body, &call, outcome);
         else
@@ -3567,6 +4098,7 @@ JS_PUBLIC os64_js_status_t os64_js_callback_call(os64_js_realm_t *report,
  * with runnable jobs it could not run. */
 static void checkpoint(os64_js_runtime_t *runtime, os64_js_outcome_t *outcome)
 {
+    marker_phase(runtime, true);
     while (JS_IsJobPending(runtime->engine) && !observe(runtime)) {
         JSContext *context = NULL, *report = NULL;
         if (step_job_group(runtime, NULL, &context, &report) < 0) {
@@ -3736,6 +4268,16 @@ JS_PUBLIC size_t os64_js_heap_bytes(const os64_js_runtime_t *runtime)
     return runtime != NULL ? runtime->allocator.charged_bytes : 0;
 }
 
+JS_PUBLIC size_t os64_js_heap_used(const os64_js_runtime_t *runtime)
+{
+    return runtime != NULL && runtime->engine != NULL ? JS_GetMallocUsed(runtime->engine) : 0;
+}
+
+JS_PUBLIC size_t os64_js_heap_limit(const os64_js_runtime_t *runtime)
+{
+    return runtime != NULL ? runtime->allocator.allocation_limit : 0;
+}
+
 JS_PUBLIC void os64_js_collector(const os64_js_runtime_t *runtime, os64_js_collector_t *out)
 {
     os64_memset(out, 0, sizeof(*out));
@@ -3755,22 +4297,68 @@ _Static_assert((int)OS64_JS_LEDGER_ENGINE == (int)LEDGER_ENGINE && (int)OS64_JS_
                (int)OS64_JS_LEDGER_LAYOUT == (int)LEDGER_LAYOUT && (int)OS64_JS_LEDGER_KINDS == (int)LEDGER_KINDS,
                "os64_js_ledger_kind_t and ledger_kind_t disagree");
 
+JS_PUBLIC os64_js_status_t os64_js_marker_set(os64_js_runtime_t *runtime, uint8_t *marker,
+                                              void (*phase)(bool finishing))
+{
+    if (runtime == NULL || runtime->engine == NULL) return OS64_JS_BAD_ARGUMENT;
+    if (runtime->active || runtime->observer_depth != 0) return OS64_JS_BUSY;
+    if (marker == NULL) {
+        if (runtime->marker != NULL) {
+            if (runtime->ledger == NULL) JS_SetLedgerHooks(runtime->engine, NULL, NULL);
+            os64_free(runtime->marker);
+            runtime->marker = NULL;
+        }
+        return OS64_JS_OK;
+    }
+    if (runtime->marker == NULL) {
+        runtime->marker = os64_malloc(sizeof(*runtime->marker));
+        if (runtime->marker == NULL) return OS64_JS_HOST_FAILURE;
+        JS_SetLedgerHooks(runtime->engine, &ledger_hooks, runtime);
+    }
+    *runtime->marker = (ExecutionMarker){.byte = marker, .phase = phase};
+    return OS64_JS_OK;
+}
+
+JS_PUBLIC os64_js_status_t os64_js_marker_measure(os64_js_runtime_t *runtime, os64_js_task_metrics_t *metrics)
+{
+    if (runtime == NULL || runtime->marker == NULL) return OS64_JS_BAD_ARGUMENT;
+    if (runtime->active || runtime->observer_depth) return OS64_JS_BUSY;
+    runtime->marker->metrics = metrics;
+    return OS64_JS_OK;
+}
+
+JS_PUBLIC uint64_t os64_js_marker_overflows(const os64_js_runtime_t *runtime)
+{
+    return runtime != NULL && runtime->marker != NULL ? runtime->marker->overflows : 0;
+}
+
 JS_PUBLIC os64_js_status_t os64_js_ledger_enable(os64_js_runtime_t *runtime, unsigned flags, uint64_t sample_ticks)
 {
     if (runtime == NULL || runtime->engine == NULL || (flags & ~OS64_JS_LEDGER_PROFILE) != 0 ||
         ((flags & OS64_JS_LEDGER_PROFILE) && sample_ticks == 0))
         return OS64_JS_BAD_ARGUMENT;
-    if (runtime->ledger == NULL && runtime->active)
+    if (runtime->ledger == NULL && (runtime->active || runtime->observer_depth != 0))
         /* A ledger started inside a call would see the engine close brackets
          * it never saw open. */
         return OS64_JS_BUSY;
-    if (runtime->ledger == NULL) {
-        /* The host's own memory: the ledger measures the engine's heap, so
-         * it is not charged to it. */
-        runtime->ledger = os64_malloc(sizeof(*runtime->ledger));
-        if (runtime->ledger == NULL)
+    /* Allocate on the host before publishing hooks or changing an existing
+     * ledger. The interrupt handler can then sample without allocating. */
+    ledger_t *l = runtime->ledger;
+    if (!l) {
+        l = os64_malloc(sizeof(*l));
+        if (!l) return OS64_JS_HOST_FAILURE;
+        os64_memset(l, 0, sizeof(*l));
+    }
+    if ((flags & OS64_JS_LEDGER_PROFILE) && !l->profile) {
+        l->profile = os64_malloc(sizeof(*l->profile));
+        if (!l->profile) {
+            if (!runtime->ledger) os64_free(l);
             return OS64_JS_HOST_FAILURE;
-        os64_memset(runtime->ledger, 0, sizeof(*runtime->ledger));
+        }
+        ledger_profile_clear(l->profile);
+    }
+    if (!runtime->ledger) {
+        runtime->ledger = l;
         JS_SetLedgerHooks(runtime->engine, &ledger_hooks, runtime);
         runtime->ledger_since = os64_js_ledger_now();
     }
@@ -3784,8 +4372,9 @@ JS_PUBLIC void os64_js_ledger_disable(os64_js_runtime_t *runtime)
 {
     if (runtime == NULL || runtime->ledger == NULL)
         return;
-    if (runtime->engine != NULL)
+    if (runtime->engine != NULL && runtime->marker == NULL)
         JS_SetLedgerHooks(runtime->engine, NULL, NULL);
+    if (runtime->ledger->profile) os64_free(runtime->ledger->profile);
     os64_free(runtime->ledger);
     runtime->ledger = NULL;
     runtime->ledger_entered = false;
@@ -3863,18 +4452,14 @@ JS_PUBLIC bool os64_js_ledger_sample(const os64_js_runtime_t *runtime, size_t *c
 {
     if (runtime == NULL || runtime->ledger == NULL || cursor == NULL || out == NULL)
         return false;
-    for (; *cursor < LEDGER_SAMPLES; (*cursor)++) {
-        const ledger_sample_t *s = &runtime->ledger->profile[*cursor];
-        if (!s->used)
-            continue;
-        ledger_place_out(&s->at, &out->at);
-        ledger_place_out(&s->caller, &out->caller);
-        out->samples = s->samples;
-        out->ticks = s->ticks;
-        (*cursor)++;
-        return true;
-    }
-    return false;
+    const ledger_profile_t *p = runtime->ledger->profile;
+    if (!p || *cursor >= p->count) return false;
+    const ledger_sample_t *s = &p->rows[(*cursor)++];
+    ledger_place_out(&s->at, &out->at);
+    ledger_place_out(&s->caller, &out->caller);
+    out->samples = s->samples;
+    out->ticks = s->ticks;
+    return true;
 }
 
 JS_PUBLIC size_t os64_js_heap_headroom(const os64_js_runtime_t *runtime)
@@ -4072,10 +4657,11 @@ JS_PUBLIC bool os64_js_realm_take_rejection(os64_js_realm_t *realm, const char *
     return true;
 }
 
-static bool write_output(os64_js_realm_t *realm, const char *bytes, size_t size)
+static bool write_handle(os64_js_realm_t *realm, const char *bytes, size_t size)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
-    while (size != 0 && !realm->retired && !realm->staged && !observe(runtime)) {
+    /* output_ready's rule, held at each write too. */
+    while (size != 0 && !realm->failed && !realm->staged && !observe(runtime)) {
         int64_t n = os64_write(realm->output_handle, bytes, size);
         if (n <= 0 || (uint64_t)n > size) {
             latch(runtime, OS64_JS_HOST_FAILURE, OS64_JS_LIMIT_NONE, n < 0 ? n : 0);
@@ -4084,7 +4670,43 @@ static bool write_output(os64_js_realm_t *realm, const char *bytes, size_t size)
         bytes += (size_t)n;
         size -= (size_t)n;
     }
-    return !realm->retired && !realm->staged && !observe(runtime);
+    return !realm->failed && !realm->staged && !observe(runtime);
+}
+
+#define OUTPUT_LINE_CAP 1024u
+#define OUTPUT_PREFIX_MAX 64u
+
+/* What the line holds so far, written in one call; a line longer than the
+ * buffer goes in pieces, only the first carrying the prefix. */
+static bool line_flush(os64_js_realm_t *realm, bool ended)
+{
+    bool written = write_handle(realm, realm->line, realm->line_used);
+    realm->line_used = 0;
+    realm->line_continues = !ended;
+    return written;
+}
+
+/* The output: straight to the handle, or in line mode into the line until
+ * a line ends. The prefix is kept past the line's OUTPUT_LINE_CAP bytes and
+ * copied to the front of each line. */
+static bool write_output(os64_js_realm_t *realm, const char *bytes, size_t size)
+{
+    if (realm->line == NULL) return write_handle(realm, bytes, size);
+    while (size != 0) {
+        if (realm->line_used == 0 && !realm->line_continues) {
+            os64_memcpy(realm->line, realm->line + OUTPUT_LINE_CAP, realm->line_prefix);
+            realm->line_used = realm->line_prefix;
+        }
+        size_t room = OUTPUT_LINE_CAP - realm->line_used, n = 0;
+        while (n < size && n < room && bytes[n] != '\n') n++;
+        bool ended = n < size && n < room;
+        os64_memcpy(realm->line + realm->line_used, bytes, n + (ended ? 1 : 0));
+        realm->line_used += n + (ended ? 1 : 0);
+        bytes += n + (ended ? 1 : 0);
+        size -= n + (ended ? 1 : 0);
+        if ((ended || realm->line_used == OUTPUT_LINE_CAP) && !line_flush(realm, ended)) return false;
+    }
+    return !realm->failed && !realm->staged && !observe(realm->runtime);
 }
 
 /* Deeper console groups still count; their lines stop moving right. */
@@ -4099,19 +4721,11 @@ static size_t indent_size(uint32_t depth)
     return 2 * (size_t)(depth < CONSOLE_INDENT_MAX ? depth : CONSOLE_INDENT_MAX);
 }
 
-static bool write_indent(os64_js_realm_t *realm, uint32_t depth)
-{
-    return write_output(realm, kSpaces, indent_size(depth));
-}
-
-/* Where an Error is written (write_error): its pieces gather here and reach
- * the output a buffer at a time, each line after the first indented as the
- * first was. `indent` is a line's indent owed once something follows its
- * line break, so no line is only an indent. */
+/* Where `print` writes an Error (write_error): its pieces gather here and
+ * reach the output a buffer at a time. */
 typedef struct {
     os64_js_realm_t *realm;
-    uint32_t depth;
-    bool failed, indent;
+    bool failed;
     size_t used;
     char buffer[512];
 } ErrorSink;
@@ -4123,7 +4737,7 @@ static void sink_flush(ErrorSink *sink)
     sink->used = 0;
 }
 
-static void sink_put(ErrorSink *sink, const char *bytes, size_t size)
+static void error_sink(ErrorSink *sink, const char *bytes, size_t size)
 {
     while (size != 0 && !sink->failed) {
         if (sink->used == sizeof(sink->buffer)) sink_flush(sink);
@@ -4135,30 +4749,10 @@ static void sink_put(ErrorSink *sink, const char *bytes, size_t size)
     }
 }
 
-/* Each line after the first indented as the first was. */
-static void error_sink(void *opaque, const char *bytes, size_t size)
-{
-    ErrorSink *sink = opaque;
-    while (size != 0 && !sink->failed) {
-        if (sink->indent && bytes[0] != '\n') {
-            sink_put(sink, kSpaces, indent_size(sink->depth));
-            sink->indent = false;
-        }
-        size_t line = 0;
-        while (line < size && bytes[line] != '\n') line++;
-        bool newline = line < size;
-        if (newline) line++;
-        sink_put(sink, bytes, line);
-        if (newline) sink->indent = true;
-        bytes += line;
-        size -= line;
-    }
-}
-
-/* `key` as a string `object` holds as data, else JS_UNDEFINED: a getter is
- * not called, and `object` is the Error or an ordinary prototype, whose own
- * properties are read without running page code. -1 with the exception
- * pending when the engine cannot allocate. */
+/* `key` as a string `object` holds as its own data, else JS_UNDEFINED: a
+ * getter is not called, and `object` is no Proxy, so its own properties
+ * are read without running page code. -1
+ * with the exception pending when the engine cannot allocate. */
 static int error_field(JSContext *context, JSValueConst object, const char *key, JSValue *out)
 {
     *out = JS_UNDEFINED;
@@ -4175,57 +4769,63 @@ static int error_field(JSContext *context, JSValueConst object, const char *key,
     return 0;
 }
 
-/* `field`, a string or undefined, through the sink; it is let go of. */
-static int sink_string(ErrorSink *sink, JSContext *context, JSValue field)
+/* An Error's `name` and `message` (fields[0] and [1]) as an uncaught report
+ * reads them (os64_js_error_field: the prototype chain's data, no getter,
+ * no trap), and its own `stack` (fields[2], error_field). Each a string or
+ * undefined, all undefined on -1. */
+static int error_fields(JSContext *context, JSValueConst error, JSValue fields[3])
 {
-    if (JS_IsUndefined(field)) return 0;
-    size_t length;
-    const char *text = JS_ToCStringLen(context, &length, field);
-    JS_FreeValue(context, field);
-    if (text == NULL) return -1;
-    error_sink(sink, text, length);
-    JS_FreeCString(context, text);
-    return 0;
+    for (int i = 0; i < 3; i++) fields[i] = JS_UNDEFINED;
+    int status = os64_js_error_field(context, error, "name", &fields[0]);
+    if (status == 0) status = os64_js_error_field(context, error, "message", &fields[1]);
+    if (status == 0 && JS_GetValueKind(context, error) != JS_VALUE_KIND_PROXY)
+        status = error_field(context, error, "stack", &fields[2]);
+    if (status < 0)
+        for (int i = 0; i < 3; i++) {
+            JS_FreeValue(context, fields[i]);
+            fields[i] = JS_UNDEFINED;
+        }
+    return status;
 }
 
-/* An Error as other browsers' consoles print one, with no page code run:
- * its head, the name ("Error" without one) and then ": " and the message
- * when there is one, each a string the Error holds or, failing that, its
- * prototype does when that is an ordinary object (a Proxy's traps would be
- * page code: DEBTS.md); then its own stack on the lines after, less one
- * line break at its end. -1 with the exception pending when the engine
- * cannot allocate. */
+/* An Error as `print` writes one, with no page code run (a console runs
+ * its ToString instead: console.inc): its head as an uncaught report lays
+ * it out (error_fields, error_head_pieces), then its own stack on the
+ * lines after, less one line break at its end. Under the v8 error dialect
+ * a `stack` that is a string is printed alone, less that line break, as
+ * Chrome's console prints it: V8 lays the head out at its start, and one
+ * the page wrote is shown as written. The dialect asked is the realm's
+ * now, which is not the one an Error made before a change of dialect was
+ * laid out in (DEBTS.md).
+ * -1 with the exception pending when the engine cannot allocate. */
 static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
 {
-    JSValue fields[3] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
-    static const char *const kKeys[3] = {"name", "message", "stack"};
-    JSValue prototype = JS_GetPrototype(context, error), plain = JS_NewObject(context);
-    int status = JS_IsException(prototype) || JS_IsException(plain) ? -1 : 0;
-    bool ordinary = status == 0 && JS_IsObject(prototype) &&
-                    (JS_GetClassID(prototype) == JS_GetClassID(plain) ||
-                     JS_GetClassID(prototype) == JS_GetClassID(error));
-    for (int i = 0; i < 3 && status == 0; i++) {
-        status = error_field(context, error, kKeys[i], &fields[i]);
-        if (status == 0 && i < 2 && JS_IsUndefined(fields[i]) && ordinary)
-            status = error_field(context, prototype, kKeys[i], &fields[i]);
-    }
-    JS_FreeValue(context, prototype);
-    JS_FreeValue(context, plain);
-    if (status == 0 && JS_IsUndefined(fields[0])) error_sink(sink, "Error", 5);
-    if (status == 0) status = sink_string(sink, context, fields[0]);
-    else JS_FreeValue(context, fields[0]);
-    fields[0] = JS_UNDEFINED;
-    if (status == 0 && !JS_IsUndefined(fields[1])) {
+    JSValue fields[3];
+    int status = error_fields(context, error, fields);
+    if (status == 0 && JS_IsString(fields[2]) && JS_GetErrorDialect(context) == JS_ERROR_DIALECT_V8) {
         size_t length;
-        const char *text = JS_ToCStringLen(context, &length, fields[1]);
+        const char *text = JS_ToCStringLen(context, &length, fields[2]);
         if (text == NULL) status = -1;
         else {
-            if (length != 0) {
-                error_sink(sink, ": ", 2);
-                error_sink(sink, text, length);
-            }
+            error_sink(sink, text, length != 0 && text[length - 1] == '\n' ? length - 1 : length);
             JS_FreeCString(context, text);
         }
+        for (int i = 0; i < 3; i++) JS_FreeValue(context, fields[i]);
+        return status;
+    }
+    if (status == 0) {
+        size_t lengths[2] = {0, 0};
+        const char *name = JS_IsUndefined(fields[0]) ? "" : JS_ToCStringLen(context, &lengths[0], fields[0]);
+        const char *message = JS_IsUndefined(fields[1]) ? "" : JS_ToCStringLen(context, &lengths[1], fields[1]);
+        if (name == NULL || message == NULL) {
+            status = -1;
+        } else {
+            ErrorPiece pieces[3];
+            int count = error_head_pieces(name, lengths[0], message, lengths[1], pieces);
+            for (int i = 0; i < count; i++) error_sink(sink, pieces[i].text, pieces[i].length);
+        }
+        if (name != NULL && !JS_IsUndefined(fields[0])) JS_FreeCString(context, name);
+        if (message != NULL && !JS_IsUndefined(fields[1])) JS_FreeCString(context, message);
     }
     if (status == 0 && !JS_IsUndefined(fields[2])) {
         size_t length;
@@ -4241,16 +4841,15 @@ static int write_error(ErrorSink *sink, JSContext *context, JSValueConst error)
     return status;
 }
 
-/* Each value by QuickJS string conversion, spaces between them, but an
- * Error as write_error writes one. `depth` is the open console groups its
- * later lines are indented for. */
+/* `print`'s line: each value by QuickJS string conversion, spaces between
+ * them, but an Error as write_error writes one. */
 static bool write_values(os64_js_realm_t *realm, JSContext *context, int argc,
-                         JSValueConst *args, uint32_t depth, bool *thrown)
+                         JSValueConst *args, bool *thrown)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
     for (int i = 0; i < argc && !observe(runtime); i++) {
         if (JS_IsError(context, args[i])) {
-            ErrorSink sink = {.realm = realm, .depth = depth};
+            ErrorSink sink = {.realm = realm};
             if (i != 0 && !write_output(realm, " ", 1)) return false;
             int status = write_error(&sink, context, args[i]);
             sink_flush(&sink);
@@ -4281,8 +4880,13 @@ static JSValue output_ready(os64_js_realm_t *realm, JSContext *context)
     if (!runtime->active || !runtime->turn)
         jsport_fatal("output outside a runtime turn", __FILE__, __LINE__);
     /* Property traps can see a staged function before setup commits. It must
-     * not use a borrowed handle until the entire installation succeeds. */
-    if (realm->retired || realm->staged)
+     * not use a borrowed handle until the entire installation succeeds. A
+     * retired realm's line goes out as a live realm's does, as other
+     * browsers log a removed or navigated-away frame's console.log: the
+     * runtime and the handle outlive the realm. A failed realm's natives
+     * are refused by the engine before they get here ("execution
+     * environment has failed"); `failed` keeps this door shut too. */
+    if (realm->staged || realm->failed)
         return JS_ThrowTypeError(context, "output realm is not active");
     if (!realm->output_installed)
         return JS_ThrowTypeError(context, "output installation is incomplete");
@@ -4297,54 +4901,39 @@ static JSValue output_call(JSContext *context, JSValueConst self, int argc,
     JSValue ready = output_ready(realm, context);
     if (JS_IsException(ready)) return ready;
     bool thrown = false;
-    if (write_values(realm, context, argc, args, 0, &thrown) && write_output(realm, "\n", 1))
+    if (write_values(realm, context, argc, args, &thrown) && write_output(realm, "\n", 1))
         return JS_UNDEFINED;
     return thrown ? JS_EXCEPTION : JS_ThrowInternalError(context, "host output failed");
 }
 
-/* THE CONSOLE NAMESPACE (the WHATWG Console Standard): every method writes
- * lines as print does, indented two spaces per open group. The levels (info,
- * warn, error...) are all one stream here, so they print as log does. The
- * counts and timers are kept in the methods' function data, the group depth
- * on the runtime. */
+#include "console.inc"
+
+/* THE CONSOLE NAMESPACE (the WHATWG Console Standard): a method that writes
+ * writes its line through console_line, indented two spaces per open group.
+ * The levels (info, warn, error...) are all one stream here, so they print
+ * as log does; dir, dirxml, table and timeLog's data have no Formatter, and
+ * profile, profileEnd and timeStamp convert their label and write nothing.
+ * The counts and timers are kept in the methods' function data, the group
+ * depth on the realm. The methods are installed in Chrome's order, which a
+ * page can list. */
 enum {
-    CONSOLE_LOG, CONSOLE_ASSERT, CONSOLE_CLEAR, CONSOLE_GROUP, CONSOLE_GROUP_END,
-    CONSOLE_COUNT, CONSOLE_COUNT_RESET, CONSOLE_TIME, CONSOLE_TIME_LOG, CONSOLE_TIME_END
+    CONSOLE_LOG, CONSOLE_DATA, CONSOLE_ASSERT, CONSOLE_CLEAR, CONSOLE_GROUP, CONSOLE_GROUP_END,
+    CONSOLE_COUNT, CONSOLE_COUNT_RESET, CONSOLE_TIME, CONSOLE_TIME_LOG, CONSOLE_TIME_END,
+    CONSOLE_LABEL_ONLY
 };
 
 static const struct { const char *name; int kind; } console_methods[] = {
-    {"log", CONSOLE_LOG}, {"info", CONSOLE_LOG}, {"debug", CONSOLE_LOG},
-    {"warn", CONSOLE_LOG}, {"error", CONSOLE_LOG}, {"trace", CONSOLE_LOG},
-    {"dir", CONSOLE_LOG}, {"dirxml", CONSOLE_LOG}, {"table", CONSOLE_LOG},
-    {"assert", CONSOLE_ASSERT}, {"clear", CONSOLE_CLEAR},
-    {"group", CONSOLE_GROUP}, {"groupCollapsed", CONSOLE_GROUP}, {"groupEnd", CONSOLE_GROUP_END},
-    {"count", CONSOLE_COUNT}, {"countReset", CONSOLE_COUNT_RESET},
+    {"debug", CONSOLE_LOG}, {"error", CONSOLE_LOG}, {"info", CONSOLE_LOG},
+    {"log", CONSOLE_LOG}, {"warn", CONSOLE_LOG},
+    {"dir", CONSOLE_DATA}, {"dirxml", CONSOLE_DATA}, {"table", CONSOLE_DATA},
+    {"trace", CONSOLE_LOG}, {"group", CONSOLE_GROUP}, {"groupCollapsed", CONSOLE_GROUP},
+    {"groupEnd", CONSOLE_GROUP_END}, {"clear", CONSOLE_CLEAR},
+    {"count", CONSOLE_COUNT}, {"countReset", CONSOLE_COUNT_RESET}, {"assert", CONSOLE_ASSERT},
+    {"profile", CONSOLE_LABEL_ONLY}, {"profileEnd", CONSOLE_LABEL_ONLY},
     {"time", CONSOLE_TIME}, {"timeLog", CONSOLE_TIME_LOG}, {"timeEnd", CONSOLE_TIME_END},
+    {"timeStamp", CONSOLE_LABEL_ONLY},
 };
 #define CONSOLE_METHODS (sizeof(console_methods) / sizeof(console_methods[0]))
-
-/* One console line: the indent, the `head` pieces run together, then the
- * values (a space between the head and them). */
-static JSValue console_line(os64_js_realm_t *realm, JSContext *context,
-                            const char *const *head, size_t pieces, int argc, JSValueConst *args)
-{
-    bool thrown = false;
-    bool written = write_indent(realm, realm->console_depth);
-    for (size_t i = 0; written && i < pieces; i++)
-        written = write_output(realm, head[i], os64_strlen(head[i]));
-    written = written && (pieces == 0 || argc == 0 || write_output(realm, " ", 1)) &&
-              write_values(realm, context, argc, args, realm->console_depth, &thrown) &&
-              write_output(realm, "\n", 1);
-    if (written) return JS_UNDEFINED;
-    return thrown ? JS_EXCEPTION : JS_ThrowInternalError(context, "host output failed");
-}
-
-/* A count's or a timer's label: its first argument, or "default". */
-static JSAtom console_label(JSContext *context, int argc, JSValueConst *args)
-{
-    if (argc == 0 || JS_IsUndefined(args[0])) return JS_NewAtom(context, "default");
-    return JS_ValueToAtom(context, args[0]);
-}
 
 /* `<label>: <text>`, or the standard's warning `<before> '<label>' <after>`. */
 static JSValue console_labelled(os64_js_realm_t *realm, JSContext *context, JSAtom label,
@@ -4354,8 +4943,8 @@ static JSValue console_labelled(os64_js_realm_t *realm, JSContext *context, JSAt
     if (name == NULL) return JS_EXCEPTION;
     const char *said[] = {name, ": ", after};
     const char *warned[] = {before, " '", name, "' ", after};
-    JSValue result = before == NULL ? console_line(realm, context, said, 3, argc, args)
-                                    : console_line(realm, context, warned, 5, argc, args);
+    JSValue result = before == NULL ? console_line(realm, context, said, 3, false, argc, args)
+                                    : console_line(realm, context, warned, 5, false, argc, args);
     JS_FreeCString(context, name);
     return result;
 }
@@ -4370,27 +4959,29 @@ static JSValue console_call(JSContext *context, JSValueConst self, int argc,
     if (JS_IsException(ready)) return ready;
     switch (kind) {
     case CONSOLE_LOG:
-        return console_line(realm, context, NULL, 0, argc, args);
+    case CONSOLE_DATA:
+        return console_line(realm, context, NULL, 0, kind == CONSOLE_LOG, argc, args);
     case CONSOLE_ASSERT: {
         if (argc > 0 && JS_ToBool(context, args[0])) return JS_UNDEFINED;
         /* A message that is a string ends the sentence; any other is a value. */
-        if (argc > 1 && JS_IsString(args[1])) {
-            const char *first = JS_ToCString(context, args[1]);
-            if (first == NULL) return JS_EXCEPTION;
-            const char *head[] = {"Assertion failed: ", first};
-            JSValue result = console_line(realm, context, head, 2, argc - 2, args + 2);
-            JS_FreeCString(context, first);
-            return result;
-        }
-        const char *head[] = {"Assertion failed"};
-        return console_line(realm, context, head, 1, argc > 1 ? argc - 1 : 0, args + 1);
+        const char *head[] = {argc > 1 && JS_IsString(args[1]) ? "Assertion failed:" : "Assertion failed"};
+        return console_line(realm, context, head, 1, true, argc > 1 ? argc - 1 : 0, args + 1);
     }
     case CONSOLE_CLEAR:
         /* A stream cannot be cleared; the groups it was in can. */
         realm->console_depth = 0;
         return JS_UNDEFINED;
+    case CONSOLE_LABEL_ONLY: {
+        /* No profiler and no timeline to mark: the label is converted, as
+         * other browsers convert it, and nothing is written. */
+        if (argc == 0 || JS_IsUndefined(args[0])) return JS_UNDEFINED;
+        JSAtom label = console_label(context, argc, args);
+        if (label == JS_ATOM_NULL) return JS_EXCEPTION;
+        JS_FreeAtom(context, label);
+        return JS_UNDEFINED;
+    }
     case CONSOLE_GROUP: {
-        JSValue result = argc > 0 ? console_line(realm, context, NULL, 0, argc, args) : JS_UNDEFINED;
+        JSValue result = argc > 0 ? console_line(realm, context, NULL, 0, true, argc, args) : JS_UNDEFINED;
         if (!JS_IsException(result) && realm->console_depth != UINT32_MAX) realm->console_depth++;
         return result;
     }
@@ -4465,6 +5056,31 @@ static JSValue console_method(JSContext *context, size_t i, JSValue *tables)
     return method;
 }
 
+/* A new namespace object shaped as other browsers make it, which a page can
+ * see: an empty object between it and Object.prototype, and its own
+ * @@toStringTag "console", configurable only. The symbol is read off the
+ * global's Symbol before any script of this realm has run. */
+static JSValue console_namespace(JSContext *context, JSValueConst global)
+{
+    JSValue between = JS_NewObject(context);
+    JSValue console = JS_IsException(between) ? JS_EXCEPTION : JS_NewObjectProto(context, between);
+    JS_FreeValue(context, between);
+    JSValue symbol = JS_GetPropertyStr(context, global, "Symbol");
+    JSValue tag = JS_IsException(symbol) ? JS_EXCEPTION : JS_GetPropertyStr(context, symbol, "toStringTag");
+    JS_FreeValue(context, symbol);
+    JSAtom name = JS_IsSymbol(tag) ? JS_ValueToAtom(context, tag) : JS_ATOM_NULL;
+    if (!JS_IsSymbol(tag) && !JS_IsException(tag)) JS_ThrowTypeError(context, "Symbol.toStringTag is missing");
+    JS_FreeValue(context, tag);
+    if (name == JS_ATOM_NULL || JS_IsException(console) ||
+        JS_DefinePropertyValue(context, console, name, JS_NewString(context, "console"),
+                               JS_PROP_CONFIGURABLE | JS_PROP_THROW) < 0) {
+        JS_FreeValue(context, console);
+        console = JS_EXCEPTION;
+    }
+    JS_FreeAtom(context, name);
+    return console;
+}
+
 static void setup_exception(os64_js_realm_t *realm, os64_js_outcome_t *outcome)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
@@ -4478,7 +5094,7 @@ typedef struct {
     JSValue object, value;
     JSAtom name;
     JSPropertyDescriptor previous;
-    int present;
+    int present, flags;
     bool attempted;
 } OutputProperty;
 
@@ -4490,12 +5106,15 @@ static void free_descriptor(JSContext *context, JSPropertyDescriptor *descriptor
 }
 
 /* Retain the complete descriptor before changing it. Validation and function
- * allocation precede publication; no console getter is used for discovery. */
+ * allocation precede publication; no console getter is used for discovery.
+ * The property is to be writable, enumerable and configurable unless the
+ * caller changes `flags`. */
 static int prepare_output_property(JSContext *context, OutputProperty *property,
                                    JSValueConst object, const char *name, JSValue value)
 {
     property->object = object;
     property->value = value;
+    property->flags = JS_PROP_C_W_E;
     if (JS_IsException(value)) return -1;
     property->name = JS_NewAtom(context, name);
     if (property->name == JS_ATOM_NULL) return -1;
@@ -4541,8 +5160,10 @@ static void restore_output_property(os64_js_realm_t *realm, OutputProperty *prop
     }
 }
 
+/* `prefix` NULL installs the plain mode; otherwise line mode, the prefix
+ * copied (OUTPUT_PREFIX_MAX bytes at most). */
 static os64_js_status_t install_output(os64_js_realm_t *realm,
-                                                int32_t handle, uint32_t names,
+                                                int32_t handle, uint32_t names, const char *prefix,
                                                 os64_js_outcome_t *outcome, bool nested)
 {
     os64_js_runtime_t *runtime = realm != NULL ? realm->runtime : NULL;
@@ -4552,9 +5173,18 @@ static os64_js_status_t install_output(os64_js_realm_t *realm,
     const uint32_t valid = OS64_JS_OUTPUT_PRINT | OS64_JS_OUTPUT_CONSOLE;
     if (handle < 0 || names == 0 || (names & ~valid) != 0)
         return setup_refuse(&call, OS64_JS_BAD_ARGUMENT, "output handle and selected names are required");
+    size_t prefix_length = prefix != NULL ? os64_strlen(prefix) : 0;
+    if (prefix_length > OUTPUT_PREFIX_MAX)
+        return setup_refuse(&call, OS64_JS_BAD_ARGUMENT, "output prefix is longer than 64 bytes");
     result = setup_prepare(&call, realm->output_installed, 1, "<output setup>");
     if (result != OS64_JS_OK) return result;
     if (observe(runtime)) return setup_leave(&call);
+    char *line = NULL;
+    if (prefix != NULL) {
+        line = os64_malloc(OUTPUT_LINE_CAP + OUTPUT_PREFIX_MAX);
+        if (line == NULL) return setup_refuse(&call, OS64_JS_HOST_FAILURE, "no memory for the output's line");
+        os64_memcpy(line + OUTPUT_LINE_CAP, prefix, prefix_length);
+    }
     JSContext *context = realm->context;
     JSValue global = JS_GetGlobalObject(context), console = JS_UNDEFINED;
     JSPropertyDescriptor console_descriptor = {0};
@@ -4566,7 +5196,7 @@ static os64_js_status_t install_output(os64_js_realm_t *realm,
         JSAtom name = JS_NewAtom(context, "console");
         console_present = name == JS_ATOM_NULL ? -1 : JS_GetOwnProperty(context, &console_descriptor, global, name);
         JS_FreeAtom(context, name);
-        if (console_present == 0) console = JS_NewObject(context);
+        if (console_present == 0) console = console_namespace(context, global);
         else if (console_present > 0) {
             if (JS_IsObject(console_descriptor.value)) console = JS_DupValue(context, console_descriptor.value);
             else console = JS_ThrowTypeError(context, "console must be an own data object");
@@ -4590,16 +5220,19 @@ static os64_js_status_t install_output(os64_js_realm_t *realm,
     if (installed >= 0 && (names & OS64_JS_OUTPUT_PRINT))
         installed = prepare_output_property(context, &properties[count++], global, "print",
                       JS_NewCFunction(context, output_call, "print", 1));
-    if (installed >= 0 && (names & OS64_JS_OUTPUT_CONSOLE) && console_present == 0)
-        installed = prepare_output_property(context, &properties[count++], global, "console",
+    /* The global's console is not enumerable, as other browsers have it. */
+    if (installed >= 0 && (names & OS64_JS_OUTPUT_CONSOLE) && console_present == 0) {
+        installed = prepare_output_property(context, &properties[count], global, "console",
                       JS_DupValue(context, console));
+        properties[count++].flags = JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE;
+    }
     for (size_t i = 0; installed >= 0 && i < count && !observe(runtime); i++) {
         OutputProperty *property = &properties[i];
         /* DefineProperty may change the value before a later flags allocation
          * fails, so an attempted write also needs restoration on refusal. */
         property->attempted = true;
         installed = JS_DefineProperty(context, property->object, property->name, property->value,
-                      JS_UNDEFINED, JS_UNDEFINED, JS_PROP_C_W_E | JS_PROP_HAS_VALUE |
+                      JS_UNDEFINED, JS_UNDEFINED, property->flags | JS_PROP_HAS_VALUE |
                       JS_PROP_HAS_CONFIGURABLE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE | JS_PROP_THROW);
         if (installed == 0) installed = -1;
     }
@@ -4612,9 +5245,12 @@ static os64_js_status_t install_output(os64_js_realm_t *realm,
             diagnostic(runtime, realm->context, error, outcome);
         }
         JS_FreeValue(context, error);
+        os64_free(line);
     } else {
         realm->output_handle = handle;
         realm->output_installed = true;
+        realm->line = line;
+        realm->line_prefix = prefix_length;
     }
     for (size_t i = 0; i < count; i++) {
         OutputProperty *property = &properties[i];
@@ -4694,6 +5330,8 @@ static os64_js_status_t install_intl(os64_js_realm_t *realm, const char *locale,
         JS_FreeValue(context, global);
     }
     JS_FreeValue(context, intl);
+    /* An install that defines no Intl leaves Date's text unnamed too. */
+    if (installed < 0 || observe(runtime)) JS_SetDateZoneNamer(context, NULL);
     if (installed < 0) setup_exception(realm, outcome);
     else if (!observe(runtime)) realm->intl_installed = true;
     return setup_leave(&call);
@@ -4706,18 +5344,98 @@ JS_PUBLIC void os64_js_cancel(os64_js_runtime_t *runtime)
 
 /* ── Modules (CONTRACT.md § Modules) ─────────────────────────────────── */
 
-/* import.meta.url: the module's name, which is its URL. */
-static int module_meta(JSContext *context, JSModuleDef *m, const char *name)
+#include "words.inc"
+
+/* The specifier a page gave, as the host's C string (js_malloc'd, NULL with
+ * the conversion's throw). A lone surrogate, three bytes the engine writes
+ * for it, is U+FFFD, as a URL's parse reads it. A NUL is C0 80, which no
+ * other text makes, since what a parse makes of one depends on where it is:
+ * the host's to say. */
+static char *specifier_text(JSContext *context, JSValueConst value)
+{
+    size_t length, at = 0;
+    const char *text = JS_ToCStringLen(context, &length, value);
+    if (text == NULL) return NULL;
+    size_t nuls = 0;
+    for (size_t i = 0; i < length; i++) nuls += text[i] == '\0';
+    char *out = js_malloc(context, length + nuls + 1);
+    for (size_t i = 0; out != NULL && i < length; i++) {
+        if (text[i] == '\0') {
+            os64_memcpy(out + at, "\xC0\x80", 2);
+            at += 2;
+        } else if ((uint8_t)text[i] == 0xED && i + 2 < length && (uint8_t)text[i + 1] >= 0xA0) {
+            os64_memcpy(out + at, "\xEF\xBF\xBD", 3);
+            at += 3;
+            i += 2;
+        } else {
+            out[at++] = text[i];
+        }
+    }
+    if (out != NULL) out[at] = '\0';
+    JS_FreeCString(context, text);
+    return out;
+}
+
+/* HTML's import.meta.resolve(specifier), for the module whose name `data`
+ * holds: the host's answer (os64_js_module_loader_t's `meta`), asked of
+ * the loader of the realm that made the function, whoever calls it. */
+static JSValue meta_resolve(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, int magic,
+                            JSValue *data)
+{
+    (void)self; (void)argc; (void)magic;
+    char *specifier = specifier_text(context, argv[0]);
+    if (specifier == NULL) return JS_EXCEPTION;
+    const char *base = JS_ToCString(context, data[0]);
+    if (base == NULL) {
+        js_free(context, specifier);
+        return JS_EXCEPTION;
+    }
+    /* Looked for after the conversion, which may run a page's toString. */
+    os64_js_realm_t *realm = realm_for_context(JS_GetRuntimeOpaque(JS_GetRuntime(context)), context);
+    char *why = NULL;
+    char *url = realm != NULL && realm->loader.meta != NULL
+        ? realm->loader.meta(realm->loader.opaque, base, specifier, &why) : NULL;
+    JSValue answer = JS_EXCEPTION;
+    if (url != NULL) answer = JS_NewString(context, url);
+    else if (why != NULL) whole_throw(context, "%s", why);
+    else words_throw(context, OS64_JS_WORDS_META_SPECIFIER, specifier);
+    os64_free(url);
+    os64_free(why);
+    JS_FreeCString(context, base);
+    js_free(context, specifier);
+    return answer;
+}
+
+/* The module's import.meta (HTML's host-defined properties, in its order):
+ * `url`, and `resolve`, which answers for the module `name`, the name the
+ * loader knows it by. The object is marked for the member census
+ * (JS_SetMemberMissHeard), so a host that listens hears what a page finds
+ * missing on it. */
+static int module_meta(JSContext *context, JSModuleDef *m, const char *name, const char *url)
 {
     JSValue meta = JS_GetImportMeta(context, m);
     if (JS_IsException(meta)) return -1;
-    int defined = JS_DefinePropertyValueStr(context, meta, "url", JS_NewString(context, name), JS_PROP_C_W_E);
+    int defined = JS_DefinePropertyValueStr(context, meta, "url", JS_NewString(context, url), JS_PROP_C_W_E);
+    JSValue base = defined < 0 ? JS_EXCEPTION : JS_NewString(context, name);
+    JSValue resolve = JS_IsException(base) ? JS_EXCEPTION
+        : JS_NewCFunctionDataOwnRealm(context, meta_resolve, 1, 0, 1, (JSValueConst *)&base);
+    JS_FreeValue(context, base);
+    if (!JS_IsException(resolve) &&
+        JS_DefinePropertyValueStr(context, resolve, "name", JS_NewString(context, "resolve"), JS_PROP_CONFIGURABLE) < 0) {
+        JS_FreeValue(context, resolve);
+        resolve = JS_EXCEPTION;
+    }
+    defined = JS_IsException(resolve) ? -1
+        : JS_DefinePropertyValueStr(context, meta, "resolve", resolve, JS_PROP_C_W_E);
+    if (defined >= 0) JS_SetMemberMissHeard(meta, true);
     JS_FreeValue(context, meta);
     return defined < 0 ? -1 : 0;
 }
 
 /* The engine's normaliser: the host's resolve, its answer moved into the
- * engine's allocator, which frees it. */
+ * engine's allocator, which frees it. A specifier that names nothing
+ * throws the words of who asked: an import()'s own specifier, or an import
+ * written in a module, however that module was reached. */
 static char *module_normalize(JSContext *context, const char *base, const char *specifier, void *opaque)
 {
     os64_js_runtime_t *runtime = opaque;
@@ -4735,7 +5453,13 @@ static char *module_normalize(JSContext *context, const char *base, const char *
         return NULL;
     }
     if (name == NULL) {
-        JS_ThrowTypeError(context, "cannot resolve module specifier '%s'", specifier);
+        JSImportCall call;
+        bool own = JS_GetImportCall(runtime->engine, &call) && call.module == JS_ATOM_NULL;
+        words_throw(context,
+                    !own ? OS64_JS_WORDS_STATIC_SPECIFIER
+                    : realm->loader.baseless != NULL && realm->loader.baseless(realm->loader.opaque, base)
+                        ? OS64_JS_WORDS_IMPORT_NO_BASE : OS64_JS_WORDS_IMPORT_SPECIFIER,
+                    specifier);
         return NULL;
     }
     size_t length = os64_strlen(name);
@@ -4768,7 +5492,13 @@ static JSModuleDef *module_load(JSContext *context, const char *name, void *opaq
         return NULL;
     }
     if (!loaded || (bytes == NULL && length != 0)) {
-        JS_ThrowReferenceError(context, "could not load module '%s'", name);
+        /* An import() fails with the address it named, whichever module of
+         * its graph could not be had. */
+        JSImportCall call;
+        const char *named = JS_GetImportCall(runtime->engine, &call) && call.module != JS_ATOM_NULL
+            ? JS_AtomToCString(context, call.module) : NULL;
+        words_throw(context, OS64_JS_WORDS_IMPORT_FETCH, named != NULL ? named : name);
+        JS_FreeCString(context, named);
         return NULL;
     }
     if (length > runtime->limits.source_bytes) {
@@ -4786,9 +5516,16 @@ static JSModuleDef *module_load(JSContext *context, const char *name, void *opaq
     js_free(context, copy);
     if (JS_IsException(value)) return NULL;
     JSModuleDef *m = JS_VALUE_GET_PTR(value);
-    int meta = module_meta(context, m, name);
+    int meta = module_meta(context, m, name, name);
     JS_FreeValue(context, value);
     return meta < 0 ? NULL : m;
+}
+
+JS_PUBLIC void os64_js_realm_import_call(const os64_js_realm_t *realm, os64_js_import_call_t *call)
+{
+    JSImportCall engine = {0};
+    if (realm != NULL) JS_GetImportCall(realm->runtime->engine, &engine);
+    *call = (os64_js_import_call_t){engine.call, engine.calls, engine.call != 0 && engine.module == JS_ATOM_NULL};
 }
 
 JS_PUBLIC os64_js_status_t os64_js_realm_set_module_loader(os64_js_realm_t *realm, const char *caller_abi,
@@ -4953,7 +5690,7 @@ static os64_js_status_t module_compile(os64_js_realm_t *realm, const char *calle
     ledger_end(runtime);
     js_free_rt(runtime->engine, copy);
     if (!JS_IsException(value) &&
-        module_meta(realm->context, JS_VALUE_GET_PTR(value), url != NULL ? url : name) < 0) {
+        module_meta(realm->context, JS_VALUE_GET_PTR(value), name, url != NULL ? url : name) < 0) {
         JS_FreeValue(realm->context, value);
         value = JS_EXCEPTION;
     }
@@ -5042,11 +5779,22 @@ JS_PUBLIC os64_js_status_t os64_js_realm_module_run(os64_js_realm_t *realm, cons
         return refuse(runtime, outcome, realm->failed ? OS64_JS_REALM_FAILED : OS64_JS_REALM_RETIRED, "realm has retired");
     if (realm->staged)
         return refuse(runtime, outcome, OS64_JS_REALM_INSTALLING, "realm is installing");
-    if (!module_owned(realm, module) || module->run)
-        return refuse(runtime, outcome, OS64_JS_BAD_ARGUMENT, "a module is run once");
+    if (!module_owned(realm, module) ||
+        (module->run && os64_js_realm_module_state(realm, module, NULL) != OS64_JS_MODULE_REJECTED))
+        return refuse(runtime, outcome, OS64_JS_BAD_ARGUMENT, "a module is run once, and again only when it failed");
     if (observe(runtime)) return leave(runtime, outcome);
+    if (module->run && JS_VALUE_GET_TAG(module->promise) == JS_TAG_OBJECT) {
+        /* It was evaluated, and evaluates once: its failure is thrown again. */
+        JSValue reason = JS_PromiseResult(realm->context, module->promise);
+        caught(runtime, realm->context, reason);
+        JS_FreeValue(realm->context, reason);
+        (void)os64_js_realm_module_state(realm, module, outcome);
+        return leave(runtime, outcome);
+    }
     module->run = true;
+    module->rejected = false;
     realm->evaluated = true;
+    marker_phase(runtime, false);
     /* The realm is the run's backup incumbent. A classic script needs none:
      * all of it runs inside its own script frame. A module's root is async,
      * and the engine does the root's continuation work after the root's
@@ -5159,6 +5907,7 @@ JS_PUBLIC void os64_js_destroy_report(os64_js_runtime_t *runtime,
     if (report != NULL) os64_memset(report, 0, sizeof(*report));
     if (runtime == NULL) return;
     if (runtime->active) jsport_fatal("destroy during an active runtime call", __FILE__, __LINE__);
+    if (runtime->marker != NULL) os64_js_marker_set(runtime, NULL, NULL);
     runtime->active = true;
     runtime->destroying = true;
     runtime->failure = OS64_JS_FAILED_RUNTIME;
@@ -5189,14 +5938,18 @@ JS_PUBLIC void os64_js_destroy_report(os64_js_runtime_t *runtime,
             report->reclaimed_bytes = runtime->allocator.live_bytes;
         }
         runtime->engine = NULL;
+        // A leak has its own report; a clean teardown counts nothing left.
+        if (!leaked) teardown_checked(&runtime->allocator);
 
         jsport_allocator_reclaim(&runtime->allocator);
     } else {
         JS_FreeRuntime(runtime->engine);
+        teardown_checked(&runtime->allocator);
     }
     /* Native metadata remains valid through engine finalizers and tracked
      * bailout. Its independent host allocation ends after that unwind. */
     if (runtime->metadata_selected) os64_free(runtime->owner.metadata);
+    for (size_t i = 0; i < runtime->realm_count; i++) os64_free(runtime->realms[i].line);
     os64_free(runtime);
 }
 
@@ -5308,14 +6061,22 @@ JS_PUBLIC os64_js_status_t os64_js_install_output(os64_js_runtime_t *runtime,
                                                 int32_t handle, uint32_t names,
                                                 os64_js_outcome_t *outcome)
 {
-    return install_output(primary(runtime), handle, names, outcome, false);
+    return install_output(primary(runtime), handle, names, NULL, outcome, false);
+}
+
+JS_PUBLIC os64_js_status_t os64_js_install_output_lines(os64_js_runtime_t *runtime,
+                                                int32_t handle, uint32_t names, const char *prefix,
+                                                os64_js_outcome_t *outcome)
+{
+    if (prefix == NULL) prefix = "";
+    return install_output(primary(runtime), handle, names, prefix, outcome, false);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_realm_install_output(os64_js_realm_t *realm,
                                                 int32_t handle, uint32_t names,
                                                 os64_js_outcome_t *outcome)
 {
-    return install_output(realm, handle, names, outcome, true);
+    return install_output(realm, handle, names, NULL, outcome, true);
 }
 
 JS_PUBLIC os64_js_status_t os64_js_install_intl(os64_js_runtime_t *runtime, const char *locale,

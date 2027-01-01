@@ -789,6 +789,7 @@ bool read_color_value(const garb_value_t *t, garb_color_t *out)
     if (t->kind == GARB_IDENT) {
         if (ieq(t->text, t->len, "transparent")) {
             set_rgb(out, 0, 0);
+            out->keyword = GARB_COLOR_KEYWORD_TRANSPARENT;
             return true;
         }
         if (ieq(t->text, t->len, "currentcolor")) {
@@ -799,6 +800,7 @@ bool read_color_value(const garb_value_t *t, garb_color_t *out)
         for (size_t k = 0; k < sizeof(kNamed) / sizeof(kNamed[0]); k++)
             if (ieq(t->text, t->len, kNamed[k].name)) {
                 set_rgb(out, kNamed[k].rgb, 1);
+                out->keyword = (uint8_t)(GARB_COLOR_KEYWORD_TRANSPARENT + 1 + k);
                 return true;
             }
         return false;
@@ -814,6 +816,18 @@ bool read_color_value(const garb_value_t *t, garb_color_t *out)
             return hwb_fn(t, out);
     }
     return false;
+}
+
+_Static_assert(GARB_COLOR_KEYWORD_TRANSPARENT + sizeof(kNamed) / sizeof(kNamed[0]) <= UINT8_MAX,
+               "every colour keyword fits garb_color_t's keyword");
+
+const char *garb_color_keyword(const garb_color_t *c)
+{
+    if (c->keyword == GARB_COLOR_KEYWORD_TRANSPARENT)
+        return "transparent";
+    size_t k = (size_t)c->keyword - GARB_COLOR_KEYWORD_TRANSPARENT - 1;
+    return c->keyword > GARB_COLOR_KEYWORD_TRANSPARENT && k < sizeof(kNamed) / sizeof(kNamed[0])
+               ? kNamed[k].name : NULL;
 }
 
 bool garb_read_color(const garb_value_t *v, int32_t n, garb_color_t *out)

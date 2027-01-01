@@ -15,6 +15,8 @@ static yonder_picture_job_t *picture_svg_job(const char *url)
     job->kind=YONDER_JOB_PICTURE; job->svg_enabled=true;
     job->generation=g.page.identity; job->index=0;
     os64_strcopy(job->url,sizeof(job->url),url);
+    /* A page beside the picture asks: a file is for a file: page alone. */
+    way_origin_of(url,1,&job->hooks.metadata.origin);
     return job;
 }
 static void picture_svg_worker_cases(void)
@@ -81,13 +83,64 @@ static void picture_svg_worker_cases(void)
           ((yonder_picture_t*)out)->kind==YONDER_PICTURE_RASTER,
           "ordinary pictures retain signature-based raster dispatch");
     yonder_picture_release(job,out);
+    /* What came in place of a picture: the server's type as it was sent, the
+     * length and what the bytes begin as; and bytes of no format decoded
+     * here are not a malformed file of one that is. */
+    static char page[4*1024*1024+16];
+    memset(page,' ',sizeof(page)-1); memcpy(page,"<html>",6);
+    static const struct { const char *type, *bytes; os64_image_status_t status; const char *format, *why, *seen; } odd[]={
+        /* (The status's name is this host's own stub.) */
+        {"image/png","GIF89a..",OS64_IMAGE_MALFORMED,NULL,"would not decode (fixture status)",
+         "type image/png, 8 bytes, begins as gif"},
+        {"image/gif","NOTAPICTURE",OS64_IMAGE_UNKNOWN_FORMAT,"unknown","","type image/gif, 11 bytes, begins as unknown"},
+        {"image/webp","<!DOCTYPE html><p>no",OS64_IMAGE_UNKNOWN_FORMAT,NULL,"not a picture",
+         "type image/webp, 20 bytes, begins as html"},
+        {"text/plain","\n<svg/>",OS64_IMAGE_UNSUPPORTED,NULL,"unsupported SVG document",
+         "type text/plain, 7 bytes, begins as svg"},
+        {"image/svg+xml","<html><p>no</html>",OS64_IMAGE_MALFORMED,NULL,"malformed SVG document",
+         "type image/svg+xml, 18 bytes, begins as html"},
+        {"image/png\x01; a=0123456789012345678901234567890123456789","NOTAPICTURE",OS64_IMAGE_UNKNOWN_FORMAT,"unknown","",
+         "type image/png?; a=0123456789012345678901234567890123..., 11 bytes, begins as unknown"},
+        /* An SVG's fault under a type that does not name it, and a web page
+         * past the SVG parser's limit. The rows from RASTER on are read with
+         * Modern Web off. */
+        {"text/xml","<s:svg xmlns:s='http://www.w3.org/2000/svg'><s:g></s:svg>",OS64_IMAGE_MALFORMED,NULL,
+         "malformed SVG document","type text/xml, 57 bytes, begins as svg"},
+        {"text/html",page,OS64_IMAGE_UNKNOWN_FORMAT,NULL,"not a picture","type text/html, 4194319 bytes, begins as html"},
+        {"image/png","\xff\xfe" "abc",OS64_IMAGE_UNKNOWN_FORMAT,"unknown","","type image/png, 5 bytes, begins as unknown"},
+#define RASTER 9
+        {"text/html","<html>",OS64_IMAGE_UNKNOWN_FORMAT,NULL,"not a picture","type text/html, 6 bytes, begins as html"},
+        {"text/html","<svg/>",OS64_IMAGE_UNKNOWN_FORMAT,"svg","","type text/html, 6 bytes, begins as svg"},
+    };
+    fake_resolve=picture_resolve;
+    /* Twice: as a page's picture is fetched, and with nothing to keep. */
+    for(size_t k=0;k<2*sizeof(odd)/sizeof(odd[0]);k++) {
+        size_t i=k/2;
+        picture_http_type=odd[i].type;picture_http_bytes=odd[i].bytes;
+        job=picture_svg_job("https://fixture.test/logo");job->recoverable=k%2==0;job->svg_enabled=i<RASTER;out=NULL;
+        int64_t r=yonder_picture_run(job,picture_cancel,NULL,&out);
+        const yonder_picture_t *p=out;
+        bool right=r==0 && p && p->status==odd[i].status && os64_streq(p->why,odd[i].why) &&
+            os64_streq(p->seen,odd[i].seen) &&
+            (odd[i].format==NULL ? p->format==NULL : p->format!=NULL && os64_streq(p->format,odd[i].format));
+        if(!right && p) fprintf(stderr,"picture seen %zu: status %d, format %s, why '%s', seen '%s'\n",i,(int)p->status,
+                                p->format ? p->format : "none",p->why,p->seen);
+        check(right,"pictures: a body that is no picture is named by its type, its length and its first bytes");
+        yonder_picture_release(job,out);
+    }
+    picture_http_bytes="RASTER";picture_http_type="image/png";
+    job=picture_svg_job("https://fixture.test/logo");job->recoverable=true;out=NULL;
+    check(yonder_picture_run(job,picture_cancel,NULL,&out)==1 && ((yonder_picture_t *)out)->seen[0]=='\0',
+          "pictures: one that decodes says nothing of its bytes");
+    yonder_picture_release(job,out);
+    fake_resolve=NULL;
     picture_http_bytes=NULL;picture_http_type=NULL;
     check(live==baseline,"SVG worker cases leave no retained allocation");
     printf("SVG picture worker: %zu allocation and %zu cancellation positions pass\n",allocations,polls);
 }
 static void picture_svg_arrive(const char *html, const char *xml)
 {
-    probe_page(html,false);
+    probe_file_page(html,false);
     pictures_start(&g.page);css_pictures(&g.page);
     check(g.page.npics==1,"SVG uses share a single address entry");
     g.page.pics[0].state=PIC_WAITING;g.page.waiting=g.page.in_flight=1;
@@ -117,7 +170,7 @@ static void picture_svg_window_cases(void)
     px=stand_in_shot();
     check((px[64*800+250]&0xffffff)==0xff && (px[64*800+260]&0xffffff)==0xffffff,
           "SVG image rerasterizes at 400 percent");
-    os64_free(px);check(g.page.svg_bytes==yonder_svg_cache_stats(g.page.svg_cache).owned_bytes,"SVG image painting retains only the accounted cache");
+    os64_free(px);check(g.page.svg_bytes==svg_owned(&g.page),"SVG image painting retains only the accounted cache");
     yonder_svg_pixels_t refused;
     yonder_svg_cache_trim(g.page.svg_cache);
     size_t retained=g.page.svg_bytes;

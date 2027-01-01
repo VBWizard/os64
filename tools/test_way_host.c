@@ -242,6 +242,86 @@ static void judgements(void)
     way_page_clear(&p);
 }
 
+// ── The body judgement (way_body_of_type) ───────────────────────────────
+//
+// One table, the leg's rule and a memory-fed document's alike: what each
+// type is with a face that shows pictures and plays sounds, and with one
+// that does neither or for a POST's reply.
+
+static void bodies(void)
+{
+    const char *pictures = "image/png, image/gif;q=0.5", *sounds = "audio/mpeg";
+    static const struct {
+        const char *type;
+        bool page;
+        way_body_t body;
+        bool page_bare;     // with no pictures, no sounds, or posted
+    } rows[] = {
+        {"", true, WAY_BODY_HTML, true},
+        {"text/html", true, WAY_BODY_HTML, true},
+        {"application/xhtml+xml", true, WAY_BODY_HTML, true},
+        {"text/plain", true, WAY_BODY_TEXT, true},
+        {"text/xml", true, WAY_BODY_TEXT, true},
+        {"application/json", true, WAY_BODY_TEXT, true},
+        {"application/javascript", true, WAY_BODY_TEXT, true},
+        {"image/svg+xml", true, WAY_BODY_TEXT, true},
+        {"image/png", true, WAY_BODY_IMAGE, false},
+        {"image/gif", true, WAY_BODY_IMAGE, false},
+        {"image/webp", false, WAY_BODY_HTML, false},
+        {"audio/mpeg", true, WAY_BODY_MEDIA, false},
+        {"application/octet-stream", false, WAY_BODY_HTML, false},
+        {"application/pdf", false, WAY_BODY_HTML, false},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        way_body_t body = (way_body_t)99;
+        bool page = way_body_of_type(rows[i].type, pictures, sounds, false, &body);
+        expect("body: the type's kind", page == rows[i].page && (!page ? body == (way_body_t)99 : body == rows[i].body),
+               rows[i].type);
+        body = (way_body_t)99;
+        bool bare = way_body_of_type(rows[i].type, NULL, NULL, false, &body);
+        expect("body: no pictures or sounds to show", bare == rows[i].page_bare, rows[i].type);
+        bool posted = way_body_of_type(rows[i].type, pictures, sounds, true, &body);
+        expect("body: a POST's reply is no picture or sound", posted == rows[i].page_bare, rows[i].type);
+    }
+}
+
+// What a Content-Disposition line says to do with the reply. The rule is
+// read off what Chrome 159 did with a text/html one (the frames-f3 kit's
+// chrome_door_disp.txt and chrome_door_dtype.txt), and parts from it at a
+// comma, where Chrome loads nothing (DEBTS.md).
+static void dispositions(void)
+{
+    static const struct { const char *line; bool saves; } rows[] = {
+        {"attachment", true},
+        {"attachment; filename=a.txt", true},
+        {"ATTACHMENT ; filename=a.txt", true},
+        {" \tattachment\t ", true},
+        {"attachmentx", true},
+        {"foo; filename=x", true},
+        {"form-data", true},
+        {"inlined", true},
+        {"inlin", true},
+        {"inline", false},
+        {"InLine ; filename=a.txt", false},
+        {"", false},
+        {" ", false},
+        {"; filename=x", false},
+        {"filename=x", false},
+        {"\"attachment\"", false},
+        {"attachment,inline", false},
+        {"a b", false},
+        {"a/b", false},
+        {"=", false},
+        {"attachment\xE9", false},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+        expect("disposition: whether the line says to save the reply",
+               way_disposition_saves(rows[i].line, strlen(rows[i].line)) == rows[i].saves, rows[i].line);
+    // The bytes are the caller's `len`, not a string's.
+    expect("disposition: nothing past the length is read", !way_disposition_saves("inline-not", 6), NULL);
+    expect("disposition: a NUL inside is no token's byte", !way_disposition_saves("a\0b", 3), NULL);
+}
+
 // ── The refresh rules ───────────────────────────────────────────────────
 
 static void refresh_case(const char *name, const char *meta, const char *url, int32_t chain_before,
@@ -709,6 +789,8 @@ int main(void)
     jar_cases();
     cache_cases();
     judgements();
+    bodies();
+    dispositions();
     refreshes();
     history();
     forward();

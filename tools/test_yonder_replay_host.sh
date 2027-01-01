@@ -37,13 +37,19 @@ if [ "${1:-}" = --mutants ]; then
     # kernel's own compose (plane_blend.c).
     exec python3 -I tools/mutants_parallel.py --with kernel "test_yonder_replay_mutants.py:${2:-12}"
 fi
+# A failed run keeps its folder to be looked at, so each run first clears
+# this test's old ones (tools/host_tmp_sweep.sh says which and when).
+bash tools/host_tmp_sweep.sh os64-yonder-replay
 work=$(mktemp -d -t os64-yonder-replay.XXXXXX)
 cleanup() {
     result=$?
     if [ "$result" -eq 0 ] && [ "${YONDER_REPLAY_KEEP:-0}" = 0 ]; then
-        rm -rf "$work"
+        # Removed by the name mktemp gave it, never by the variable alone.
+        case "$work" in
+        */os64-yonder-replay.??????) rm -rf -- "$work" ;;
+        esac
     else
-        echo "Yonder replay artifacts: $work" >&2
+        echo "Yonder replay artifacts: $work (swept once stale: tools/host_tmp_sweep.sh)" >&2
     fi
 }
 trap cleanup EXIT
@@ -59,8 +65,10 @@ TMPDIR="$work" python3 -I tools/test_yonder_tally.py
 TMPDIR="$work" python3 -I tools/test_yonder_corpus_diff.py
 mkdir "$work/self"
 # Under a limit of its own, as a whole process group, so a page whose child
-# is never killed fails the proof rather than holding it for ever.
-timeout 600 "$work/yonder-replay" --self-test "$work/self"
+# is never killed fails the proof rather than holding it for ever. A run
+# takes five to ten minutes by how busy the host is, and the limit is well
+# past that: reached, it is a hang.
+timeout 1800 "$work/yonder-replay" --self-test "$work/self"
 # The runner prints what a page wrote re-spelled: a record whose quoted fact
 # holds a terminal's title sequence reaches the screen as \xHH, never raw.
 "$work/yonder-replay" "$work/self/escapes" "$work/escapes-shown" > "$work/escapes.log" 2>&1 || true

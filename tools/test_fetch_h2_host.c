@@ -682,6 +682,9 @@ const char *os64_tls_error_description(os64_tls_status_t s, os64_tls_policy_reas
 }
 const char *os64_tls_store_status_name(os64_tls_store_status_t s) { (void)s; return "store-status"; }
 
+// What libway's origin.c asks of libos64 beside what h2_peer.c gives.
+void *os64_calloc(size_t count, size_t size) { return calloc(count, size); }
+
 // ── A fetch, on a thread of its own ─────────────────────────────────────
 
 typedef struct {
@@ -701,6 +704,8 @@ typedef struct {
     os64_fetch_detail_t detail;
     char cookies[512];                  // "E:value\n" or "P:value\n", by whether the hop was encrypted
     char extra[128];                    // a line the case composed for it
+    const way_identity_t *identity;     // with `metadata`, the hop's lines as libway writes them (job_lines)
+    way_metadata_t metadata;
     atomic_bool cancel, done;
     bool keep_open;                     // stop after the head; `f` is the case's to read and close
     os64_fetch_t *f;
@@ -721,6 +726,18 @@ static void job_cookie(void *ctx, const os64_url_t *url, bool encrypted, const c
     (void)url;
     size_t at = strlen(j->cookies);
     snprintf(j->cookies + at, sizeof(j->cookies) - at, "%c:%.*s\n", encrypted ? 'E' : 'P', (int)len, value);
+}
+
+// The per-hop lines that say who is asking, as yonder's fetch job hands
+// libfetch them.
+static bool job_lines(void *ctx, const os64_url_t *url, bool encrypted, char *out, size_t cap)
+{
+    job_t *j = ctx;
+    way_origin_t to;
+    (void)encrypted;
+    way_origin_of_url(url, 0, &to);
+    way_metadata_hop(&j->metadata, &to);
+    return way_identity_lines(j->identity, &j->metadata, &to, 0, out, cap);
 }
 
 static bool job_cancelled(void *ctx) { return atomic_load(&((job_t *)ctx)->cancel); }
@@ -938,6 +955,68 @@ static void basic_cases(void)
     CHECK(kept >= 2 && live == 0);
     settle();
     CHECK(atomic_load(&tls_released) == 1);
+}
+
+// ── The tap over HTTP/2 ─────────────────────────────────────────────────
+
+// What the tap hears of a stream: the request as its HEADERS' fields,
+// pseudo-headers first, the body beside them, the head said to be HTTP/2's,
+// the decoded bytes, and one end.
+typedef struct { char log[2048]; size_t bytes; int ends; } h2_tap_t;
+static void h2_tap_begin(void *ctx, const char *url, const char *method, uint32_t hop)
+{
+    h2_tap_t *t = ctx;
+    snprintf(t->log + strlen(t->log), sizeof(t->log) - strlen(t->log), "begin %s %s %u;", method, url, (unsigned)hop);
+}
+static void h2_tap_sent(void *ctx, const os64_fetch_sent_t *s)
+{
+    h2_tap_t *t = ctx;
+    size_t at = strlen(t->log);
+    at += (size_t)snprintf(t->log + at, sizeof(t->log) - at, "sent %s", s->http2 && s->text == NULL ? "h2" : "h1");
+    for (size_t i = 0; i < s->count && i < 4; i++)
+        at += (size_t)snprintf(t->log + at, sizeof(t->log) - at, " %.*s=%.*s", (int)s->fields[i].name_len,
+                               s->fields[i].name, (int)s->fields[i].value_len, s->fields[i].value);
+    snprintf(t->log + at, sizeof(t->log) - at, " body %.*s;", (int)s->body_len, (const char *)s->body);
+}
+static void h2_tap_headed(void *ctx, int32_t status, const char *reason, bool http2)
+{
+    h2_tap_t *t = ctx;
+    (void)reason;
+    snprintf(t->log + strlen(t->log), sizeof(t->log) - strlen(t->log), "headed %d%s;", (int)status, http2 ? " h2" : "");
+}
+static void h2_tap_piece(void *ctx, const void *bytes, size_t n)
+{
+    (void)bytes;
+    ((h2_tap_t *)ctx)->bytes += n;
+}
+static void h2_tap_end(void *ctx, os64_fetch_status_t status, bool redirected, const char *why)
+{
+    h2_tap_t *t = ctx;
+    t->ends++;
+    snprintf(t->log + strlen(t->log), sizeof(t->log) - strlen(t->log), "end %s%s %zu%s%s;",
+             os64_fetch_status_name(status), redirected ? " redirected" : "", t->bytes, why != NULL ? " " : "",
+             why != NULL ? why : "");
+}
+
+static void tap_cases(void)
+{
+    begin();
+    host_says("h2.tap.test", "h2", 0);
+    route("/post", R_ECHO, "200", NULL);
+    static h2_tap_t t;
+    memset(&t, 0, sizeof(t));
+    os64_fetch_tap_t tap = {h2_tap_begin, h2_tap_sent, NULL, h2_tap_headed, h2_tap_piece, h2_tap_end, &t};
+    static job_t posted;
+    memset(&posted, 0, sizeof(posted));
+    posted.opt = (os64_fetch_options_t){.method_name = "POST", .body = "name=value", .body_len = 10, .tap = &tap};
+    job_go(&posted, "https://h2.tap.test/post");
+    CHECK(posted.ended == OS64_FETCH_OK);
+    if (strcmp(t.log, "begin POST https://h2.tap.test/post 0;sent h2 :method=POST :authority=h2.tap.test "
+                      ":scheme=https :path=/post body name=value;headed 200 h2;end ok 10;") != 0 || t.ends != 1) {
+        fprintf(stderr, "the tap heard: %s\n", t.log);
+        CHECK(false);
+    }
+    settle();
 }
 
 // ── A body that drips ───────────────────────────────────────────────────
@@ -1346,11 +1425,12 @@ static void leaving_cases(void)
     // A REDIRECT FROM https OVER HTTP/2 TO plain http AND BACK: each hop's
     // stream or connection is left as its protocol leaves one, and the head
     // says which hop was encrypted. A Secure cookie's fate follows the hop,
-    // for the fetch that dialled and for one that joined.
+    // for the fetch that dialled and for one that joined. The spaces round
+    // two of the values are no part of them.
     begin();
     route_t *r = route("/start", R_REPLY, "302", NULL);
     r->fields[0][0] = "location";
-    r->fields[0][1] = "http://plain.test/middle";
+    r->fields[0][1] = " http://plain.test/middle\t";
     r->fields[1][0] = "set-cookie";
     r->fields[1][1] = "first=1; Secure";
     r = route("/middle", R_REPLY, "302", NULL);
@@ -1360,7 +1440,7 @@ static void leaving_cases(void)
     r->fields[1][1] = "second=2; Secure";
     r = route("/end", R_REPLY, "200", "the end");
     r->fields[0][0] = "set-cookie";
-    r->fields[0][1] = "third=3; Secure";
+    r->fields[0][1] = "\tthird=3; Secure ";
     for (int pass = 0; pass < 2; pass++) {
         memset(&j, 0, sizeof(j));
         j.opt.on_hop = follow;
@@ -1798,6 +1878,51 @@ static void greeting_cases(void)
         job_go(&j, "https://font.test/page");
         JOB_OK(&j);
         CHECK(asked_of(0, 0, &a) && strcmp(a.priority, "0/x/220") == 0 && ends_with(a.fields, "priority: u=1, i\n"));
+        settle();
+    }
+
+    // WHO ASKS, over HTTP/2: a page's fetch under Chrome has the three
+    // client hints among its fields, a worker's the same fields without
+    // them, on one connection.
+    {
+        static job_t j;
+        asked_t asked[2];
+        begin();
+        route("/page", R_REPLY, "200", kPage);
+        const yonder_agent_preset_t *chrome = preset("Chrome on Windows");
+        for (int worker = 0; worker < 2; worker++) {
+            way_origin_t from;
+            way_origin_of("https://who.test/", 0, &from);
+            as_preset(&j, chrome, WAY_DEST_EMPTY, WAY_ORDER_CORS);
+            way_metadata_request(&j.metadata, &from, WAY_DEST_EMPTY, WAY_MODE_CORS);
+            j.metadata.from_worker = worker != 0;
+            j.identity = &chrome->identity;
+            j.opt.headers_for = job_lines;
+            job_go(&j, "https://who.test/page");
+            JOB_OK(&j);
+            CHECK(j.http2 && asked_of(0, worker, &asked[worker]));
+        }
+        CHECK(atomic_load(&ndials) == 1);
+        // The page's fields with its hint lines cut out are the worker's.
+        char left[sizeof(asked[0].fields)];
+        size_t at = 0;
+        int cut = 0;
+        for (const char *p = asked[0].fields; *p != '\0';) {
+            size_t n = strcspn(p, "\n") + 1;
+            if (strncmp(p, "sec-ch-ua", 9) == 0) {
+                cut++;
+            } else {
+                memcpy(left + at, p, n);
+                at += n;
+            }
+            p += n;
+        }
+        left[at] = '\0';
+        CHECK(cut == 3 && strstr(asked[1].fields, "sec-ch-ua") == NULL);
+        CHECK(strstr(asked[1].fields, "sec-fetch-dest: empty\n") != NULL);
+        if (strcmp(left, asked[1].fields) != 0)
+            fprintf(stderr, "a page's less its hints:\n%sa worker's:\n%s", left, asked[1].fields);
+        CHECK(strcmp(left, asked[1].fields) == 0);
         settle();
     }
 
@@ -2298,6 +2423,7 @@ int main(void)
         switch_off_cases();
     else {
         basic_cases();
+        tap_cases();
         sharing_cases();
         drip_cases();
         retry_cases();

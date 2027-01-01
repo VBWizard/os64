@@ -1,0 +1,167 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sheet-rules</title>
+<style id="main">
+body { font: 16px sans-serif; margin: 16px; }
+.row { display: flex; align-items: center; margin: 4px 0; }
+.box { width: 100px; height: 28px; margin-right: 12px; background-color: #bbb; flex: none; }
+.keep { background-color: green; }
+pre { font: 13px monospace; margin-top: 12px; }
+</style>
+<script>window.loads = 0;</script>
+<style id="watched"onload="window.loads = (window.loads || 0) + 1">#w { width: 100px; }</style>
+
+<h3>A style sheet's rules, and the page following them</h3>
+<p>Every box ends <b>green</b>, as wide or as narrow as its line says. A wide
+box is a rule a script put there and then changed; a narrow one had a rule
+put on it and taken away again. Red or grey anywhere, or a box the wrong
+width, is a step the page did not follow. The title counts the steps that
+passed; the last few wait for the page to be drawn.</p>
+<div class="row"><div class="box" id="a"></div><span>inserted, then changed through <code>rule.style</code> (wide)</span></div>
+<div class="row"><div class="box" id="b"></div><span>inserted for no element, then pointed here by <code>selectorText</code> (wide)</span></div>
+<div class="row"><div class="box keep" id="c"></div><span>inserted red and wide, then deleted (narrow)</span></div>
+<div class="row"><div class="box" id="d"></div><span>the same on an adopted sheet: <code>rule.style</code> (wide)</span></div>
+<div class="row"><div class="box" id="e"></div><span>the same on an adopted sheet: <code>selectorText</code> (wide)</span></div>
+<div class="row"><div class="box keep" id="f"></div><span>the same on an adopted sheet: deleted (narrow)</span></div>
+<div class="row"><div class="box keep" id="w"></div><span>a rule put on a style element, then its text changed: the rule is gone (narrow)</span></div>
+<div class="row"><div class="box keep" id="s"></div><span>the sentinel, put on and taken off (narrow)</span></div>
+<pre id="out"></pre>
+
+<script>
+var out = document.getElementById('out');
+// Every step, so a page that stops early never reads N/N.
+var STEPS = 42;
+var passed = 0, run = 0;
+function say(line) { out.textContent += line + '\n'; }
+function step(name, saw, want) {
+  run++;
+  var good = saw === want;
+  if (good) passed++;
+  say((good ? 'pass ' : 'FAIL ') + run + ' ' + name + (good ? '' : ': saw ' + JSON.stringify(saw) + ', want ' + JSON.stringify(want)));
+  document.title = 'sheet-rules ' + passed + '/' + STEPS;
+}
+function caught(f) { try { f(); return 'no refusal'; } catch (e) { return e.name; } }
+function el(id) { return document.getElementById(id); }
+function bg(id) { return getComputedStyle(el(id)).backgroundColor; }
+function wide(id) { return el(id).offsetWidth; }
+var GREEN = 'rgb(0, 128, 0)', RED = 'rgb(255, 0, 0)', GREY = 'rgb(187, 187, 187)';
+
+// The page's own sheet, read.
+var main = document.styleSheets[0];
+step('document.styleSheets[0] is the first style element\'s', main.ownerNode, el('main'));
+step('its cssRules: one rule a block', main.cssRules.length, 5);
+step('its first rule is a CSSStyleRule', main.cssRules[0] instanceof CSSStyleRule, true);
+step('its first rule\'s selectorText', main.cssRules[0].selectorText, 'body');
+
+// insertRule, then rule.style.
+var n = main.cssRules.length;
+step('insertRule answers the index', main.insertRule('#a { background-color: red; width: 200px; }', n), n);
+step('the box takes the inserted rule', bg('a') + ' ' + wide('a'), RED + ' 200');
+var ra = main.cssRules[n];
+ra.style.setProperty('background-color', 'green');
+step('setProperty on the rule\'s style', bg('a'), GREEN);
+ra.style.width = '300px';
+step('a named property on the rule\'s style', wide('a'), 300);
+
+// selectorText.
+var rb = main.cssRules[main.insertRule('#nobody { background-color: green; width: 300px; }', main.cssRules.length)];
+step('a rule for no element styles nothing', bg('b') + ' ' + wide('b'), GREY + ' 100');
+rb.selectorText = '#b';
+step('selectorText points it at the box', bg('b') + ' ' + wide('b'), GREEN + ' 300');
+rb.selectorText = '#b:::';
+step('a selectorText that does not parse changes nothing', rb.selectorText, '#b');
+
+// deleteRule.
+var at = main.insertRule('#c { background-color: red; width: 300px; }', main.cssRules.length);
+step('inserted red and wide', bg('c') + ' ' + wide('c'), RED + ' 300');
+main.deleteRule(at);
+step('deleted: the box is as its own rules say', bg('c') + ' ' + wide('c'), GREEN + ' 100');
+step('deleted: the list is one shorter', main.cssRules.length, at);
+
+// The same on an adopted constructed sheet.
+var made = new CSSStyleSheet();
+made.replaceSync('#d { background-color: #bbb; }');
+document.adoptedStyleSheets = [made];
+step('an adopted sheet\'s insertRule', made.insertRule('#d { background-color: red; width: 200px; }', 1), 1);
+step('the box takes it', bg('d') + ' ' + wide('d'), RED + ' 200');
+made.cssRules[1].style.setProperty('background-color', 'green');
+made.cssRules[1].style.width = '300px';
+step('the adopted rule changed through its style', bg('d') + ' ' + wide('d'), GREEN + ' 300');
+var re = made.cssRules[made.insertRule('#nobody { background-color: green; width: 300px; }', 2)];
+re.selectorText = '#e';
+step('the adopted rule pointed at its box', bg('e') + ' ' + wide('e'), GREEN + ' 300');
+at = made.insertRule('#f { background-color: red; width: 300px; }', 3);
+step('inserted red and wide on the adopted sheet', bg('f') + ' ' + wide('f'), RED + ' 300');
+made.deleteRule(at);
+step('deleted from the adopted sheet', bg('f') + ' ' + wide('f'), GREEN + ' 100');
+step('an adopted sheet refuses an @import', caught(function () { made.insertRule('@import url(x.css);', 0); }), 'SyntaxError');
+
+// What insertRule and deleteRule refuse, each by name, and a refusal changes nothing.
+var before = main.cssRules.length;
+step('an index past the end', caught(function () { main.insertRule('p { color: red; }', before + 1); }), 'IndexSizeError');
+step('deleteRule past the end', caught(function () { main.deleteRule(before); }), 'IndexSizeError');
+step('text that is no rule', caught(function () { main.insertRule('p { color: red; } q { color: blue; }', 0); }), 'SyntaxError');
+step('a selector that does not parse', caught(function () { main.insertRule('p::: { color: red; }', 0); }), 'SyntaxError');
+step('an @import after a style rule', caught(function () { main.insertRule('@import url(x.css);', 1); }), 'HierarchyRequestError');
+step('an @charset anywhere', caught(function () { main.insertRule('@charset "utf-8";', 0); }), 'HierarchyRequestError');
+step('the refusals changed nothing', main.cssRules.length, before);
+
+// The sanitizer's steps: a document of its own, a style in its head, one
+// rule inserted and read back whole, nothing painted.
+var doc = document.implementation.createHTMLDocument('');
+var held = doc.createElement('style');
+doc.head.appendChild(held);
+var sheet = held.sheet;
+sheet.insertRule('a { color: red', 0);
+step('sanitizer: one rule', sheet.cssRules.length, 1);
+step('sanitizer: a CSSStyleRule', sheet.cssRules[0] instanceof CSSStyleRule, true);
+step('sanitizer: the unclosed rule reads back closed', sheet.cssRules[0].cssText, 'a { color: red; }');
+var held2 = doc.createElement('style');
+doc.head.appendChild(held2);
+held2.sheet.insertRule('a { content: "</style>"', 0);
+step('sanitizer: a string closed, and </style> kept as text', held2.sheet.cssRules[0].cssText, 'a { content: "</style>"; }');
+
+// The sentinel: a rule put last in a live sheet, read back by its text and
+// by the style it gives, then taken away.
+var last = main.insertRule('#s { width: 123px; }', main.cssRules.length);
+step('sentinel: put last', last, main.cssRules.length - 1);
+step('sentinel: read back by cssText', main.cssRules[last].cssText, '#s { width: 123px; }');
+step('sentinel: read back by its computed style', getComputedStyle(el('s')).width, '123px');
+main.deleteRule(last);
+step('sentinel: taken away', getComputedStyle(el('s')).width, '100px');
+
+// A rule put on a style element's sheet, then its text changed: the sheet
+// is made again from the text and the rule is gone. A rule change fires no
+// `load`; a text change does.
+var watched = el('watched');
+watched.sheet.insertRule('#w { width: 300px; }', 1);
+step('a rule put on the watched sheet', bg('w') + ' ' + wide('w'), GREEN + ' 300');
+
+function frames(k, then) { if (k === 0) { then(); return; } requestAnimationFrame(function () { frames(k - 1, then); }); }
+function until(test, ms, then) {
+  var end = Date.now() + ms;
+  (function look() { if (test() || Date.now() > end) then(); else setTimeout(look, 20); })();
+}
+// The watched style's first `load` is waited for, since when it fires
+// against the window's `load` is not what this page tests.
+function later() { until(function () { return window.loads >= 1; }, 3000, sample); }
+function sample() {
+  var loadsAtFirst = window.loads;
+  step('the watched style fired load once', loadsAtFirst, 1);
+  watched.sheet.cssRules[1].style.setProperty('width', '320px');
+  watched.sheet.deleteRule(0);
+  frames(3, function () {
+    setTimeout(function () {
+      step('rule changes fire no load', window.loads, loadsAtFirst);
+      watched.textContent = '#w { width: 100px; }';
+      step('a text change makes a new sheet from the text', watched.sheet.cssRules.length, 1);
+      step('the rule a script put there is gone', bg('w') + ' ' + wide('w'), GREEN + ' 100');
+      until(function () { return window.loads === loadsAtFirst + 1; }, 3000, function () {
+        step('a text change fires load again', window.loads, loadsAtFirst + 1);
+        say(passed === STEPS ? 'all ' + STEPS + ' steps passed' : (STEPS - passed) + ' of ' + STEPS + ' steps FAILED');
+      });
+    }, 100);
+  });
+}
+if (document.readyState === 'complete') later(); else window.addEventListener('load', later);
+</script>

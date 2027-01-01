@@ -30,15 +30,18 @@ typedef struct yonder_mail yonder_mail_t;
 #define YONDER_STREAM_CHUNKS 16
 
 // How a fetch ended. `page` false means there never was one: `reason` is
-// then libway's sentence, and no head was posted; `offer.url` set means it
-// was a reply that is no page, which the window offers to save instead of
-// showing the sentence.
+// then libway's sentence, and no head was posted; `offer.file` set means the
+// reply was a file, which the window offers to save instead of showing the
+// sentence (one with no `offer.url` answered a POST and cannot be asked for
+// again); `no_content` set means it was a 204 or 205, which leaves the
+// document shown where it is.
 typedef struct {
     bool page;
     os64_fetch_status_t fetch;
     char reason[WAY_SENTENCE_MAX];
     way_cookies_short_t cookies_short;      // the leg's (way.h), for the page's record
-    way_offer_t offer;                      // the leg's: a reply that was no page, to save
+    way_offer_t offer;                      // the leg's: a reply that was a file, to save
+    int32_t no_content;                     // the leg's: 204, 205, or 0
     // A frame's load with no page: the rule that refused it
     // (way_frame_load_t's verdict, ALLOWED when none did) and the address
     // that drew it. A page's load leaves them ALLOWED and "".
@@ -63,6 +66,11 @@ uint32_t yonder_mail_ask(yonder_mail_t *mail, const char *question);
 bool yonder_mail_wait(yonder_mail_t *mail, uint32_t number, bool (*cancelled)(void *ctx),
                       void *ctx);
 
+// The head's policies (way_head_t.csp) go with it: the post hands the
+// caller's hold to the mailbox and the take hands it to the window, so one
+// thread at a time has the list, and a mailbox dropped with its head
+// untaken lets go of it.
+//
 // The stream, the job's side. The head once, then the body as it is read,
 // then the verdict once. A post waits for room in 100 ms steps, asking
 // `cancelled` between them and waking early when the window makes room;

@@ -27,10 +27,12 @@ typedef enum {
 
 #define THREAD_USER_STACK_VIRTUAL_START 0x1000
 #define THREAD_USER_STACK_SIZE  0x100000	//1MB user stack: every thread's, unless a program asks more
-// The most a program may ask for its main thread (SCRIPT_STACK.md § 4): a
-// PT_GNU_STACK size from THREAD_USER_STACK_SIZE up to this is kept, any
-// other gets the default. The stack is physical and contiguous, so the cap
-// keeps one program from asking for the machine.
+// The most a program may ask for one thread's stack: its main thread's
+// PT_GNU_STACK size (SCRIPT_STACK.md § 4), from THREAD_USER_STACK_SIZE up to
+// this, is kept and any other gets the default; a spawned thread's size
+// (the `thread` syscall's fifth argument, WORKERS.md § The thread's stack)
+// past this is refused. The stack is physical and contiguous, so the cap
+// keeps one thread from asking for the machine.
 #define THREAD_USER_STACK_MAX   0x1000000	//16MB
 #define THREAD_USER_STACK_INITIAL_VIRT_ADDRESS THREAD_USER_STACK_VIRTUAL_START + THREAD_USER_STACK_SIZE - 8
 
@@ -258,8 +260,10 @@ _Static_assert(offsetof(thread_t, fpuState) % FPU_IMAGE_ALIGN == 0,
 
 // `userStack` is the ring-3 stack the program asked for, 0 for the default
 // (THREAD_USER_STACK_SIZE): a task's main thread takes its PT_GNU_STACK
-// size, a spawned thread 0. The size it got is the thread's esp3Size, which
-// every reader of the stack's bounds uses.
+// size, a spawned thread what its `thread` syscall asked. A spawned thread
+// (`mayRefuse`) gets that size or is refused; a main thread falls back to
+// the default. The size it got is the thread's esp3Size, which every reader
+// of the stack's bounds uses.
 // `mayRefuse`: NULL, with nothing taken, when the memory for the thread or
 // its stacks cannot be had (a thread a program asked for). Without it an
 // allocation that fails panics, as a task's first thread always has:

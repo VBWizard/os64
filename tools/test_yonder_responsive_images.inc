@@ -96,6 +96,10 @@ static void responsive_window_cases(void)
           "responsive resize: display and native selection converge");
     canvas_source_release(g.page.way.doc,&view);
     sizes_close();
+    /* An icon's two registered names, and not the two Chrome 159 passes over. */
+    check(image_type_supported("image/x-icon") && image_type_supported("image/vnd.microsoft.icon") &&
+          !image_type_supported("image/ico") && !image_type_supported("image/x-win-bitmap"),
+          "responsive picture: a source of an icon's type is taken");
 
     sizes_open("<!doctype html><base href='https://a.test/images/'><img id=pic srcset='small.png 400w, large.png 800w' sizes='auto, 400px'>",
         "SIZED 400x200");
@@ -153,6 +157,9 @@ static void responsive_mutation_cases(void)
     check(canvas_source(g.page.way.doc,node,false,&view)==OS64_DOM_IMAGE_BROKEN && !view.pending,
           "responsive: invalid source set without fallback settles as broken");
     responsive_set(node,"srcset","");
+    check(canvas_source(g.page.way.doc,node,false,&view)==OS64_DOM_IMAGE_BROKEN && !view.pending,
+          "responsive: an empty src settles as broken");
+    check(os64_html_remove_attr(g.page.way.doc,(os64_html_node_t *)node,"src")==OS64_HTML_OK,"responsive: src removed");
     canvas_source(g.page.way.doc,node,false,&view);
     check(view.empty && !view.pending,"responsive: clearing sources completes without an image");
     sizes_close();
@@ -398,14 +405,14 @@ static void responsive_turn_check_cases(void)
           "turn checks: a picture's source changed, which only yonder sees, is found and its load told");
     (void)turn_check_quiet(4);
     check(turn_check_quiet(10)==0,"turn checks: and quiet again");
-    // An image of a document made by script (createHTMLDocument), which
-    // shares the page's storage and so loads where it is; inserted into the
-    // page, it is not told again, and the turns are quiet after.
-    check(probe_text_is("out3","loaded 50 1"),"turn checks: an image of a script's document loads where it is");
+    // An image of a document made by script (createHTMLDocument), which no
+    // window shows, is not asked for; inserted into the page it is, its
+    // load told once, and the turns are quiet after.
+    check(probe_text_is("out3","waiting"),"turn checks: an image of a script's document does not load there");
     responsive_set(probe_id("trigger"),"data-go","1");
     for(int t=0;t<12;t++){responsive_drain();script_turn();}
     check(probe_text_is("out3","loaded 50 1") && probe_id("trigger")->parent->last_child->tag==OS64_HTML_TAG_IMG,
-          "turn checks: inserted into the page, its load is not told again");
+          "turn checks: inserted into the page, it loads, told once");
     (void)turn_check_quiet(4);
     check(turn_check_quiet(10)==0,"turn checks: and quiet once more");
     // A drawing whose argument forces a layout: the layout's damage visit
@@ -424,8 +431,26 @@ static void responsive_turn_check_cases(void)
     data_pool_close();probe_drop();
 }
 
+/* decode() on an image still loading settles after its load event, as its
+ * own task: the page's order is load, then the promise. */
+static void responsive_decode_case(void)
+{
+    probe_page("<!doctype html><p id=out>waiting</p><img id=i><script>"
+        "var seen=[],i=document.getElementById('i');i.onload=function(){seen.push('load '+i.complete)};"
+        "i.src='data:image/png,SIZED%2080x40';"
+        "i.decode().then(function(){seen.push('decoded '+i.naturalWidth);"
+        "document.getElementById('out').textContent=seen.join()},"
+        "function(e){document.getElementById('out').textContent='rejected '+e.name});"
+        "</script>",true);
+    data_pool_open();responsive_serial_pool();script_turn();
+    for(int t=0;t<8;t++){responsive_drain();script_turn();}
+    check(probe_text_is("out","load true,decoded 80"),"responsive: decode settles after the image's load event");
+    data_pool_close();probe_drop();
+}
+
 static void responsive_image_cases(void)
 {
+    responsive_decode_case();
     responsive_parser_cases();responsive_window_cases();responsive_mutation_cases();responsive_script_cases();
     responsive_turn_check_cases();
     responsive_gallery_case();responsive_cors_case();responsive_invalidation_cases();responsive_first_poll();

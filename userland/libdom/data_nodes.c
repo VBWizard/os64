@@ -111,8 +111,8 @@ int d_data_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
             return -1;
     }
     JSValueConst document = dom->prototypes[D_PROTO_DOCUMENT]->value;
-    if (d_method_named(dom, ctx, document, "createCDATASection", data_member, 1, C_CDATA) < 0 ||
-        d_method_named(dom, ctx, document, "createProcessingInstruction", data_member, 2, C_PI) < 0)
+    if (d_method(dom, ctx, document, "createCDATASection", data_member, 1, C_CDATA) < 0 ||
+        d_method(dom, ctx, document, "createProcessingInstruction", data_member, 2, C_PI) < 0)
         return -1;
     return 0;
 }

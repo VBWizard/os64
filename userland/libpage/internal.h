@@ -146,6 +146,12 @@ bool p_state_normalize(os64_page_t *page);
 int64_t p_state_choose(os64_page_t *page, int32_t control, int32_t option, bool on);
 void p_state_reset(os64_page_t *page, int32_t form);
 bool p_stale(const os64_page_t *page);
+// The document's version as libpage counts it (page.h): beyond the state
+// bits, which nothing here reads.
+static inline uint64_t p_version(const os64_html_document_t *doc)
+{
+    return os64_html_version_beyond_state(doc);
+}
 
 // Node to index, and string to index. Open addressing over a power-of-two
 // table: the model is walked once and asked many times, and a face asks per
@@ -189,6 +195,8 @@ struct os64_page {
     // document's own, else another document libhtml keeps beside it (one a
     // script made: os64_page_base_url_in).
     const os64_html_node_t *base_root;
+    // The first `<base target>`'s value, NULL for none (os64_page_base_target).
+    const char *base_target;
     os64_url_t document, base;
     bool document_hierarchical, base_hierarchical;
     char document_scheme[OS64_URL_SCHEME_MAX];
@@ -434,8 +442,11 @@ typedef struct {
 // itself. `reason` says why when it answers false.
 bool p_submitter(const os64_page_t *page, int32_t form, os64_page_what_t what,
                  int32_t *submitter, os64_page_reason_t *reason);
-// What the submitter overrules, folded onto the form's own answers.
-void p_effective(const os64_page_t *page, int32_t form, int32_t submitter,
+// What a submitter says of the submission, as its element spells it.
+void p_overrides(os64_page_t *page, const os64_html_node_t *submitter, os64_page_overrides_t *out);
+// What the submitter overrules (`by`, NULL for a form submitting itself),
+// folded onto the form's own answers.
+void p_effective(const os64_page_t *page, int32_t form, const os64_page_overrides_t *by,
                  const os64_page_ref_t **action, os64_page_method_t *method,
                  os64_page_enctype_t *enctype, bool *novalidate);
 // Constraint validation. False and `*control` names the first failure.

@@ -1050,8 +1050,9 @@ rows in `modern.c`, a file each in libdom, and yonder's store.
   standard counts (two bytes a UTF-16 code unit of every key and value),
   plus a cap of 65,536 keys, which bounds what the quota cannot (a
   one-character key costs the quota two bytes and the heap a record). An
-  opaque origin (a file, `about:blank`) gets areas that work and are kept
-  nowhere. `key(n)`'s order is the map's: a removal moves the last key into
+  opaque origin is refused both areas, as other browsers refuse it, except a
+  file document's, which gets areas that work and are kept nowhere (IFRAME.md
+  § As built, F3.1). `key(n)`'s order is the map's: a removal moves the last key into
   its place, so a change list of n removals (what `clear()` makes) is
   linear work.
 - **`performance`** (`performance.c`): `now()` and `timeOrigin` coarsened
@@ -1061,6 +1062,13 @@ rows in `modern.c`, a file each in libdom, and yonder's store.
   writer; the legacy `timing` and `navigation` objects and the `navigation`
   entry. The connection phases yonder does not measure read as
   `fetchStart`, `secureConnectionStart` too for an https page.
+  A window's `memory` is Chrome's MemoryInfo, a new one at each read
+  holding the runtime's heap in exact bytes, a sample repeated for 50 ms
+  on the page's clock: `usedJSHeapSize` the engine's live blocks (libjs patch 0068's
+  count), `totalJSHeapSize` what the engine holds from the host, its
+  arenas whole, `jsHeapSizeLimit` the engine's memory limit. A page is one
+  runtime, so every frame of it, a sandboxed one too, reads the page's
+  numbers (`tools/pages/performance-memory.html`).
 - **`URL`, `URLSearchParams`** (`url.c`), over `os64_page_resolve_in` with
   no document, so a script's address and a link's agree: every component
   and setter, `canParse`, `parse`, `toJSON`, and URLSearchParams whole,
@@ -1263,8 +1271,9 @@ the style object and WPT all see it go with the switch.
   step 10): `flow_visit_groups` hands each ring that meets the view to
   `flow_visitor_t.outline` in a layer of its own, after the context's
   members and before its group closes. The ring, not the box's overflow,
-  is what is asked to meet the view. There was no default focus ring to
-  move: `:focus` never matches, and yonder's widgets draw their own.
+  is what is asked to meet the view. The user agent's focus ring is one
+  of these outlines, `auto`, given to a `:focus-visible` element by
+  libflow's sheet (FOCUS.md § 6).
 - **`object-fit` and `object-position`** (Images 3 § 4.5, § 4.6): a
   picture is placed by `yonder_object_rect` and cut to its content box.
   Images 4's pairs (`cover scale-down`) are not read.
@@ -1412,7 +1421,8 @@ and a tenth the new cases found) and read for design. Four rows in
   scrollbars, what a media query reads), `outerWidth`/`outerHeight` (the
   window's frame, unzoomed), `scroll`/`scrollTo`/`scrollBy` (two numbers
   or a ScrollToOptions; `smooth` done at once; non-finite is 0; the
-  host clamps), `document.scrollingElement` (CSSOM View's, quirks
+  host clamps; a read of the scroll position has the host make a layout
+  it put off first, `scroll_current`), `document.scrollingElement` (CSSOM View's, quirks
   included), `onscroll`/`onresize`, and window's `focus()` and `blur()`,
   which do nothing (the window is the person's to raise; added when the
   corpus replay showed a site's analytics script reaching
@@ -1687,7 +1697,7 @@ link yonder refused.
   `.checked` of every field). Past that probe 1.12.4 reads
   `e.attributes[name]`: the acceptance is met for 3.5.1 and moves to Slice
   0d for 1.12.4.
-- **`javascript:` links** (HTML § 7.4.2.3.3): `follow_link_asked`, which a
+- **`javascript:` links** (HTML § 7.4.2.3.3): `link_followed`, which a
   person's click and a script's `click()` both reach, hands such an
   address to the page's script host before libway is asked
   (`yonder_scripts_address`): the address after its scheme percent-decoded,
@@ -2194,7 +2204,8 @@ address libpage's grammar refuses; a clone's body not reached by an
 abort; an XHR the host would not start erroring inside `send()`; a
 request the pool has no slot for; non-enumerable operations; QuickJS's
 Proxy `ownKeys` duplicates; the WPT runner's port; a released reader's
-`closed` not marked handled; a redirect's `Referrer-Policy` not applied;
+`closed` not marked handled; a redirect's `Referrer-Policy` not applied
+(paid 2026-12-27, ORIGIN.md § 11a);
 `XMLHttpRequest.send(document)` sending the object's string.
 QuickJS's four further parser paths (§ libjs) become libjs patch 0011, a
 small PR of its own right after this slice merges (Fable's ruling); the
@@ -2272,7 +2283,7 @@ prototype makes it.
 |---|---|
 | `os64_dom_options_t.entropy` | `length` bytes (at most 65,536) of the host's randomness into the binding's scratch, true when all are there; NULL refuses every ask |
 | `os64_tls_entropy` (libtls, `tls.h`) | `/dev/random` read until every byte is in, false for a source that cannot be opened or runs short; the TLS engine's entropy callback and yonder's hook both call it |
-| `way_url_trustworthy` (libway, `origin.h`) | Secure Contexts' potentially trustworthy URL, the one copy: mixed content, the referrer's downgrade and `isSecureContext` ask it |
+| `way_url_trustworthy` (libway, `origin.h`) | Secure Contexts' potentially trustworthy URL, the one copy: mixed content and `isSecureContext` ask it |
 | `d_interface_class` (classic.c) | an interface whose objects the binding makes: its class, its held prototype and its Illegal-constructor interface object |
 | `d_view_kind` (encoding.c) | WebIDL's ArrayBufferView told by class: a typed array's kind, a DataView, or neither |
 | `D_EVENT_ONLINE`, `_OFFLINE`, `_LANGUAGECHANGE` | event kinds the binding names and nothing fires, so window has handlers for them and the body reflects them |
@@ -2429,20 +2440,19 @@ address its navigation was asked from, and for a Reload the reloaded
 page's own referrer, which the page replacing it keeps though the Reload's
 request names nothing; a Reload is always of the page on screen).
 
-**How readyState tracks the host's dispatches.** One rule, one copy:
-`os64_dom_readiness_after` (dom.h) says DOMContentLoaded at the document
-moves `loading` to `interactive` and load at window moves either to
-`complete`. `os64_dom_dispatch` moves the binding's readiness by it before
-anything else, heard or not, and with the switch on fires
-`readystatechange` at the document as a task of its own just before the
-event, folding the two outcomes into one. yonder's host would not call the
-binding for an event nothing listens to, so it moves its own readiness by
-the same rule at every dispatch it is asked for, calls the binding when
-the readiness moved even if nothing hears the event, and hands the
-readiness to a binding it makes late (a page whose first script is a click
-after its load is born `complete`). The divergence, booked: yonder runs a
-page's deferred scripts before its DOMContentLoaded, so they read
-`loading` where HTML's are `interactive`.
+**How readyState moves.** The parse's end moves `loading` to `interactive`
+by a call of its own (`os64_dom_interactive`, yonder's
+`yonder_scripts_interactive`), because the deferred scripts run after it and
+before DOMContentLoaded (LOAD_ORDER.md). Load at window moves either to
+`complete`, by one rule with one copy, `os64_dom_readiness_after` (dom.h):
+`os64_dom_dispatch` moves the binding's readiness by it before anything
+else, heard or not. With the switch on each move fires `readystatechange` at
+the document as a task of its own, load's just before the event, the two
+outcomes folded into one. yonder's host would not call the binding for an
+event nothing listens to, so it moves its own readiness by the same rule,
+calls the binding when the readiness moved even if nothing hears the event,
+and hands the readiness to a binding it makes late (a page whose first
+script is a click after its load is born `complete`).
 
 **createEvent's table, as built** (DOM § 4.5, matched without regard to
 ASCII case, with the switch on):
@@ -2468,7 +2478,8 @@ setter is a classic fix, every page's.
 | Seam | What it is now |
 |---|---|
 | `os64_dom_options_t.readiness` | where the document stands as the binding is made; `LOADING`, the zero value, during the parse |
-| `os64_dom_readiness_after` (dom.h) | the readiness rule, pure; the binding's dispatch and yonder's host both move by it |
+| `os64_dom_interactive` (dom.h) | the parse is over: `loading` to `interactive`, with its readystatechange |
+| `os64_dom_readiness_after` (dom.h) | what a dispatch does to the readiness, pure; the binding's dispatch and yonder's host both move by it |
 | `os64_dom_options_t.referrer` | `document.referrer`, copied as the binding is made (`d_document_setup`) |
 | `os64_dom_options_t.last_modified` | the response's Last-Modified in epoch seconds, `OS64_DOM_NO_DATE` for none |
 | `os64_dom_options_t.focus` | the host's focused element in the window's document and whether the document has focus, asked at every read |
@@ -2691,9 +2702,9 @@ every rule).
   first placed frame of an Error's own stack (where the running script is
   when the binding reports and the value has none), the filename the
   address of the script whose failure it is, else the page's.
-- **Muted errors.** What a script from another origin than the page's (the
-  host fetches every script without CORS) throws or reports is told to the
-  page as `Script error.` and nothing more, and its rejections fire no
+- **Muted errors.** What a script from another origin than the page's,
+  fetched without CORS (its element has no `crossorigin`), throws or
+  reports is told to the page as `Script error.` and nothing more, and its rejections fire no
   event, nor a `rejectionhandled` when a handler reaches one later. ONE
   rule, never parsed from stack text (Opus's ruling on the cold read):
   every script is compiled under a synthetic name the binding owns,
@@ -2783,7 +2794,7 @@ passes, 9 of them required, none of it a change in what yonder does:
 | Directory | Page | The page's own failure | Lost (required) |
 |---|---|---|---|
 | `dom/nodes` | `Element-classlist.html` | `createElementNS` absent (P1-Db) | 283 (0) |
-| `dom/nodes` | `insertion-removing-steps/later-script-removed-by-earlier-script.html` | an inserted script runs after its insertion, not during it, so its own assertion fails | 2 (0) |
+| `dom/nodes` | `insertion-removing-steps/later-script-removed-by-earlier-script.html` | an inserted script ran after its insertion, not during it, so its own assertion failed (paid with SCRIPT_INSIDE.md, which runs it inside the verb: the page now ends without an error of its own) | 2 (0) |
 | `html/browsers/the-window-object` | `window-properties.https.html` | no frame (`contentWindow`) | 36 (0) |
 | `css/cssom` | `getComputedStyle-detached-subtree.html` | no frame (`contentDocument`) | 1 (1) |
 | `fetch/api/response` | `response-stream-disturbed-1.any.html` | a released reader's `closed` rejects unhandled (DEBTS; the binding cannot mark it handled) | 8 (8) |
@@ -2874,6 +2885,9 @@ walked past; what replaced it is above, under **Muted errors**.)
 2. No element has an `onerror` property (`document.body.onerror` is an
    expando), though any element's `onerror` attribute is a handler for an
    `error` event dispatched at it: nothing fires `error` at an element yet.
+   (Turned round 2026-12-19, once yonder fired `error` at pictures,
+   scripts and sheets: the row gives every element `onerror`, a body's and
+   a frameset's window's; DEBTS.md's two rows on it are paid.)
 3. A failure's events fire in its own task, where HTML queues one (DEBTS).
 4. `onerror`'s location is the engine's (DEBTS): an inline script's line
    from the script, a non-Error's line 0.
@@ -2964,7 +2978,7 @@ makes one (the one `get message()` there is reportError's argument in
 
 **Booked** (DEBTS.md): an error event's place; the events in the failing
 task; a script's microtasks before its error event; the stack naming
-`os64-script:<n>`; muted `crossorigin` scripts; a task's second exception; the body's
+`os64-script:<n>`; a task's second exception; the body's
 IDL for the three new handlers; and, for 0011b and Fable, an Error made by
 code compiled under memory pressure reading past a heap block in
 `build_backtrace`, which P2a's first engine sweep (compile and run both
@@ -3117,8 +3131,9 @@ of the table (LIBDOM.md § P2b's rows has every rule):
   the primitives and their wrapper objects, Date, RegExp, ArrayBuffer
   (resizable ones keep their maximum) and every view, Map and Set, Error
   and its six kinds (with an own `cause` and `stack`), arrays, ordinary
-  objects (getters run, in [[OwnPropertyKeys]] order), Blob, File and
-  DOMException, a value met twice being one value in the copy; anything
+  objects (getters run, in [[OwnPropertyKeys]] order), Blob, File,
+  DOMException, ImageData and CryptoKey (WEB_CRYPTO.md § A key in a
+  message), a value met twice being one value in the copy; anything
   else is a DataCloneError. The transfer list's ArrayBuffers are copied
   into the record and detached once the clone has succeeded whole.
 - **`postMessage`, `onmessage`, `onmessageerror`** and **`MessageEvent`**
@@ -3127,8 +3142,8 @@ of the table (LIBDOM.md § P2b's rows has every rule):
   is cloned, one task per message queued at the target window and run by
   the host (`os64_dom_message_fire`), the targetOrigin checked as it runs,
   the clone read in the target's realm, `messageerror` when it cannot be
-  (kept for frames: in one realm every refusal the reader can meet ends
-  the task, so no page reaches it today).
+  (between frames: a realm reads what it wrote itself, but for a refusal
+  that ends the task).
   `MessageEvent`'s constructor, `initMessageEvent` and
   `createEvent('MessageEvent')`; its `ports` was an empty frozen array,
   there being no MessagePort then (IFRAME.md's F.18 gives it the ports a
@@ -3140,13 +3155,49 @@ of the table (LIBDOM.md § P2b's rows has every rule):
   HTML's computeDeadline (50 ms, or the next timer) has not passed, read
   again at every `timeRemaining()`; a `timeout` is a timer of the
   window's, which calls the callback timed out if no period ran it first.
-- **yonder** runs a page's posted messages and due timers by when each was
-  queued, a timer first on a tie, in every page's turn (`queued_task`),
-  the view's events first in a turn once a rendering opportunity while
+- **yonder** runs a page's posted messages and due timers in the order
+  they were queued (§ The order of the queued tasks, below), in every
+  page's turn (`queued_task`), the view's events first in a turn once a rendering opportunity while
   those keep coming (`yonder_scripts_view_due`), and the shown page's idle
   callbacks when its turn finds nothing else to run;
   the bell brings the loop back while one is due and the ticker is offered
   the time the next idle period may start.
+
+**The order of the queued tasks.** What a page queues runs in the order it
+was queued, whatever kind it is: its messages and its ports', a Trusted
+Types or CSP violation's event, a FileReader's read, a storage event, what
+its workers and other windows send it, and its timers. HTML leaves a
+browser free to choose between task sources; Chrome 159 does not use that
+freedom here, and pages lean on it: `tools/tt_captures/chrome_hand_order.txt`
+has every pair twenty times over, in a page, a frame and a worker, and none
+of them ever came out both ways. A clock cannot say which was first, since
+a page queues many things in one millisecond, so each queued task has a
+NUMBER (`os64_dom_task_number`), one count for the program, atomic, since
+workers' and links' reader threads queue for a page too. The lowest runs.
+
+| What | Its number, had when |
+|---|---|
+| A message, or a task of the binding's own that rides the messages' queue | it joins its window's queue; one waiting on a port, as the port starts |
+| A timer with no delay | it is set (an interval's: re-armed) |
+| A timer with a delay, 4 ms among them for one of no delay set more than five deep | the first look after it falls due (`os64_dom_task_due`): behind all that was queued by then, so a delay that ran out while a task was busy runs after what that task queued. Several found together: by when each fell due, then in the order set |
+| What a worker sends its page, or a page its worker | it goes on the other's inbox, under that inbox's lock. A record on a port's lane is queued at the port, and numbered there, when its reader hands it over |
+| Another window's message | its reader has taken it whole |
+| Custom element reactions owed | 0: before all of them |
+
+`os64_dom_task_due` is the one place the rule is written. A page's turn, a
+frame's (both `queued_task`) and a worker's (`serving_task`) ask it which
+of the binding's own is first and hold that number against their inboxes';
+`os64_dom_message_fire_until`, having dropped a message nobody hears, stops
+at a timer, or at what the host holds, numbered before the next. A source
+that ran no task (that one, or a worker's lane records, which are none) has
+the others asked again in the same turn, so nothing it left is passed over,
+nor left waiting as the loop sleeps. Nothing starves: what a page queues
+without end is numbered behind the timer already waiting. The times messages and
+timers keep say when the loop must wake and how long a source has waited
+(task_order.h), not which is first. Outside the rule are microtasks, before
+them all, and an animation frame, which is no queued task. A file's
+read, and a message a script posts while its document is parsed, take
+their place by yonder's own steps, not by Chrome's (DEBTS.md).
 
 **The frame rule** (IFRAME.md § What the open slices do now, "0e P2b";
 § The cluster and the window proxy, its `postMessage` paragraph). P2b's
@@ -3196,7 +3247,8 @@ same-window `postMessage` is that design with the target the caller:
    that asks for itself again runs once a turn of yonder's loop and holds
    it busy for as long as the page wants. Any other request lets the next
    period start at once.
-3. **Messages and timers are run by when each was queued.** HTML leaves
+3. **Messages and timers run in the order they were queued** (§ The order
+   of the queued tasks). HTML leaves
    task sources' order to the browser; a fixed order (messages first)
    would let a page whose every message posts another starve its own
    timers, and the setImmediate trick is exactly that shape. Such a page
@@ -3385,13 +3437,14 @@ kept records said `MISSING script module`.
   `exception`, never to an unhandled rejection; a compile's syntax error
   is its outcome's alone, since no task is running to report it.
 - **The page's module map** (`yonder/modules.c`, one per script host, so
-  one per realm). A module is fetched as HTML fetches one: a CORS GET with
-  same-origin credentials through the page's own request path (slice 2's
+  one per realm). A module is fetched as HTML fetches one: a CORS GET,
+  asked for as the script naming it says (§ How a module is asked for),
+  through the page's own request path (slice 2's
   fetch job, the answer told from a fetch()'s by `YONDER_MODULE_TOKEN`),
   ok, a 2xx, typed as JavaScript (`os64_dom_javascript_mime`), read as
   UTF-8 (`script_decode.c`, split out of the script job so both share
   it). Each is compiled as it lands and its imports fetched, each URL
-  once; a graph is READY when everything it reaches is in. An inline
+  once if it can be had; a graph is READY when everything it reaches is in. An inline
   module a running script connects (or `document.write` writes) cannot
   be compiled mid-call: it waits PENDING and the next step compiles it.
   The map keeps every source, because the engine asks the loader again
@@ -3400,7 +3453,7 @@ kept records said `MISSING script module`.
 - **Errors as HTML reports them.** A module not fetched or not JavaScript
   fails its graph and runs nothing. A syntax error is BROKEN, not failed:
   the run reaches it, the engine compiles it again from its source and
-  throws, and the window hears the SyntaxError; an entry that is itself
+  throws, and the window hears what the compile threw; an entry that is itself
   broken runs a one-line `import '<entry>'` in its place. A bare
   specifier throws its TypeError at the run. Each is on the record by its
   module's address.
@@ -3413,9 +3466,10 @@ kept records said `MISSING script module`.
   `currentScript`, its owed error events settled after. `type=importmap`
   was on the record as missing until § Import maps, as built, registered
   it. A classic script's `import()` resolves against the script's own
-  address (`os64_dom_script_address`), which is how a bundler's lazy
-  chunk loads. With the switch off nothing of this exists and a module is
-  missing, as before.
+  address (`os64_dom_script_imports`), which is how a bundler's lazy
+  chunk loads; another site's script has none to resolve against without
+  `crossorigin` (§ How a module is asked for). With the switch off nothing
+  of this exists and a module is missing, as before.
 - **libdom** tells the host of a module a verb connects, as of a classic
   script (it skipped them, so a loader's module never reached yonder), and
   reflects a script's `type`, `defer` and `noModule`: a loader's
@@ -3455,7 +3509,7 @@ kept records said `MISSING script module`.
   of 269 (99 `[required]`, each failing with the switch off; the two left
   out pass either way). The rest is DEBTS.md § ES modules (a script
   element's load and error events, `async = false` ordering, import maps,
-  import.meta.resolve, JSON and CSS modules), workers and
+  JSON and CSS modules), workers and
   frames, and pages that need a `.py` handler or a server's delay. The
   preloads add two directories to `tools/wpt_fetch.sh` and to the
   expectations: `html/semantics/document-metadata/the-link-element` 1 → 2
@@ -3496,6 +3550,57 @@ kept records said `MISSING script module`.
   focused element is not a text field, and its absence unmounted the app.
 - **P5**: GitHub's page, Chris's to run.
 
+### How a module is asked for
+
+*2026-12-27. Chrome 159 was captured first (the frames-f3 kit's
+`workerscope/`, page `ws_m1.html`: every way a page asks for a module, under
+five page policies, and every answer), then yonder on the same page.*
+
+**What the request says is its asker's to say.** HTML gives each script its
+fetch options and its base address, and hands them to what the script
+imports. So a module's request says `Sec-Fetch-Dest: script`, and:
+
+| asked for by | credentials and policy | referrer |
+|---|---|---|
+| a module script's `src`, a preload | the element's `crossorigin` and `referrerpolicy` | the document |
+| an import statement, or `import()` in a module | the importer's, with the policy its own answer's `Referrer-Policy` named | the importer's base address |
+| `import()` in a classic script | its element's | the script's address; an inline one's, the document's base |
+| the same in another site's script fetched without CORS | its element's | none, and a relative specifier resolves to nothing |
+| `import()` in a string timer | none | none |
+
+`crossorigin=use-credentials` sends another host its cookies; anything else
+sends them to the page's own alone. Two askers of one address are one
+request, the first's. **`Origin` to an element's own host** goes under the
+Chrome agent alone (the preset's `element_origin`): the Fetch standard names
+no origin on a same-origin GET, and Chrome does for the CORS request of a
+script, a style sheet and a picture, though not for a sound's or a video's
+nor for its own `fetch()`. Firefox names none.
+
+**A module that could not be had is asked for again** by the next script
+element or `import()` that reaches it, as HTML's map keeps no failed fetch.
+Three `import()`s of one address made together are still one request, whose
+failure they share: the engine tells the loader which call it is serving
+(libjs patch 0074). A script waiting on the module hears `error`, unless
+something asked for the module again before its graph was next looked at. An
+ask walks its graph once and asks once for whatever in it failed. A module
+the engine loaded for an `import()` in part, having stopped at an import
+that failed, is compiled by the map when a script's graph reaches it, so
+the imports after that one are asked for before anything runs. A preload is
+one ask, though the parse looks at its link many times. What was fetched is
+never fetched again: a module with a syntax error, or one that threw,
+throws its error again for a second script element, evaluating nothing.
+
+**What a page is told.** An `import()` that fails throws a TypeError naming
+the address the call was given, however deep the module that failed; the
+words are the agent's, in one table (libjs `words.inc`). `window.onerror`'s
+file is the one its line and column count in, a module's own or another
+frame's script's. An error with no place, as a thrown value that is no
+Error or an import that names no module, is said to be in the page's.
+
+Left: a module's `integrity`, and the place of a throw apart from the
+error's (DEBTS.md). Where the table says none for a policy, the document's
+is the one it goes under (ORIGIN.md § 11a).
+
 ### Import maps, as built
 
 Slice 3's DEBTS row, built at the end of the 0f page-fix batch because
@@ -3517,8 +3622,8 @@ Integrity at all (DEBTS.md).
   yonder's `importmap.c` is the rest, pure: "normalize a specifier key",
   "sort and normalize a module specifier map" and the scopes, the merge,
   the resolved module set, and "resolve a module specifier", which every
-  import, static or dynamic, now goes through (`modules.c`
-  `resolve_against`).
+  import, static or dynamic, now goes through
+  (`yonder_import_map_resolve`).
 - **One spelling for an address.** A rule's key and a specifier meet only
   when they are spelled alike, so the map's keys and addresses, the base
   URLs it is asked against and every specifier go through libpage's rule
@@ -3583,9 +3688,9 @@ Integrity at all (DEBTS.md).
 
 **Decisions** (web semantics, mine to make):
 
-1. **A connected map registers after the verb**, as yonder runs every
-   connected inline script, not inside it: no script runs inside a verb
-   here. The stream change makes "after the verb" mean "before the next
+1. **A connected map registers after the verb**, where a connected classic
+   inline script runs inside it (SCRIPT_INSIDE.md): a map goes through the
+   queue. The stream change makes "after the verb" mean "before the next
    markup", which is the part a page can see.
 2. **A module compiled before a map registered resolves again at its
    run.** Its unresolved imports are not in its graph; when it runs, the
@@ -3611,7 +3716,7 @@ Integrity at all (DEBTS.md).
   it, every module the pages logged through `log.js?pipe=sub&name=B` logged
   the template, and the directory said 8 whatever yonder did.
 - **WPT's data-driven cases**, which the directory's own page runs in an
-  iframe through `import.meta.resolve` (yonder has neither), driven
+  iframe through `import.meta.resolve`, driven
   straight into `importmap.c` (`tools/wpt/importmap_cases.py`,
   `tools/test_importmap_host.sh`): 252 checks pass, the 11 that fail are
   the URL grammar's (`tools/wpt/import-maps-data.txt`), and 21 maps whose
@@ -3755,13 +3860,16 @@ name or a rule one of those pages stopped on, found by its FAILED line, by
 yonder's console, or by running the page's own bundle through the
 scripted-page host and reading the tree it left:
 
-- **A formless button is the script's** (yonder `form_send_as`). A button
+- **A formless button is the script's** (yonder `form_refusal_say`). A button
   with no form, or of a type that submits nothing, does nothing by HTML's
   rule, and yonder said "that control belongs to no form" on every press,
   which is wrong on a page whose scripts act on it (the shop's PDF button,
   whose handler fails on WebAssembly, which QuickJS does not have: the
-  failure is now the status line's last word). Without scripts the
-  sentence stays, since it is then the reason nothing happened.
+  failure is now the status line's last word). In a document that runs no
+  scripts, a sandboxed frame's inside a page that does among them, the
+  sentence stays, since it is then the reason nothing happened (all but a
+  click on a page its own response's sandbox stops the scripts of, under
+  the Modern Web's input: DEBTS.md).
 - **NodeList apart from HTMLCollection** (`collection.c`, `classic.c`):
   `childNodes` and `getElementsByName` are NodeLists over NodeList's
   prototype, and `NodeList`, `HTMLCollection`, `DOMTokenList`,
@@ -4225,8 +4333,13 @@ the Next button among them, was ever wired. Chris ruled the slice
   null), and its sheet no `ownerNode`.
 - **LinkStyle's `sheet`** on a link and a style, which made the style
   element a kind of its own: HTMLStyleElement (the interfaces row).
-- What a sheet holds is not here: no `cssRules`, no `media` list, and
-  `disabled` cannot be set (DEBTS.md).
+- What a sheet holds was not here: no `cssRules`, no `media` list, and
+  `disabled` could not be set. A sheet's rules came with
+  SHEET_RULES.md's SR.2 (2026-12-10: `cssRules`, `insertRule`,
+  `deleteRule`, CSSRule and its kinds, and a sheet made again at each
+  update of its element, which retired "made once and kept"), and its
+  `disabled` on 2026-12-29 (SHEET_RULES.md § 8); the `media` list is owed
+  (DEBTS.md).
 
 **Numbers.** WPT: `css/cssom` +34, all `[required]` (StyleSheet's
 properties, StyleSheetList, the document extensions, titles); and
@@ -4479,11 +4592,12 @@ map's `areas`, which are P6b's. The brief is in the opus kit.
   window-reflecting handlers already were. An area's `href` is a row of
   its own, a URL as the anchor's is, so that it exists with the switch
   alone.
-- **Left, and booked** (DEBTS.md § Classic browser scripting): a style's
-  `disabled`, whose sheet is never disabled; a template's declarative
-  shadow DOM members. (Also left here and paid on 2026-11-15: the links'
-  `relList` and HTMLHyperlinkElementUtils on an area and an anchor, with
-  the anchor's own reflections and `text`, in `mixin.c` and `elements.c`.)
+- **Left, and booked** (DEBTS.md § Classic browser scripting): a template's
+  declarative shadow DOM members. (Also left here and paid on 2026-11-15:
+  the links' `relList` and HTMLHyperlinkElementUtils on an area and an
+  anchor, with the anchor's own reflections and `text`, in `mixin.c` and
+  `elements.c`; and on 2026-12-29 a style's `disabled`, SHEET_RULES.md
+  § 8.)
 
 **Numbers.** WPT: `html/dom`'s eight reflection pages for these kinds,
 excluded until the phase that names them, now run: 29,000 passes, 5,038

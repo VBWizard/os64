@@ -1,5 +1,6 @@
-/* Native lifetime groups: sibling snapshots delay reclamation, while the
- * refusal remains recoverable after the snapshot owner releases its pin. */
+/* Native lifetime groups: a sibling's snapshot delays reclamation once
+ * something has left its document for the other since it was taken, and
+ * the refusal that can follow is recoverable when it lets go. */
 static void t_ownership_groups(void)
 {
     os64_html_document_t *a = parse("<body><div>A</div>"), *b = parse("<body>"), *foreign = parse("<body>");
@@ -34,9 +35,24 @@ static void t_ownership_groups(void)
     g->limit = saved_limit;
     ((HDoc *)b)->budget = 512u * 1024u;
     const char *markup = "<section><p>retained sibling payload</p><input value=x></section>";
+    int64_t status = 0;
+    // A's old pin borrowed A's tree alone: B's churn is B's to reclaim.
+    size_t quiet = b->arena_bytes, quiet_turns = 0;
+    for (; quiet_turns < 2000; quiet_turns++) {
+        HNode *fragment = os64_html_parse_fragment(b, b->body, markup, strlen(markup), false, &status);
+        HNode *root = fragment ? fragment->first_child : NULL;
+        if (!root || os64_html_insert(b, b->body, fragment, NULL) || os64_html_remove(b, root)) break;
+    }
+    check(quiet_turns == 2000 && b->arena_bytes == quiet && !os64_html_retired_bytes(b),
+          "an old A pin holds none of B's churn while nothing has left A (%zu turns, B %zu -> %zu)",
+          quiet_turns, quiet, b->arena_bytes);
+    // A node leaves A for B: A's old snapshot may be borrowing it, so from
+    // now on that pin holds what B retires.
+    HNode *moved = a->body->first_child;
+    check(moved && !os64_html_insert(b, b->body, moved, NULL) && os64_html_node_owner(moved) == b,
+          "a node of A's tree moves into B under A's old pin");
     size_t before = b->arena_bytes, turns = 0;
     uint64_t av = os64_html_version(a);
-    int64_t status = 0;
     for (; turns < 10000; turns++) {
         HNode *fragment = os64_html_parse_fragment(b, b->body, markup, strlen(markup), false, &status);
         if (!fragment) break;
@@ -47,7 +63,7 @@ static void t_ownership_groups(void)
     }
     size_t stalled = b->arena_bytes;
     check(turns > 0 && turns < 10000 && status == OS64_HTML_ARENA_EXHAUSTED,
-          "old A pin drives B to recoverable local refusal");
+          "an old A pin a departure widened drives B to recoverable local refusal");
     check(os64_html_version(a) == av && b->refusal == OS64_HTML_OK, "B churn leaves A version and parse verdict alone");
     check(stalled > before && os64_html_retired_bytes(b) > 0, "B's own retained bytes remain charged");
     check(os64_html_group_bytes(g) == sizeof(*g) + a->arena_bytes + b->arena_bytes, "staging refusal restores aggregate charge");
@@ -61,14 +77,28 @@ static void t_ownership_groups(void)
     }
     for (size_t side = 0; side < 2; side++) {
         os64_html_document_t *owner = side ? b : a, *borrower = side ? a : b;
+        // Never in the borrower's tree: its pin cannot be reading it.
         HNode *text = os64_html_create_text(owner,"sibling-held",12,NULL);
         check(text && !os64_html_insert(owner,owner->body,text,NULL), "cross-pin mutable text fixture");
         os64_html_pin_t pin = os64_html_pin(borrower);
-        const char *bytes = text->text;
-        check(pin && !os64_html_set_text(owner,text,"replacement",11) && !memcmp(bytes,"sibling-held",13),
-              "a pin in either arena preserves the sibling's replaced buffer");
+        check(pin && !os64_html_set_text(owner,text,"replacement",11) && !os64_html_retired_bytes(owner) &&
+              !os64_html_retired_bytes(borrower),
+              "a sibling's pin keeps no buffer its document never held");
         os64_html_unpin(borrower,pin);
         check(!os64_html_remove(owner,text), "cross-pin mutable text reclaimed");
+        // Moved into the borrower before its pin: the borrower's own
+        // snapshot may read it, though its ledger is the owner's.
+        text = os64_html_create_text(owner,"sibling-held",12,NULL);
+        check(text && !os64_html_insert(borrower,borrower->body,text,NULL) &&
+              os64_html_node_owner(text) == borrower, "a text made in one arena moves into the other");
+        pin = os64_html_pin(borrower);
+        const char *bytes = text->text;
+        check(pin && !os64_html_set_text(borrower,text,"replacement",11) && !memcmp(bytes,"sibling-held",13) &&
+              os64_html_retired_bytes(owner) > 0,
+              "the pinned document's own snapshot keeps the replaced buffer on the other ledger");
+        os64_html_unpin(borrower,pin);
+        check(!os64_html_retired_bytes(owner), "its release reclaims the buffer from the other ledger");
+        check(!os64_html_remove(borrower,text), "moved text reclaimed");
     }
     HNode *record = os64_html_create_document(a, &status);
     check(record && !os64_html_document_keep(a, record), "host Document record retained until arena teardown");
@@ -547,8 +577,10 @@ static void t_ownership_adoption(void)
           "logical form counters migrate independently of arenas");
     check(!os64_html_set_text(c, text, "charlie", 7) && !os64_html_set_attr(c, container, "data-move", "C", 1),
           "re-adopted payload replacement frees through physical ledger");
+    check(!strcmp(old, "alpha") && os64_html_retired_bytes(a) > 0, "B's pin keeps the bytes it may be reading");
     os64_html_unpin(b, pb);
-    check(!strcmp(old, "alpha"), "A pin still protects bytes after B releases");
+    // The text had left A before A's pin: A's snapshot never saw it.
+    check(!os64_html_retired_bytes(a), "an A pin taken after the text left A keeps none of its bytes");
     os64_html_unpin(a, pa);
     check(!os64_html_adopt(b, b->document, container) && !container->parent, "explicit adoption leaves detached root");
     os64_html_range_t *range = os64_html_range_new(b);

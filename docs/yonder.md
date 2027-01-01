@@ -154,9 +154,13 @@ goes in the Save dialog, which opens on the `downloads` folder with a name
 filled in: the one the server gives (its `Content-Disposition`), else the
 last part of the address, else `download`, numbered (`tool-1.zip`) when
 the folder already has one. A click on a link to something yonder cannot
-show (a zip, a program, a PDF) opens the same dialog instead of leaving
-the page. While the dialog is up, yonder's window takes no clicks or keys;
-a click on it brings the dialog forward.
+show (a zip, a program, a PDF), or to anything its server sends to be saved
+(as an attachment, a page or a picture included), opens the same dialog
+instead of leaving the page. A file a page puts in a frame, which you did
+not press for, opens no dialog: the frame's box says its name, what it is
+and its size, with a **Save** button that opens it. While the dialog is up,
+yonder's window takes
+no clicks or keys; a click on it brings the dialog forward.
 
 The file is written as `<name>.part` (or `<name>.1.part` when that is
 taken) and renamed when the last byte is in,
@@ -274,7 +278,13 @@ Click the Settings icon in the title bar.
   one makes a page too slow. yonder stops them by itself on a page where
   one frame takes more than 200 ms, and the status line says ANIMATIONS
   PAUSED (SOME ANIMATIONS PAUSED when only some were stopped) with what
-  the frame took.
+  the frame took. A change that would have faded or slid shows its end at
+  once on such a page, and when nothing is left standing still the line
+  says TOO SLOW TO ANIMATE, or TOO SLOW FOR SOME ANIMATIONS, instead. A
+  page that was slow only to load is stopped the same way until yonder has
+  laid out a change to it quickly, such as a button that fades when you
+  point at it (the first time, it shows its end at once); from then on the
+  page animates.
 - **Reduce motion**: tells pages you would rather see less movement; many
   turn their animations off when told.
 - **Modern web surface**: everything the Modern Web work has added to what
@@ -394,6 +404,7 @@ cache_dir = /var/cache/yonder
 | `motion` | `reduce` or `no-preference`: what pages are told about movement | `no-preference` |
 | `diagnostics` | a directory to write a file about each page into, an absolute path | none |
 | `keep_pages` | `on` or `off`: keep each page's own bytes, scripts and style sheets beside its diagnostics file; keeps nothing without `diagnostics` | `off` |
+| `diagnostics_network` | `on` or `off`: keep each message a page's requests sent and what came back, in a `.net` folder beside its diagnostics file (YONDER_DIAGNOSTICS.md § The network record). **That folder holds your cookies, session keys and whatever you typed into a form**, headers and bodies as they went: share it as you would a password. Keeps nothing without `diagnostics` | `off` |
 | `census` | a host whose pages' files say in detail who holds their memory, by kind and over time (MEMORY_CENSUS.md): that host and its subdomains, or `*` for every page. Repeat the line for more hosts. Every page's file has the one-line summary either way | none |
 | `modern` | `on` or `off`: the Modern Web surface | `on` |
 | `shadow_dom` | `off`: no shadow trees (`attachShadow`, scoped style, `adoptedStyleSheets` and the rest), for a developer comparing a page without them; anything else leaves them on, with `modern` on; read when yonder starts | on |
@@ -404,7 +415,7 @@ cache_dir = /var/cache/yonder
 
 A value yonder cannot use is ignored and the default used. A bad `agent`,
 `cache_mb`, `zoom`, `script_seconds`, `script_memory_mb`, `page_memory_mb`,
-`keep_pages` or `diagnostics` says so in the log; a `diagnostics` folder
+`keep_pages`, `diagnostics_network` or `diagnostics` says so in the log; a `diagnostics` folder
 that cannot be made says so on the status line as well, and so does a bad
 `modern`, `profile` or `cookies`, and a bad `downloads` the first time a
 file is saved. A bad `cache` or `cache_dir` is replaced without a word.
@@ -441,9 +452,12 @@ from; each check costs a whole restyle of the page.
   Modern Web surface on; with either off, neither plays).
 - **Frames.** A page inside a page (`<iframe>`) is not loaded; a panel
   naming its address stands in for it, and is a link to it.
-- **New windows a page opens.** A script cannot open a window, so a
-  "Sign in with ..." button that opens one fails, and a link meant for a
-  new window opens in this one.
+- **A form's answer in a new window, when the form is sent by POST.** It
+  replaces the page the form is in. A link, or a form sent by GET, that is
+  meant for a new window opens one. With pages inside pages switched on
+  (`frames = on` in `yonder.conf`), one meant for a window by name goes to
+  that window when it is open and opens it when it is not; switched off, it
+  replaces the page. Settings, "Let pages open windows", turns them off.
 - **Selecting and copying a page's text.** Text in a field can be
   selected; of a page, only the address of a link or a picture can be
   copied.

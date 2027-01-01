@@ -80,8 +80,7 @@ typedef struct {
     way_mode_t mode;
     way_credentials_t credentials;
     way_redirect_t redirect;
-    way_policy_t policy;
-    bool policy_given;          /* referrerPolicy is not "" */
+    way_policy_t policy;        /* WAY_POLICY_UNSAID where referrerPolicy is "" */
     int cache;
     char *referrer;             /* "about:client", "" for none, or an address */
     char *integrity;
@@ -149,17 +148,29 @@ DRequest *d_request_find(os64_dom_t *dom, uint32_t token)
     return NULL;
 }
 
-DRequest *d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_request_t *request, DAnswer answer)
+/* The host told that a request's answer is not wanted: cancelled, or, where
+ * the page's end is why (`departing`) and it outlives the page, left there
+ * to go on. */
+static void request_give_up(const DRequest *r, bool departing)
 {
-    if (!d_require_active(dom, ctx)) return NULL;
+    if (departing && r->outlives && r->network.leave != NULL) r->network.leave(r->network.opaque, r->id);
+    else if (r->network.cancel != NULL) r->network.cancel(r->network.opaque, r->id);
+}
+
+d_owner_t d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_request_t *request, DAnswer answer,
+                          DRequest **started)
+{
+    static const d_owner_t thrown = {D_OWNER_THROWN};
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return owner;
     if (dom->network.start == NULL) {
         JS_ThrowTypeError(ctx, "This page cannot fetch");
-        return NULL;
+        return thrown;
     }
     DRequest *r = d_alloc(dom, sizeof(*r));
     if (r == NULL) {
         d_error(ctx, "QuotaExceededError", "DOM request quota exceeded");
-        return NULL;
+        return thrown;
     }
     if (++dom->request_token == 0) dom->request_token = 1;
     r->token = dom->request_token;
@@ -167,28 +178,36 @@ DRequest *d_request_start(os64_dom_t *dom, JSContext *ctx, const os64_dom_reques
     r->part = NULL;
     r->network = dom->network;
     r->depart = NULL;
-    r->headed = r->asked = false;
+    r->headed = r->asked = r->cut = false;
+    /* A request made while the document is being left has no page to come
+     * back to, and is what the page had left to say: it goes as one that
+     * outlives it. */
+    os64_dom_request_t asked = *request;
+    asked.outlives = r->outlives = request->outlives || dom->leaving;
     for (int i = 0; i < 3; i++) r->held[i] = JS_UNDEFINED;
-    if (!d_provider_begin(dom, ctx)) { d_free(dom, r); return NULL; }
-    r->id = r->network.start(r->network.opaque, request, r->token);
+    if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) {
+        d_free(dom, r);
+        return owner;
+    }
+    r->id = r->network.start(r->network.opaque, &asked, r->token);
     if (!d_delivery_active(dom)) {
         /* The producer may have accepted work before marking retirement.
-         * Cancel that unlinked request under the original provider loan. */
-        if (r->id != 0 && r->network.cancel != NULL) r->network.cancel(r->network.opaque, r->id);
+         * Give up that unlinked request under the original provider loan. */
+        if (r->id != 0) request_give_up(r, true);
         d_provider_leave(dom);
         d_free(dom, r);
-        d_require_active(dom, ctx);
-        return NULL;
+        return d_owner_live(dom, ctx);
     }
     d_provider_leave(dom);
     if (r->id == 0) {
         d_free(dom, r);
         JS_ThrowTypeError(ctx, "Failed to fetch");
-        return NULL;
+        return thrown;
     }
     r->next = dom->requests;
     dom->requests = r;
-    return r;
+    *started = r;
+    return owner;
 }
 
 /* A value the request keeps until it ends (drain releases it). */
@@ -216,7 +235,8 @@ static void request_dispose(os64_dom_t *dom, DRequest *request, bool cancel, boo
      * binding; reentrant delivery cannot rediscover the token. */
     d_provider_hold(dom);
     if (departing && request->depart != NULL) request->depart(dom, request);
-    if (cancel && request->network.cancel != NULL) request->network.cancel(request->network.opaque, request->id);
+    /* A cut request was given up with its producer when it was cut. */
+    if (cancel && !request->cut) request_give_up(request, departing);
     for (int i = 0; i < 3; i++) request_hold(dom, request, i, JS_UNDEFINED);
     d_free(dom, request);
     d_provider_leave(dom);
@@ -229,7 +249,9 @@ void d_request_end(os64_dom_t *dom, DRequest *request, bool cancel)
 
 void d_request_more(os64_dom_t *dom, DRequest *request)
 {
-    if (!request->headed || request->asked || request->network.more == NULL || !d_provider_enter(dom)) return;
+    if (!request->headed || request->asked || request->cut || request->network.more == NULL ||
+        !d_provider_enter(dom))
+        return;
     request->asked = true;
     request->network.more(request->network.opaque, request->id);
     d_provider_leave(dom);
@@ -1041,7 +1063,7 @@ static JSValue headers_member(JSContext *ctx, JSValueConst self, int argc, JSVal
             h = headers_state(self);
             if (h == NULL || headers_sort(ctx, h) < 0) { result = JS_EXCEPTION; break; }
             if (i >= h->sorted_count) break;
-            if (!d_require_callback(dom, ctx, argv[0])) { result = JS_EXCEPTION; break; }
+            /* d_synchronous_call asks whether the callback can still run. */
             JSValue args[3] = {d_byte_text(ctx, h->sorted[i].value, h->sorted[i].value_length),
                                d_byte_text(ctx, h->sorted[i].name, h->sorted[i].name_length), JS_DupValue(ctx, self)};
             JSValue done = JS_IsException(args[0]) || JS_IsException(args[1]) ? JS_EXCEPTION
@@ -1349,18 +1371,27 @@ static JSValue body_consume(os64_dom_t *dom, JSContext *ctx, JSValueConst self, 
             return d_promise_settled(ctx, JS_Throw(ctx, JS_DupValue(ctx, b->aborted)));
         }
     }
+    /* The steps' promise, its value and what rejects it are the body's
+     * object's window's, a refusal before them the member's (d_object_realm
+     * says why): its read and its conversion run there. */
+    JSContext *made = d_object_realm(ctx, self);
+    os64_dom_t *maker = made == ctx ? dom : d_realm_binding(made);
+    if (maker == NULL) {
+        maker = dom;
+        made = ctx;
+    }
     if (body_streamed(b)) {
         int unusable = body_unusable(dom, ctx, b);
         if (unusable != 0) {
             if (unusable > 0) JS_ThrowTypeError(ctx, "The body has already been read");
             return d_promise_settled(ctx, JS_EXCEPTION);
         }
-        JSValue data[2] = {dom->anchor->value, (JSValue)self};
-        JSValue convert = JS_NewCFunctionData(ctx, body_converted, 1, kind, 2, data);
-        if (JS_IsException(convert)) return d_promise_settled(ctx, convert);
-        JSValue promise = d_stream_read_all_then(dom, ctx, b->stream, convert);
-        JS_FreeValue(ctx, convert);
-        return JS_IsException(promise) ? d_promise_settled(ctx, promise) : promise;
+        JSValue data[2] = {maker->anchor->value, (JSValue)self};
+        JSValue convert = JS_NewCFunctionData(made, body_converted, 1, kind, 2, data);
+        if (JS_IsException(convert)) return d_promise_settled(made, convert);
+        JSValue promise = d_stream_read_all_then(maker, made, b->stream, convert);
+        JS_FreeValue(made, convert);
+        return JS_IsException(promise) ? d_promise_settled(made, promise) : promise;
     }
     if (b->has && b->used) return d_promise_settled(ctx, JS_ThrowTypeError(ctx, "The body has already been read"));
     /* "Fully read" takes a reader it never releases. */
@@ -1369,7 +1400,7 @@ static JSValue body_consume(os64_dom_t *dom, JSContext *ctx, JSValueConst self, 
     response_settled(ctx, response_state(self));
     const uint8_t *bytes = b->bytes != NULL ? b->bytes : (const uint8_t *)"";
     size_t length = b->has ? b->length : 0;
-    return d_promise_settled(ctx, body_convert(dom, ctx, headers, kind, bytes, length));
+    return d_promise_settled(made, body_convert(maker, made, headers, kind, bytes, length));
 }
 
 /* body's getter: the stream, made once, or null for no body. */
@@ -1539,7 +1570,7 @@ static void init_free(JSContext *ctx, Init *init)
 
 static int init_member(JSContext *ctx, JSValueConst init, const char *name, JSValue *out)
 {
-    *out = JS_GetPropertyStr(ctx, init, name);
+    *out = d_dictionary_get(ctx, init, name);
     if (JS_IsException(*out)) return -1;
     return JS_IsUndefined(*out) ? 0 : 1;
 }
@@ -1711,8 +1742,7 @@ static int request_init(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JS
     q->mode = in != NULL ? in->mode : WAY_MODE_CORS;
     q->credentials = in != NULL ? in->credentials : WAY_CREDENTIALS_SAME_ORIGIN;
     q->redirect = in != NULL ? in->redirect : WAY_REDIRECT_FOLLOW;
-    q->policy = in != NULL ? in->policy : WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
-    q->policy_given = in != NULL && in->policy_given;
+    q->policy = in != NULL ? in->policy : WAY_POLICY_UNSAID;
     q->cache = in != NULL ? in->cache : 0;
     q->keepalive = in != NULL && in->keepalive;
     q->priority = in != NULL ? in->priority : 0;
@@ -1720,10 +1750,7 @@ static int request_init(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JS
      * copied (step 12), and an init that is not empty starts them over,
      * the referrer "client" and the policy "" (step 13), before the init's
      * own referrer and referrerPolicy are read. */
-    if (in != NULL && init.given) {
-        q->policy = WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
-        q->policy_given = false;
-    }
+    if (init.given) q->policy = WAY_POLICY_UNSAID;
     const char *from = in != NULL && !init.given ? in->referrer : "about:client";
     q->referrer = engine_dup(ctx, from, os64_strlen(from));
     q->integrity = engine_dup(ctx, in != NULL ? in->integrity : "", in != NULL ? os64_strlen(in->integrity) : 0);
@@ -1746,12 +1773,13 @@ static int request_init(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JS
                 JS_ThrowTypeError(ctx, "The referrer is not an address");
                 result = -1;
             } else {
-                /* about:client, or an address not of this origin, is the
+                /* about:client, or an address not of the document's origin
+                 * (an address's opaque origin is the same as none), is the
                  * client: the page itself. */
-                char mine[WAY_ORIGIN_TEXT_MAX], theirs[WAY_ORIGIN_TEXT_MAX];
-                bool same = d_origin(parsed, theirs, sizeof(theirs)) &&
-                            d_origin(dom->url != NULL ? dom->url : "about:blank", mine, sizeof(mine)) &&
-                            os64_streq(mine, theirs) && !os64_streq(mine, "null");
+                way_origin_t mine, theirs;
+                d_document_origin(dom, &mine);
+                way_origin_of(parsed, 0, &theirs);
+                bool same = way_origin_same(&mine, &theirs);
                 const char *chosen = os64_streq(parsed, "about:client") || !same ? "about:client" : parsed;
                 js_free(ctx, q->referrer);
                 q->referrer = engine_dup(ctx, chosen, os64_strlen(chosen));
@@ -1760,10 +1788,7 @@ static int request_init(os64_dom_t *dom, JSContext *ctx, JSValueConst object, JS
             }
         }
     }
-    if (result == 0 && init.policy != -1) {
-        q->policy_given = init.policy != -2;
-        q->policy = init.policy >= 0 ? (way_policy_t)init.policy : WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
-    }
+    if (result == 0 && init.policy >= 0) q->policy = (way_policy_t)init.policy;
     if (result == 0 && init.mode == -2) {
         JS_ThrowTypeError(ctx, "A request's mode cannot be navigate");
         result = -1;
@@ -1962,7 +1987,7 @@ static JSValue request_member(JSContext *ctx, JSValueConst self, int argc, JSVal
     case Q_REFERRER:
         if (q->referrer[0] == '\0') return JS_NewString(ctx, "");
         return JS_NewString(ctx, q->referrer);
-    case Q_REFERRER_POLICY: return JS_NewString(ctx, q->policy_given ? kPolicies[q->policy] : "");
+    case Q_REFERRER_POLICY: return JS_NewString(ctx, way_policy_name(q->policy));
     case Q_MODE: return JS_NewString(ctx, kModes[q->mode]);
     case Q_CREDENTIALS: return JS_NewString(ctx, kCredentials[q->credentials]);
     case Q_CACHE: return JS_NewString(ctx, kCaches[q->cache]);
@@ -2576,8 +2601,11 @@ static void fetch_answered(os64_dom_t *dom, JSContext *ctx, DRequest *request, c
     JSValue value;
     bool ok = response->ok;
     if (!ok) {
-        /* One fixed message: a network error tells the page nothing. */
-        JS_ThrowTypeError(ctx, "Failed to fetch");
+        /* One fixed message: a network error tells the page nothing. It is
+         * the realm's that called fetch, the Request's, while the promise
+         * is the window's: Chrome 159's every network error (frames-f3 kit
+         * chrome_f36b_e.txt, the E fetch rows, a live frame's alike). */
+        JS_ThrowTypeError(d_object_realm(ctx, object), "Failed to fetch");
         value = JS_GetException(ctx);
     } else {
         value = response_from_network(dom, ctx, response);
@@ -2614,6 +2642,11 @@ void d_fetch_abort(os64_dom_t *dom, JSContext *ctx, uint32_t token, void *answer
         d_request_end(dom, request, true);
         return;
     }
+    /* A request a kept window cut (d_requests_cut) ends by its queued
+     * failure, a network error, as other browsers' ended at the commit:
+     * an abort after the cut, the page's or a timeout signal's, has
+     * nothing left to reach. */
+    if (request != NULL && request->cut) return;
     if (request != NULL && !request->headed) {
         /* Still out: the promise rejects with the reason, and the host
          * stops. */
@@ -2667,16 +2700,19 @@ void d_fetch_abort(os64_dom_t *dom, JSContext *ctx, uint32_t token, void *answer
     JS_FreeValue(ctx, held);
 }
 
-/* The request as the host takes it. */
+/* The request as the host takes it, `document` the policy it goes under where
+ * it says none of its own. */
 static void host_request(const DReq *q, const char *headers, size_t headers_length, const char *referrer,
-                         os64_dom_request_t *out)
+                         way_policy_t document, os64_dom_request_t *out)
 {
     *out = (os64_dom_request_t){
         .url = q->url, .method = q->method, .headers = headers, .headers_length = headers_length,
         .body = q->body.has ? (const void *)(q->body.bytes != NULL ? q->body.bytes : (const uint8_t *)"") : NULL,
         .body_length = q->body.has ? q->body.length : 0,
-        .mode = q->mode, .credentials = q->credentials, .redirect = q->redirect, .policy = q->policy,
+        .mode = q->mode, .credentials = q->credentials, .redirect = q->redirect,
+        .policy = way_policy_or(q->policy, document),
         .preflight = false, .referrer = referrer, .cache = (uint8_t)q->cache, .blob = q->blob,
+        .initiator = OS64_DOM_BY_FETCH, .outlives = q->keepalive,
     };
 }
 
@@ -2686,6 +2722,9 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
     bool guarded = (magic & D_WINDOW_MEMBER) != 0;
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return guarded ? d_promise_settled(ctx, JS_EXCEPTION) : JS_EXCEPTION;
+    /* The promise the steps make below is the receiving window's; a
+     * refusal before it is the member's (d_object_realm says why). */
+    JSContext *made = d_receiver_realm(dom, ctx);
     /* § 5.6: a Request made from the arguments, as `new Request` makes
      * one; whatever that throws rejects. */
     JSValue prototype = JS_GetClassProto(ctx, os64_js_class_id(&request_slot));
@@ -2712,12 +2751,14 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
         JS_FreeValue(ctx, request);
         return d_promise_settled(ctx, JS_ThrowTypeError(ctx, "Failed to fetch: integrity metadata is not supported"));
     }
-    if (q->keepalive && q->body.has && q->body.length > 64 * 1024) {
+    /* One body past what the whole document may have out never fits. The
+     * host refuses one that does not fit beside those out now. */
+    if (q->keepalive && q->body.has && q->body.length > OS64_DOM_OUTLIVING_MAX) {
         JS_FreeValue(ctx, request);
         return d_promise_settled(ctx, JS_ThrowTypeError(ctx, "Failed to fetch: a keepalive body is past 64 KiB"));
     }
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    JSValue promise = JS_NewPromiseCapability(made, resolving);
     if (JS_IsException(promise)) {
         JS_FreeValue(ctx, request);
         return promise;
@@ -2729,15 +2770,20 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
         JS_FreeValue(ctx, resolving[1]);
         JS_FreeValue(ctx, promise);
         JS_FreeValue(ctx, request);
-        return d_promise_settled(ctx, JS_EXCEPTION);
+        return d_promise_settled(made, JS_EXCEPTION);
     }
     /* The referrer: the page's address for "about:client", none for "". */
     const char *referrer = os64_streq(q->referrer, "about:client") ? (dom->url != NULL ? dom->url : "") : q->referrer;
     os64_dom_request_t host;
-    host_request(q, headers, headers_length, referrer, &host);
-    DRequest *out = d_request_start(dom, ctx, &host, fetch_answered);
+    host_request(q, headers, headers_length, referrer, dom->referrer_policy, &host);
+    /* A start the host refuses rejects as a network error does, with an
+     * error of the realm that called fetch (fetch_answered says why), and
+     * so does a retired window's, as Chrome's does. */
+    DRequest *out = NULL;
+    d_owner_t owner = d_request_start(dom, ctx, &host, fetch_answered, &out);
     js_free(ctx, headers);
-    if (out == NULL) {
+    if (owner.is == D_OWNER_INERT) JS_ThrowTypeError(ctx, "Failed to fetch");
+    if (owner.is != D_OWNER_LIVE) {
         JSValue error = JS_GetException(ctx);
         JSValue done = JS_Call(ctx, resolving[1], JS_UNDEFINED, 1, &error);
         JS_FreeValue(ctx, done);
@@ -2761,12 +2807,110 @@ static JSValue fetch_function(JSContext *ctx, JSValueConst self, int argc, JSVal
     return promise;
 }
 
+/* ── navigator.sendBeacon (Beacon § 4) ───────────────────────────────────
+ *
+ * A POST nobody waits for: everything it carries is the host's by the time
+ * the call returns, and it goes on when its page has gone. The answer says
+ * whether it was taken, which is false when its body does not fit beside
+ * the document's others out (OS64_DOM_OUTLIVING_MAX) or the host refuses it. */
+
+/* Gives the host the request, under the document's policy and address:
+ * whether it was taken. `*owner` is the door's answer, and one that is not
+ * LIVE sent nothing. */
+static bool beacon_start(os64_dom_t *dom, JSContext *ctx, const char *url, const DBytes *body, const char *headers,
+                         size_t headers_length, way_mode_t mode, d_owner_t *owner)
+{
+    os64_dom_request_t request = {
+        .url = url, .method = "POST", .headers = headers, .headers_length = headers_length,
+        .body = body->bytes, .body_length = body->length,
+        .mode = mode, .credentials = WAY_CREDENTIALS_INCLUDE, .redirect = WAY_REDIRECT_FOLLOW,
+        .policy = dom->referrer_policy, .referrer = dom->url != NULL ? dom->url : "",
+        .initiator = OS64_DOM_BY_BEACON, .outlives = true,
+    };
+    if ((*owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE || dom->network.start == NULL) return false;
+    if ((*owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) return false;
+    bool taken = dom->network.start(dom->network.opaque, &request, 0) != 0;
+    d_provider_leave(dom);
+    return taken;
+}
+
+static JSValue send_beacon(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
+{
+    (void)magic;
+    os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
+    if (dom != NULL) dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);
+    if (dom == NULL) return JS_EXCEPTION;
+    if (argc < 1) return d_failed_to(ctx, "sendBeacon", "Navigator", "1 argument required, but only 0 present.");
+    /* The conversions come first, the address's and then the body's, and a
+     * page's code may run in either; then what the two say is judged. */
+    JSValue address = JS_ToString(ctx, argv[0]);
+    if (JS_IsException(address)) return JS_EXCEPTION;
+    DBytes body = {0};
+    bool has_type = false;
+    bool has_body = argc > 1 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1]);
+    int streamed = has_body ? d_stream_is(dom, ctx, argv[1]) : 0;
+    if (streamed < 0 || (has_body && !streamed && d_body_extract(dom, ctx, argv[1], &body, &has_type) < 0)) {
+        JS_FreeValue(ctx, address);
+        return JS_EXCEPTION;
+    }
+    JSValue answer = JS_FALSE;
+    char *url = NULL, *headers = NULL;
+    size_t headers_length = 0;
+    d_owner_t owner = d_owner_live(dom, ctx);
+    int parsed = owner.is == D_OWNER_LIVE ? d_url_parse(dom, ctx, address, &url) : 0;
+    JS_FreeValue(ctx, address);
+    if (owner.is != D_OWNER_LIVE) {
+        answer = d_owner_refusal(ctx, owner, D_INERT_NAVIGATOR_SENDBEACON);
+        goto out;
+    }
+    if (parsed <= 0) {
+        answer = parsed < 0 ? JS_EXCEPTION
+                            : d_failed_to(ctx, "sendBeacon", "Navigator", "The URL argument is ill-formed or unsupported.");
+        goto out;
+    }
+    const char *colon = os64_strchr(url, ':');
+    size_t scheme = colon != NULL ? (size_t)(colon - url) : 0;
+    if (!(scheme == 4 && os64_memcmp(url, "http", 4) == 0) && !(scheme == 5 && os64_memcmp(url, "https", 5) == 0)) {
+        answer = d_failed_to(ctx, "sendBeacon", "Navigator", "Beacons are only supported over HTTP(S).");
+        goto out;
+    }
+    if (streamed) {
+        answer = d_failed_to(ctx, "sendBeacon", "Navigator", "sendBeacon cannot have a ReadableStream body.");
+        goto out;
+    }
+    if (body.length > OS64_DOM_OUTLIVING_MAX) goto out;
+    /* A body whose type a no-cors request may not carry is sent as a cors
+     * one, which another origin is asked about first. */
+    way_mode_t mode = WAY_MODE_NO_CORS;
+    if (has_type) {
+        static const char kName[] = "Content-Type";
+        size_t type_length = os64_strlen(body.type);
+        if (!way_header_no_cors_safelisted(kName, sizeof(kName) - 1, body.type, type_length)) mode = WAY_MODE_CORS;
+        size_t room = sizeof(kName) + type_length + 4;
+        headers = js_malloc(ctx, room);
+        if (headers == NULL) {
+            answer = JS_EXCEPTION;
+            goto out;
+        }
+        headers_length = (size_t)os64_snprintf(headers, room, "%s: %s\r\n", kName, body.type);
+    }
+    bool taken = beacon_start(dom, ctx, url, &body, headers, headers_length, mode, &owner);
+    answer = owner.is == D_OWNER_LIVE ? JS_NewBool(ctx, taken)
+                                      : d_owner_refusal(ctx, owner, D_INERT_NAVIGATOR_SENDBEACON);
+out:
+    js_free(ctx, headers);
+    d_free(dom, url);
+    d_bytes_free(ctx, &body);
+    return answer;
+}
+
 /* The host's answers, each one task: a whole answer, a streamed one's
  * head, a piece of its body, its end. */
 enum { STEP_WHOLE, STEP_HEAD, STEP_PIECE, STEP_END };
 
 static os64_js_status_t request_step(os64_dom_t *dom, uint32_t token, int step, const os64_dom_response_t *response,
-                                     const uint8_t *bytes, size_t length, bool ok, os64_js_outcome_t *outcome)
+                                     const uint8_t *bytes, size_t length, bool ok, bool cut,
+                                     os64_js_outcome_t *outcome)
 {
     if (outcome == NULL) return OS64_JS_BAD_ARGUMENT;
     os64_memset(outcome, 0, sizeof(*outcome));
@@ -2782,9 +2926,12 @@ static os64_js_status_t request_step(os64_dom_t *dom, uint32_t token, int step, 
     DRequest *request = d_request_find(dom, token);
     /* Nothing waits on the token, or the answer is out of its order: a
      * whole answer or a head for a request whose head came, a piece or an
-     * end for one whose head did not. An empty piece is no piece. */
+     * end for one whose head did not. An empty piece is no piece. A cut
+     * request takes its queued failure, never its producer's answers
+     * (`cut`), and neither an XMLHttpRequest's timeout (xhr.c) nor a
+     * fetch's signal (d_fetch_abort) answers it first. */
     bool body = step == STEP_PIECE || step == STEP_END;
-    if (request == NULL || request->headed != body || (body && request->part == NULL) ||
+    if (request == NULL || request->cut != cut || request->headed != body || (body && request->part == NULL) ||
         (step == STEP_PIECE && length == 0))
         return OS64_JS_OK;
     os64_js_outcome_t begin;
@@ -2819,24 +2966,61 @@ static os64_js_status_t request_step(os64_dom_t *dom, uint32_t token, int step, 
 os64_js_status_t os64_dom_fetched(os64_dom_t *dom, uint32_t token, const os64_dom_response_t *response,
                                   os64_js_outcome_t *outcome)
 {
-    return request_step(dom, token, STEP_WHOLE, response, NULL, 0, false, outcome);
+    return request_step(dom, token, STEP_WHOLE, response, NULL, 0, false, false, outcome);
 }
 
 os64_js_status_t os64_dom_fetch_head(os64_dom_t *dom, uint32_t token, const os64_dom_response_t *head,
                                      os64_js_outcome_t *outcome)
 {
-    return request_step(dom, token, STEP_HEAD, head, NULL, 0, false, outcome);
+    return request_step(dom, token, STEP_HEAD, head, NULL, 0, false, false, outcome);
 }
 
 os64_js_status_t os64_dom_fetch_body(os64_dom_t *dom, uint32_t token, const void *bytes, size_t length,
                                      os64_js_outcome_t *outcome)
 {
-    return request_step(dom, token, STEP_PIECE, NULL, bytes, length, false, outcome);
+    return request_step(dom, token, STEP_PIECE, NULL, bytes, length, false, false, outcome);
 }
 
 os64_js_status_t os64_dom_fetch_end(os64_dom_t *dom, uint32_t token, bool ok, os64_js_outcome_t *outcome)
 {
-    return request_step(dom, token, STEP_END, NULL, NULL, 0, ok, outcome);
+    return request_step(dom, token, STEP_END, NULL, NULL, 0, ok, false, outcome);
+}
+
+/* A cut request's failure, through the door its producer's network error
+ * would have come by: a whole answer that is no response, or, once its head
+ * came, a body that ends unfinished. Each kind of request says what that is
+ * to a cut one (an XMLHttpRequest's are its abort steps). */
+static void request_cut_task(os64_dom_t *dom, JSValueConst held, uint32_t token, os64_js_outcome_t *outcome)
+{
+    (void)held;
+    static const os64_dom_response_t failed = {.ok = false};
+    DRequest *request = d_request_find(dom, token);
+    if (request == NULL || !request->cut) return;
+    if (!request->headed) request_step(dom, token, STEP_WHOLE, &failed, NULL, 0, false, true, outcome);
+    else if (request->part != NULL) request_step(dom, token, STEP_END, NULL, NULL, 0, false, true, outcome);
+    /* A head with nothing to take its body has no one to tell. */
+    else d_request_end(dom, request, false);
+}
+
+bool d_requests_cut(os64_dom_t *dom, DMessage **reserved, size_t count, size_t *used)
+{
+    *used = 0;
+    if (os64_dom_fetches_pending(dom) > count) return false;
+    /* The list is newest first, and the failures are queued in the order
+     * the requests were made, as the network would have failed them: the
+     * oldest not yet cut is the last such in the list. */
+    d_provider_hold(dom);
+    for (;;) {
+        DRequest *oldest = NULL;
+        for (DRequest *r = dom->requests; r != NULL; r = r->next)
+            if (!r->cut) oldest = r;
+        if (oldest == NULL) break;
+        oldest->cut = true;
+        request_give_up(oldest, true);
+        d_message_reserved_post(dom, reserved[(*used)++], "networking", request_cut_task, oldest->token);
+    }
+    d_provider_leave(dom);
+    return true;
 }
 
 /* ── Installation ────────────────────────────────────────────────────── */
@@ -2847,6 +3031,10 @@ int d_iterator_next(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, JSC
 {
     JSValue function = JS_NewCFunctionDataOwnRealm(ctx, fn, 0, magic, 1, &dom->anchor->value);
     if (JS_IsException(function)) return -1;
+    if (d_function_name(ctx, function, "", "next") < 0) {
+        JS_FreeValue(ctx, function);
+        return -1;
+    }
     return JS_DefinePropertyValueStr(ctx, prototype, "next", function, JS_PROP_C_W_E);
 }
 
@@ -2961,5 +3149,15 @@ int d_fetch_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                    d_method(dom, ctx, response_interface, "json", response_member, 1, R_JSON_STATIC) >= 0;
     JS_FreeValue(ctx, response_interface);
     if (!statics) return -1;
+    /* navigator.sendBeacon, a member of Navigator.prototype, which the
+     * window objects' row made navigator's own prototype level. A worker's
+     * navigator has none. */
+    if (!d_is_worker(dom) && dom->navigator != NULL) {
+        JSValue navigator_prototype = JS_GetPrototype(ctx, dom->navigator->value);
+        if (JS_IsException(navigator_prototype)) return -1;
+        int added = d_method(dom, ctx, navigator_prototype, "sendBeacon", send_beacon, 1, 0);
+        JS_FreeValue(ctx, navigator_prototype);
+        if (added < 0) return -1;
+    }
     return d_method(dom, ctx, global, "fetch", fetch_function, 1, 0);
 }

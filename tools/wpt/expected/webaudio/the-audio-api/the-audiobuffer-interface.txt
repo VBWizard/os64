@@ -1,0 +1,127 @@
+# WPT's webaudio/the-audio-api/the-audiobuffer-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-audiobuffer-interface --update
+# rewrites [passing].
+[required]
+acquire-the-content.html	AudioBufferSourceNode buffer setter set with null
+[excluded]
+[passing]
+acquire-the-content.html	AudioBufferSourceNode buffer setter set with null
+acquire-the-content.html	AudioBufferSourceNode setter set with non-null buffer
+audiobuffer-copy-channel.html	  0: buffer = context.createBuffer(3, 16, context.sampleRate) did not throw an exception.
+audiobuffer-copy-channel.html	  0: buffer.copyToChannel(null, 0) threw TypeError: "Expected Float32Array".
+audiobuffer-copy-channel.html	  1: buffer.copyFromChannel(null, 0) threw TypeError: "Expected Float32Array".
+audiobuffer-copy-channel.html	  1: buffer.copyToChannel(context, 0) threw TypeError: "Expected Float32Array".
+audiobuffer-copy-channel.html	  2: buffer.copyFromChannel(context, 0) threw TypeError: "Expected Float32Array".
+audiobuffer-copy-channel.html	  2: buffer.copyToChannel(x, -1) threw IndexSizeError: "AudioBuffer channel out of range".
+audiobuffer-copy-channel.html	  3: buffer.copyFromChannel(x, -1) threw IndexSizeError: "AudioBuffer channel out of range".
+audiobuffer-copy-channel.html	  3: buffer.copyToChannel(x, 3) threw IndexSizeError: "AudioBuffer channel out of range".
+audiobuffer-copy-channel.html	  4: buffer.copyFromChannel(x, 3) threw IndexSizeError: "AudioBuffer channel out of range".
+audiobuffer-copy-channel.html	  4: buffer.copyToChannel(x, 0, -1) did not throw an exception.
+audiobuffer-copy-channel.html	  5: buffer.copyFromChannel(x, 0, -1) did not throw an exception.
+audiobuffer-copy-channel.html	  5: buffer.copyToChannel(x, 0, 16) did not throw an exception.
+audiobuffer-copy-channel.html	  6: buffer.copyFromChannel(x, 0, 16) did not throw an exception.
+audiobuffer-copy-channel.html	  6: buffer.copyToChannel(x, 3) threw IndexSizeError: "AudioBuffer channel out of range".
+audiobuffer-copy-channel.html	  7: buffer.copyFromChannel(x, 3) threw IndexSizeError: "AudioBuffer channel out of range".
+audiobuffer-copy-channel.html	  AudioBuffer.prototype.copyFromChannel does exist.
+audiobuffer-copy-channel.html	  AudioBuffer.prototype.copyToChannel does exist.
+audiobuffer-copy-channel.html	  Initialized values contains only the constant -1.
+audiobuffer-copy-channel.html	  buffer = createConstantBuffer(context, 16, [-1,-1,-1]) did not throw an exception.
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst26, 0) is identical to the array [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16...].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst26, 1) is identical to the array [2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17...].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst26, 2) is identical to the array [3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18...].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst8, 0) is identical to the array [1,2,3,4,5,6,7,8].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst8, 0, 1) is identical to the array [2,3,4,5,6,7,8,9].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst8, 0, 11) is identical to the array [12,13,14,15,16,-1,-1,-1].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst8, 1) is identical to the array [2,3,4,5,6,7,8,9].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst8, 1, 1) is identical to the array [3,4,5,6,7,8,9,10].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst8, 1, 11) is identical to the array [13,14,15,16,17,-1,-1,-1].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst8, 2) is identical to the array [3,4,5,6,7,8,9,10].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst8, 2, 1) is identical to the array [4,5,6,7,8,9,10,11].
+audiobuffer-copy-channel.html	  buffer.copyFromChannel(dst8, 2, 11) is identical to the array [14,15,16,17,18,-1,-1,-1].
+audiobuffer-copy-channel.html	  buffer.copyToChannel(src, 0) is identical to the array [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16...].
+audiobuffer-copy-channel.html	  buffer.copyToChannel(src, 1) is identical to the array [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16...].
+audiobuffer-copy-channel.html	  buffer.copyToChannel(src, 2) is identical to the array [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16...].
+audiobuffer-copy-channel.html	  buffer.copyToChannel(src10, 0) is identical to the array [1,2,3,4,5,6,7,8,9,10,-1,-1,-1,-1,-1,-1...].
+audiobuffer-copy-channel.html	  buffer.copyToChannel(src10, 0, 5) is identical to the array [-1,-1,-1,-1,-1,1,2,3,4,5,6,7,8,9,10,-1...].
+audiobuffer-copy-channel.html	  buffer.copyToChannel(src10, 1) is identical to the array [1,2,3,4,5,6,7,8,9,10,-1,-1,-1,-1,-1,-1...].
+audiobuffer-copy-channel.html	  buffer.copyToChannel(src10, 1, 5) is identical to the array [-1,-1,-1,-1,-1,1,2,3,4,5,6,7,8,9,10,-1...].
+audiobuffer-copy-channel.html	  buffer.copyToChannel(src10, 2) is identical to the array [1,2,3,4,5,6,7,8,9,10,-1,-1,-1,-1,-1,-1...].
+audiobuffer-copy-channel.html	  buffer.copyToChannel(src10, 2, 5) is identical to the array [-1,-1,-1,-1,-1,1,2,3,4,5,6,7,8,9,10,-1...].
+audiobuffer-copy-channel.html	# AUDIT TASK RUNNER FINISHED: 5 tasks ran successfully.
+audiobuffer-copy-channel.html	# AUDIT TASK RUNNER STARTED.
+audiobuffer-copy-channel.html	< [copyFrom-validate] All assertions passed. (total 12 assertions)
+audiobuffer-copy-channel.html	< [copyTo-validate] All assertions passed. (total 10 assertions)
+audiobuffer-copy-channel.html	< [initialize] All assertions passed. (total 1 assertions)
+audiobuffer-copy-channel.html	Audit report
+audiobuffer-copy-channel.html	Executing "copyFrom-validate"
+audiobuffer-copy-channel.html	Executing "copyTo-validate"
+audiobuffer-copy-channel.html	Executing "initialize"
+audiobuffer-getChannelData.html	  buffer.getChannelData(0) === buffer.getChannelData(0) is equal to true.
+audiobuffer-getChannelData.html	  buffer.getChannelData(1) === buffer.getChannelData(1) is equal to true.
+audiobuffer-getChannelData.html	  buffer1.getChannelData(0) === buffer2.getChannelData(0) is equal to false.
+audiobuffer-getChannelData.html	  buffer1.getChannelData(1) === buffer2.getChannelData(1) is equal to false.
+audiobuffer-getChannelData.html	# AUDIT TASK RUNNER FINISHED: 2 tasks ran successfully.
+audiobuffer-getChannelData.html	# AUDIT TASK RUNNER STARTED.
+audiobuffer-getChannelData.html	< [buffer-eq] All assertions passed. (total 2 assertions)
+audiobuffer-getChannelData.html	< [buffer-not-eq] All assertions passed. (total 2 assertions)
+audiobuffer-getChannelData.html	Audit report
+audiobuffer-getChannelData.html	Executing "buffer-eq"
+audiobuffer-getChannelData.html	Executing "buffer-not-eq"
+audiobuffer-reuse.html	AudioBuffer can be reused between AudioBufferSourceNodes
+audiobuffer.html	AudioBuffer: creation and property validation
+ctor-audiobuffer.html	  AudioBuffer shared between two different contexts correctly
+ctor-audiobuffer.html	  buffer = new AudioBuffer({"numberOfChannels":5,"length":17,"sampleRate":16000}) did not throw an exception.
+ctor-audiobuffer.html	  buffer = new AudioBuffer({length: 1}) threw TypeError: "AudioBuffer needs a finite sampleRate".
+ctor-audiobuffer.html	  buffer = new AudioBuffer({numberOfChannels: 1} threw TypeError: "Missing AudioBuffer option length".
+ctor-audiobuffer.html	  buffer = new AudioBuffer({sampleRate: 48000}) threw TypeError: "Missing AudioBuffer option length".
+ctor-audiobuffer.html	  buffer = new AudioBuffer({}) threw TypeError: "Missing AudioBuffer option length".
+ctor-audiobuffer.html	  buffer.getChannelData(0) did not throw an exception.
+ctor-audiobuffer.html	  buffer.getChannelData(0) length is equal to 42.
+ctor-audiobuffer.html	  buffer.getChannelData(1) did not throw an exception.
+ctor-audiobuffer.html	  buffer.getChannelData(1) length is equal to 42.
+ctor-audiobuffer.html	  buffer.getChannelData(2) did not throw an exception.
+ctor-audiobuffer.html	  buffer.getChannelData(2) length is equal to 42.
+ctor-audiobuffer.html	  buffer.getChannelData(3) threw IndexSizeError: "AudioBuffer channel out of range".
+ctor-audiobuffer.html	  buffer.length is equal to 17.
+ctor-audiobuffer.html	  buffer.length is equal to 42.
+ctor-audiobuffer.html	  buffer.numberOfChannels is equal to 3.
+ctor-audiobuffer.html	  buffer.numberOfChannels is equal to 5.
+ctor-audiobuffer.html	  buffer.sampleRate is equal to 16000.
+ctor-audiobuffer.html	  buffer.sampleRate is equal to 54321.
+ctor-audiobuffer.html	  buffer0 = new AudioBuffer({length: 21, sampleRate: 48000} did not throw an exception.
+ctor-audiobuffer.html	  buffer0.length is equal to 21.
+ctor-audiobuffer.html	  buffer0.numberOfChannels is equal to 1.
+ctor-audiobuffer.html	  buffer0.sampleRate is equal to 48000.
+ctor-audiobuffer.html	  buffer1 = new AudioBuffer({numberOfChannels: 3, length: 1, sampleRate: 48000}) did not throw an exception.
+ctor-audiobuffer.html	  buffer1.length is equal to 1.
+ctor-audiobuffer.html	  buffer1.numberOfChannels is equal to 3.
+ctor-audiobuffer.html	  buffer1.sampleRate is equal to 48000.
+ctor-audiobuffer.html	  c1 result is identical to the array [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16...].
+ctor-audiobuffer.html	  c2 result is identical to the array [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16...].
+ctor-audiobuffer.html	  context = new OfflineAudioContext(...) did not throw an exception.
+ctor-audiobuffer.html	  new AudioBuffer() threw TypeError: "Expected AudioBuffer options".
+ctor-audiobuffer.html	  new AudioBuffer(1) threw TypeError: "Expected AudioBuffer options".
+ctor-audiobuffer.html	  new AudioBuffer(Date, 42) threw TypeError: "AudioBuffer needs a finite sampleRate".
+ctor-audiobuffer.html	  new AudioBuffer({"numberOfChannels":0,"length":1,"sampleRate":16000}) threw NotSupportedError: "Unsupported AudioBuffer dimensions or rate".
+ctor-audiobuffer.html	  new AudioBuffer({"numberOfChannels":1,"length":0,"sampleRate":16000}) threw NotSupportedError: "Unsupported AudioBuffer dimensions or rate".
+ctor-audiobuffer.html	  new AudioBuffer({"numberOfChannels":1,"length":1,"sampleRate":100}) threw NotSupportedError: "Unsupported AudioBuffer dimensions or rate".
+ctor-audiobuffer.html	  new AudioBuffer({"numberOfChannels":3,"length":42,"sampleRate":54321}) did not throw an exception.
+ctor-audiobuffer.html	  new AudioBuffer({"numberOfChannels":99,"length":0,"sampleRate":16000}) threw NotSupportedError: "Unsupported AudioBuffer dimensions or rate".
+ctor-audiobuffer.html	# AUDIT TASK RUNNER FINISHED: 7 tasks ran successfully.
+ctor-audiobuffer.html	# AUDIT TASK RUNNER STARTED.
+ctor-audiobuffer.html	< [default constructor] All assertions passed. (total 4 assertions)
+ctor-audiobuffer.html	< [initialize] All assertions passed. (total 1 assertions)
+ctor-audiobuffer.html	< [invalid constructor] All assertions passed. (total 3 assertions)
+ctor-audiobuffer.html	< [invalid option values] All assertions passed. (total 4 assertions)
+ctor-audiobuffer.html	< [multiple contexts] All assertions passed. (total 3 assertions)
+ctor-audiobuffer.html	< [required options] All assertions passed. (total 12 assertions)
+ctor-audiobuffer.html	< [valid constructor] All assertions passed. (total 11 assertions)
+ctor-audiobuffer.html	Audit report
+ctor-audiobuffer.html	Executing "default constructor"
+ctor-audiobuffer.html	Executing "initialize"
+ctor-audiobuffer.html	Executing "invalid constructor"
+ctor-audiobuffer.html	Executing "invalid option values"
+ctor-audiobuffer.html	Executing "multiple contexts"
+ctor-audiobuffer.html	Executing "required options"
+ctor-audiobuffer.html	Executing "valid constructor"

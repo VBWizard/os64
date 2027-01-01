@@ -55,6 +55,10 @@ typedef struct {
     struct os64_dom_blob *blob;
     unsigned canvas_request;        // 0 display; 1 no-cors; 2 anonymous; 3 use-credentials
     unsigned display_cors;          // 0 ordinary display; 2 anonymous; 3 use-credentials
+    // A request of the fetch's (a recoverable, canvas or CORS one) is
+    // prohibited mixed content where the document's origin cannot say so
+    // (way_request_t's prohibits_mixed).
+    bool prohibits_mixed;
     // The browser's cookies and the page's address for the Referer: a
     // picture is fetched as the page is (YONDER.md § Y3b); the agent's
     // preset lines and the picture's Fetch Metadata, whose origin, the
@@ -72,11 +76,24 @@ typedef struct {
     // for again at a new size, which replaces its pixels on arrival instead
     // of arriving as new.
     uint32_t cover_w, cover_h;
+    // The document that asked as it was being left, for a request the
+    // outliving lane carries (outlive.h), and 0 for any other. Nobody is
+    // given its picture, so little of the answer is read and none decoded.
+    uint64_t outlives;
     bool resample;
     bool recoverable;              // preserve non-data raster bytes through admission/layout
     yonder_picture_backing_t *source; // owned immutable input for a resample
     bool source_clean;
+    // What hears its requests for the record's messages (net_record.h),
+    // the hooks' tap; NULL for nothing. The job's own hold, which
+    // yonder_picture_release lets go; a canvas request's fetch borrows it.
+    struct yonder_net_tap *tap;
 } yonder_picture_job_t;
+
+// The most of a picture's media type its page's record says.
+#define YONDER_PICTURE_TYPE_SAID 48
+// Room for what a decoder says of a picture, its fault, size and colours.
+#define YONDER_PICTURE_TOLD 128
 
 // A tagged product: raster pixels, a moving GIF sequence, or an independently
 // owned SVG document. `cost` charges retained storage to the page account;
@@ -99,15 +116,24 @@ typedef struct {
     bool fetched, decoded, reduced, decode_timed;
     way_served_t served;
     uint64_t decode_us;             // includes reduction and codec/parser work
-    // UNKNOWN_FORMAT: what the bytes are (yonder_diag_image_format), for
-    // the page's record. NULL otherwise.
+    // The format yonder does not decode that the bytes are in
+    // (yonder_diag_image_format), "unknown" for none it knows, for the
+    // page's record. NULL otherwise, and for text that is no picture.
     const char *format;
     // Otherwise, why there is no picture, for the page's record: "HTTP
     // 404" (an error's body is not read as a picture), "did not fetch
     // (tls-failed)", "an empty reply", "could not be read", "would not
-    // decode (malformed image)". Empty when there is a picture, and when
-    // `format` says why.
-    char why[64];
+    // decode (malformed image: crc, 16 x 16, 8-bit RGB)", the words after
+    // the colon being the decoder's own where it has some. Empty when
+    // there is a picture, and when `format` says why.
+    char why[64 + YONDER_PICTURE_TOLD];
+    // With a picture, what ended its pixels before its last row, whose
+    // rows from there on are clear: "truncated after 7 of 16 rows, 16 x
+    // 16, 8-bit RGB interlaced". Empty for a whole one, and with none.
+    char not_whole[YONDER_PICTURE_TOLD];
+    // What came when bytes came and are no picture yonder shows: "type
+    // image/png, 5120 bytes, begins as webp". Empty otherwise.
+    char seen[YONDER_PICTURE_TYPE_SAID + 64];
 } yonder_picture_t;
 
 int64_t yonder_picture_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);

@@ -258,8 +258,12 @@ static bool expand(const uint8_t *data, const gif_frame_t *f, uint32_t stride,
     const unsigned steps[] = {8, 8, 4, 2};
     for (;;) {
         unsigned code;
+        // A raster whose data ends without the end code is whole once it
+        // has given every pixel, as other browsers take it: the one-pixel
+        // transparent placeholder pages use is written so. One that ends
+        // short of its pixels is refused.
         if (!code_read(&bits, width, &code))
-            return false;
+            return written == count;
         if (code == clear) {
             next = end + 1;
             width = f->minimum + 1;

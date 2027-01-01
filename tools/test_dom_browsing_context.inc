@@ -34,8 +34,8 @@ static void dom_browsing_context_cases(void)
         char name[]="root";
         DBrowsingContext *root=d_browsing_context_create(f.cluster,NULL,f.bindings[0],name,&out);
         name[0]='X';
-        check(root&&out.status==OS64_JS_OK&&f.cluster->bytes==before+sizeof(*root),
-              "contexts: record and bounded mutable name storage charged exactly once");
+        check(root&&out.status==OS64_JS_OK&&f.cluster->bytes==before+sizeof(*root)+sizeof(name),
+              "contexts: record and its name's storage (with its NUL) charged exactly once");
         if(!root){ce_close(&f);continue;}
         DBrowsingContext *left=d_browsing_context_create(f.cluster,root,f.bindings[1],"duplicate",&out);
         DBrowsingContext *right=d_browsing_context_create(f.cluster,root,f.bindings[2],"duplicate",&out);
@@ -54,13 +54,25 @@ static void dom_browsing_context_cases(void)
         cut_disarm(&binding_cut);
         check(f.cluster->bytes==reserved&&f.cluster->context_count==count&&!f.bindings[4]->browsing_context,
               "contexts: refused reservation consumes neither identity nor charge");
+        size_t held=dom_live;
+        cut_arm(&binding_cut, dom_attempts+2);
+        check(!d_browsing_context_create(f.cluster,root,f.bindings[4],"refused",&out)&&
+              out.status==OS64_JS_ADMISSION_REFUSED&&dom_live==held,"contexts: the name's allocation refused frees the record");
+        cut_disarm(&binding_cut);
+        check(f.cluster->bytes==reserved&&f.cluster->context_count==count&&!f.bindings[4]->browsing_context,
+              "contexts: and consumes neither identity nor charge");
         size_t cap=f.cluster->limits.dom_bytes;f.cluster->limits.dom_bytes=reserved;
         check(!d_browsing_context_create(f.cluster,root,f.bindings[4],"cap",&out)&&out.status==OS64_JS_ADMISSION_REFUSED,
               "contexts: aggregate cap includes record and name");
         f.cluster->limits.dom_bytes=cap;
-        char long_name[D_CONTEXT_NAME_MAX+2];memset(long_name,'n',sizeof(long_name));long_name[sizeof(long_name)-1]=0;
-        check(!d_browsing_context_create(f.cluster,root,f.bindings[4],long_name,&out)&&out.status==OS64_JS_BAD_ARGUMENT,
-              "contexts: oversized name refuses before allocation");
+        /* A name is charged at its length, with its NUL: one byte short of
+         * room for a 300-byte name refuses it, and nothing is charged. */
+        char long_name[301];memset(long_name,'n',300);long_name[300]=0;
+        f.cluster->limits.dom_bytes=reserved+sizeof(DBrowsingContext)+300;
+        check(!d_browsing_context_create(f.cluster,root,f.bindings[4],long_name,&out)&&out.status==OS64_JS_ADMISSION_REFUSED&&
+              f.cluster->bytes==reserved&&!f.bindings[4]->browsing_context,
+              "contexts: a name past the cluster's budget refuses before allocation");
+        f.cluster->limits.dom_bytes=cap;
         /* Exercise the finite registry boundary without constructing 65 DOMs. */
         f.cluster->context_count=D_REALMS;
         check(!d_browsing_context_create(f.cluster,root,f.bindings[4],"cap",&out)&&out.status==OS64_JS_REALM_LIMIT,

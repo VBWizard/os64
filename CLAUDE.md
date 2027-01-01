@@ -746,7 +746,14 @@ own (ackprobe.c says why) and its verdict is the counters'.
   and each yonder window holds a `/dev/mediakeys` session of its own once
   its page has something to say (`apps/yonder/keys.c`, AUDIO_YONDER.md
   § Y.6; `/tests/pages/media-session.html`; on a fresh `/home`, yonder
-  runs scripts only with `scripts = on` in `yonder.conf`).
+  runs scripts only with `scripts = on` in `yonder.conf`; a page's
+  `window.open` then starts a second yonder joined by a pipe, once the
+  person says Yes on the question bar (`popups = ask`, the default;
+  `allow` asks only for a page not yet used, `off` opens none),
+  WINDOW_OPEN.md, tried with `/tests/pages/window-open.html` and, for the
+  question, `window-ask.html`, and each
+  page record's `windows:` block is what to read when a window's messages
+  go nowhere).
   AUDIO_YONDER.md §§ As built (Y.2.1 to Y.3) are the record,
   and `/tests/pages/audio.html`, `audio-controls.html` and
   `audio-mix.html` the pages to try (`audio-range.html` wants
@@ -1888,7 +1895,11 @@ page tables exactly while the allocator considers it allocated.**
   the run is freed; inside a ledger chunk the ledger maps each extent it
   carves and unmaps what its frees fully contain (see paging.h for the
   boundary-page rules), pinning the chunk's frames in between so liveness
-  stays a one-load answer. Frees broadcast a TLB-shootdown IPI. Early-boot
+  stays a one-load answer. A free broadcasts a TLB-shootdown IPI, not
+  waited for; a region a task gives back goes through a batch
+  (`frame_batch.h`, TLB_BATCH.md), one broadcast before each batch of up
+  to 128 frames and one after the last, counted in
+  `/sys/memory/shootdown`. Early-boot
   allocations are retro-mapped when `init_os64_paging_tables()` builds the
   real tables. MMIO/reserved regions still require explicit mappings.
 

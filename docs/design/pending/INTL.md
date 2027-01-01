@@ -143,7 +143,7 @@ it); a present one that misbehaves is rule 1's worse case.
 | `Intl.Locale` — parsing and canonicalizing a BCP 47 tag, its parts; `maximize`/`minimize` by CLDR's likely subtags for the English tags and every `und` row, and the identity for any other tag the data lacks (the algorithm's own answer when no row matches: `new Intl.Locale("de-DE").maximize()` is `de-DE`) | 15 hosts; every constructor's locale argument is parsed the same way; primer-react's RelativeTime constructs one in render |
 | `Intl.Segmenter` — every granularity (grapheme, word, sentence), `segment`, `containing`, the iterator, `isWordLike`; UAX #29's rules at the engine's Unicode version, in C (SEGMENTER.md, 2026-11-07) | 6 hosts that test for it and ask for word or sentence, and one that constructs it at module scope untested; booked here until a page broke on its absence |
 | `Intl.getCanonicalLocales`, `Intl.supportedValuesOf` | small, and the second answers truly what the data holds |
-| The redefined built-ins: `Date.prototype.toLocaleString`/`DateString`/`TimeString`, `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`, `Array.prototype.toLocaleString` (unchanged in shape, its elements' now honoured) | 32 hosts; as § 1 says, wrong silently today |
+| The redefined built-ins: `Date.prototype.toLocaleString`/`DateString`/`TimeString`, `Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`; `Array.prototype.toLocaleString` and the typed arrays' are the engine's own, which hand each element the locales and the options (libjs patch 0067, CHROME_LIKE.md CL.41), so Intl does not redefine them | 32 hosts; as § 1 says, wrong silently today |
 
 | Booked, absent (a feature test answers `undefined`) | Why it waits |
 |---|---|
@@ -315,6 +315,14 @@ The hard part, because pages pass zone names and read them back:
   keeps one: a realm's first `(1234.5).toLocaleString()` costs 1.3 ms,
   its first `new Date().toLocaleString()` 5 ms (the field patterns' table
   A1 builds at its first field bag), and later calls the format alone.
+- **A Date's text (CHROME_LIKE.md § 5 CL.14).** Date's local text names
+  the machine's zone from a C table generated from the same CLDR input
+  as the data (`tools/intl_cldr.py --zone-names`), not from the data, so
+  a Date loads none of it: a text allocates its string and nothing else,
+  the process keeping the zone's two names. Measured on the host before
+  the table, when the name came from this script, a realm's first text
+  cost 9,482 allocations and 939 KB (a later realm's; the process's first
+  also compiled the data) and every later one 63 and 5,267 bytes.
 - **The page's bytecode cache.** A kept blob is keyed by the engine's
   build identity, a hash over upstream and the libjs patch series
   (BYTECODE_CACHE.md). Intl's script is not among those sources, and a
@@ -340,7 +348,6 @@ The hard part, because pages pass zone names and read them back:
   region with several replacements is the one exception the data makes:
   it holds the likely region of each language and language-script that
   picks one other than the first ("hy-SU" is "hy-AM").
-- Changing what `Date.prototype.toString` prints (ECMA-262's, not 402's).
 
 ## 8. Proof
 

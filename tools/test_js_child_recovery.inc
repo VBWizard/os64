@@ -547,6 +547,10 @@ static void child_recovery_cases(void)
         for (unsigned mode = 0; mode < 2; mode++) {
             RecoveryHarness h;
             if (!recovery_fixture(&h, policy)) continue;
+            /* A native of the child that will fail, kept by a sibling: the
+             * door a failed realm's console.log would come through. */
+            execution_eval(h.ctx[1], "globalThis.failedMax=Math.max");
+            realm_share(h.ctx[1], h.ctx[2], "failedMax");
             h.mode = mode == 0 ? 9 : 0;
             os64_js_outcome_t original = recovery_overrun(&h, 1, mode != 0), out;
             os64_js_recovery_info_t info;
@@ -598,6 +602,9 @@ static void child_recovery_cases(void)
             check(realm_execute(h.realm[2], "let refused=false;try{bad(true)}catch(e){refused=true}"
                   "if(!refused||box.value!==42||box.order!==31||box.forbidden!==undefined)throw 1;box.value=43", &out) == OS64_JS_OK,
                   "healthy sibling catches failed alias and retains shared data/mutation order");
+            check(realm_execute(h.realm[2], "let failedMessage='';try{failedMax(1,2)}catch(e){failedMessage=e.message}"
+                  "if(failedMessage!=='execution environment has failed')throw failedMessage", &out) == OS64_JS_OK,
+                  "a failed realm's native, its console's among them, is refused by the engine before it runs");
             check(os64_js_realm_context(h.realm[1], OS64_JS_ABI_ID, &out) == NULL && out.status == OS64_JS_REALM_FAILED &&
                   realm_execute(h.realm[1], "throw 1", &out) == OS64_JS_REALM_FAILED,
                   "contained realm receives distinct non-sticky wrapper refusal");

@@ -22,7 +22,8 @@ void *f_arena_alloc(FArena *arena, size_t size)
     size = (size + 15u) & ~(size_t)15u;
     FBlock *b = arena->blocks;
     if (b == NULL || b->cap - b->used < size) {
-        size_t cap = size > F_BLOCK_BYTES ? size : F_BLOCK_BYTES;
+        size_t unit = arena->block != 0 && arena->block < F_BLOCK_BYTES ? arena->block : F_BLOCK_BYTES;
+        size_t cap = size > unit ? size : unit;
         size_t bytes = sizeof(FBlock) + cap;
         if (bytes < cap || bytes > arena->cap || arena->reserved > arena->cap - bytes)
             return NULL;

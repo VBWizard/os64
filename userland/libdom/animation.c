@@ -44,7 +44,19 @@ static JSValue animation_method(JSContext *ctx,JSValueConst self,int argc,
         return JS_ThrowTypeError(ctx,"requestAnimationFrame needs a function");
     DScheduledCallback callback = D_SCHEDULED_CALLBACK_INIT;
     if(!d_scheduled_capture(dom,ctx,argv[0],&callback))return JS_EXCEPTION;
-    if(!d_require_active(dom,ctx)||!d_scheduled_live(ctx,&callback))goto fail;
+    d_owner_t owner=d_owner_live(dom,ctx);
+    if(owner.is!=D_OWNER_LIVE) {
+        d_scheduled_clear(dom,&callback);
+        return d_owner_refusal(ctx,owner,D_INERT_WINDOW_REQUESTANIMATIONFRAME);
+    }
+    /* A callback that can never run (d_capture_retired) takes a handle and
+     * waits for no frame, a quiet act. */
+    if(d_capture_retired(callback.entry,&callback.captured)) {
+        if(dom->animation_handle==UINT32_MAX){d_error(ctx,"QuotaExceededError","Too many animation callbacks");goto fail;}
+        d_quiet_act(dom);
+        d_scheduled_clear(dom,&callback);
+        return JS_NewUint32(ctx,++dom->animation_handle);
+    }
     os64_dom_t *report_owner;
     uint32_t script=d_callback_record(dom,ctx,argv[0],&report_owner);
     if(script==D_SCRIPT_FAILED)goto fail;
@@ -56,8 +68,13 @@ static JSValue animation_method(JSContext *ctx,JSValueConst self,int argc,
     *entry=(DAnimation){.callback=callback,.handle=++dom->animation_handle,.script=script,.report_owner=report_owner};
     callback=(DScheduledCallback)D_SCHEDULED_CALLBACK_INIT;
     uint64_t now=dom->animations?0:d_host_now_ms(dom);
-    if(!d_require_active(dom,ctx)||!d_scheduled_live(ctx,&entry->callback)) {
-        d_scheduled_clear(dom,&entry->callback);d_free(dom,entry);return JS_EXCEPTION;
+    owner=d_owner_live(dom,ctx);
+    bool retired=owner.is==D_OWNER_LIVE&&d_capture_retired(entry->callback.entry,&entry->callback.captured);
+    if(owner.is!=D_OWNER_LIVE||retired) {
+        uint32_t handle=entry->handle;
+        if(retired)d_quiet_act(dom);
+        d_scheduled_clear(dom,&entry->callback);d_free(dom,entry);
+        return retired?JS_NewUint32(ctx,handle):d_owner_refusal(ctx,owner,D_INERT_WINDOW_REQUESTANIMATIONFRAME);
     }
     if(dom->animation_last)dom->animation_last->next=entry;
     else {
@@ -130,6 +147,6 @@ void d_animation_drain(os64_dom_t *dom)
 
 int d_animation_install(os64_dom_t *dom,JSContext *ctx,JSValueConst global)
 {
-    if(d_method_named(dom,ctx,global,"requestAnimationFrame",animation_method,1,0)<0)return -1;
-    return d_method_named(dom,ctx,global,"cancelAnimationFrame",animation_method,1,1);
+    if(d_method(dom,ctx,global,"requestAnimationFrame",animation_method,1,0)<0)return -1;
+    return d_method(dom,ctx,global,"cancelAnimationFrame",animation_method,1,1);
 }

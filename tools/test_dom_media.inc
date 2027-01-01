@@ -169,7 +169,7 @@ static void dom_media_interface_cases(void)
         "throws('TypeError',()=>HTMLMediaElement.prototype.play.call(document.body));"
         "for(const h of ['onplay','onended','ontimeupdate','onvolumechange'])"
         "assert(h in window&&h in document&&h in a,h);"
-        "assert('onerror' in a&&!('onerror' in document.createElement('div')),'a media element has onerror');",
+        "assert('onerror' in a&&a.onerror===null,'a media element has onerror, as every element does');",
         "media: the interfaces");
     /* textTracks: the same empty TextTrackList on every read, an
      * EventTarget with its three handlers, as JW Player's html5 provider

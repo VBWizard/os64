@@ -19,10 +19,14 @@ out += "static const char GZ_HELLO_PLAIN[] = " + '"' + plain.decode().replace("\
 (work / "fixtures.h").write_text(out)
 PY
 
+. tools/host_build.sh
+host_suffix_table "$work"
+
 common=(-std=c11 -O1 -g -Wall -Wextra -Werror -fno-sanitize-recover=all -pthread -D_GNU_SOURCE
         -I "$work" -I userland/libfetch/include -I userland/libfetch -I userland/libtls/include
         -I userland/libgzip/include -I userland/libos64/include -I abi/include -I tools
-        -I userland/apps/yonder -I userland/libway/include
+        -I userland/apps/yonder -I userland/libway/include -I userland/libway
+        "${host_suffix_sources[@]}" userland/libway/origin.c
         tools/test_fetch_h2_host.c tools/h2_peer.c tools/host_bell.c userland/apps/yonder/agent.c
         userland/libfetch/fetch.c userland/libfetch/http.c userland/libfetch/transport.c
         userland/libfetch/proxy.c userland/libfetch/pool.c

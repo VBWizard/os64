@@ -737,8 +737,10 @@ static JSValue stringify(os64_dom_t *dom, JSContext *ctx, const DRange *r)
  * is text or a comment, and a body otherwise, in place of an HTML
  * document's html (d_body_context), or for one in no namespace or another
  * one (d_fragment_context). Its scripts are not marked started (innerHTML's and
- * insertAdjacentHTML's are), so each runs when the fragment is inserted. */
-static JSValue contextual_fragment(os64_dom_t *dom, JSContext *ctx, const DRange *r, const DString *markup)
+ * insertAdjacentHTML's are), so each runs when the fragment is inserted,
+ * and each is async as one a script makes is. */
+static JSValue contextual_fragment(os64_dom_t *dom, JSContext *ctx, const DRange *r, const DString *markup,
+                                   bool run)
 {
     Bounds b = bounds_of(r);
     const os64_html_node_t *node = b.start, *element = NULL;
@@ -764,6 +766,9 @@ static JSValue contextual_fragment(os64_dom_t *dom, JSContext *ctx, const DRange
     os64_html_node_t *fragment = os64_html_parse_fragment(dom->document, element, markup->data, markup->length,
                                                           d_scripting(dom, node), &status);
     if (fragment == NULL) return d_html_error(ctx, status);
+    if (run) d_members_made(fragment);
+    else if (d_script_mark_tree(dom, fragment, true) < 0)
+        return d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded");
     /* Initialize native ownership before exposing or upgrading the fragment. */
     JSValue wrapped = d_wrap_in(dom, ctx, fragment, document);
     if (JS_IsException(wrapped)) return wrapped;
@@ -820,19 +825,22 @@ static uint64_t rect_add_sat(uint64_t a, uint64_t b)
     return b > UINT64_MAX - a ? UINT64_MAX : a + b;
 }
 
-/* The rects of bytes [from, to) of Text node `n`, from the host. */
-static int text_rects(JSContext *ctx, Rects *r, const os64_html_node_t *n, size_t from, size_t to)
+/* The rects of bytes [from, to) of Text node `n`, from the host of `dom`,
+ * the binding whose document holds `n`: none for a retired window, which
+ * has no layout (as Chrome's has none). 0, or -1 with the exception
+ * thrown. */
+static int text_rects(os64_dom_t *dom, JSContext *ctx, Rects *r, const os64_html_node_t *n, size_t from, size_t to)
 {
-    os64_dom_t *dom = r->dom;
     if (dom->text_rects == NULL) return 0;
     double few[4 * 8];
     os64_dom_geometry_stats_t cost = {0};
-    if (!d_provider_begin(dom, ctx)) return -1;
+    d_owner_t owner = d_owner_borrow(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return owner.is == D_OWNER_INERT ? 0 : -1;
     size_t count = dom->text_rects(dom->text_rects_opaque, n, from, to, few, 8, &cost);
     d_provider_leave(dom);
     dom->geometry_stats.layouts = rect_add_sat(dom->geometry_stats.layouts, cost.layouts);
     dom->geometry_stats.elapsed_us = rect_add_sat(dom->geometry_stats.elapsed_us, cost.elapsed_us);
-    if (!d_require_active(dom, ctx)) return -1;
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return owner.is == D_OWNER_INERT ? 0 : -1;
     const double *source = few;
     double *more = NULL;
     if (count > 8) {
@@ -842,12 +850,18 @@ static int text_rects(JSContext *ctx, Rects *r, const os64_html_node_t *n, size_
             return -1;
         }
         os64_dom_geometry_stats_t again = {0};
-        if (!d_provider_begin(dom, ctx)) { d_free(dom, more); return -1; }
+        if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) {
+            d_free(dom, more);
+            return owner.is == D_OWNER_INERT ? 0 : -1;
+        }
         size_t got = dom->text_rects(dom->text_rects_opaque, n, from, to, more, count, &again);
         d_provider_leave(dom);
         dom->geometry_stats.layouts = rect_add_sat(dom->geometry_stats.layouts, again.layouts);
         dom->geometry_stats.elapsed_us = rect_add_sat(dom->geometry_stats.elapsed_us, again.elapsed_us);
-        if (!d_require_active(dom, ctx)) { d_free(dom, more); return -1; }
+        if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
+            d_free(dom, more);
+            return owner.is == D_OWNER_INERT ? 0 : -1;
+        }
         count = got < count ? got : count;
         source = more;
     }
@@ -868,7 +882,24 @@ static int text_rects(JSContext *ctx, Rects *r, const os64_html_node_t *n, size_
  * node, and add nothing. -1 with the exception thrown. */
 static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rects *r)
 {
+    /* The layout is that of the window whose document holds the
+     * boundaries, which may not be the one the range was made in: a range
+     * a removed frame made over the page's nodes still measures them, as
+     * Chrome 159's does (frames-f3 kit chrome_f36b_r.txt, RR range page
+     * bcr). A retired window has no layout, and a range over its nodes
+     * none: one quiet act for the member, and none per node. A window that
+     * retires during the walk answers the same, its first refused door the
+     * act. */
     Bounds b = bounds_of(range);
+    os64_dom_t *at = d_owner(dom, b.start);
+    if (at == NULL) at = dom;
+    d_owner_t owner = d_owner_look(at, ctx);
+    if (owner.is == D_OWNER_THROWN) return -1;
+    if (owner.is == D_OWNER_INERT) {
+        d_quiet_act(at);
+        r->count = 0;
+        return 0;
+    }
     const os64_html_node_t *n = b.start;
     bool end_done = false;
     for (;;) {
@@ -876,12 +907,12 @@ static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rec
             size_t from = n == b.start ? os64_html_utf16_byte(n->text, n->text_len, b.start_offset) : 0;
             size_t to = n == b.end ? os64_html_utf16_byte(n->text, n->text_len, b.end_offset) : n->text_len;
             if (to < from) to = from;
-            if (text_rects(ctx, r, n, from, to) < 0) return -1;
+            if (text_rects(at, ctx, r, n, from, to) < 0) return -1;
             end_done = end_done || n == b.end;
         } else if (n->kind == OS64_HTML_ELEMENT && contained(&b, n) &&
                    (n->parent == NULL || !contained(&b, n->parent))) {
             os64_dom_geometry_t box;
-            if (!d_geometry_read(dom, ctx, n, OS64_DOM_NEED_ALL, &box)) return -1;
+            if (d_geometry_read(at, ctx, n, OS64_DOM_NEED_ALL, &box).is == D_OWNER_THROWN) return -1;
             if (box.boxed) {
                 if (rects_room(r, 1) < 0) {
                     d_error(ctx, "QuotaExceededError", "DOM range quota exceeded");
@@ -893,6 +924,10 @@ static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rec
                 v[2] = box.width;
                 v[3] = box.height;
             }
+        }
+        if ((owner = d_owner_look(at, ctx)).is != D_OWNER_LIVE) {
+            r->count = 0;
+            return owner.is == D_OWNER_INERT ? 0 : -1;
         }
         if (n->first_child != NULL) {
             n = n->first_child;
@@ -906,8 +941,13 @@ static int range_rects(os64_dom_t *dom, JSContext *ctx, const DRange *range, Rec
     /* An end Text node at offset 0 is never reached by the walk, which
      * stops at a node not before the end: it is partly selected all the
      * same, its zero-width rect the answer. */
-    if (!end_done && b.end->kind == OS64_HTML_TEXT && b.end != b.start && b.end_offset == 0)
-        return text_rects(ctx, r, b.end, 0, 0);
+    if (!end_done && b.end->kind == OS64_HTML_TEXT && b.end != b.start && b.end_offset == 0) {
+        if (text_rects(at, ctx, r, b.end, 0, 0) < 0) return -1;
+        if ((owner = d_owner_look(at, ctx)).is != D_OWNER_LIVE) {
+            r->count = 0;
+            return owner.is == D_OWNER_INERT ? 0 : -1;
+        }
+    }
     return 0;
 }
 
@@ -1007,7 +1047,9 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     DRange *r = range_of(dom, ctx, self, magic > M_COLLAPSED);
-    if (r == NULL) return JS_EXCEPTION;
+    /* The range's own binding, whichever window's member is called
+     * (internal.h § d_receiver_binding): a clone is made there. */
+    if (r == NULL || (dom = d_receiver_admit(dom, ctx, r->dom, "Expected a Range")) == NULL) return JS_EXCEPTION;
     Bounds b = bounds_of(r);
     switch (magic) {
     case M_START_CONTAINER: return d_wrap(dom, ctx, b.start);
@@ -1023,15 +1065,18 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     case M_DETACH: return JS_UNDEFINED;
     case M_TO_STRING: return stringify(dom, ctx, r);
     case M_CLIENT_RECTS: case M_BOUNDING: {
+        /* The list and the rect are made in the range's binding's realm
+         * (d_receiver_realm), whichever window's member is called. */
         Rects rects = {.dom = dom};
+        JSContext *made = d_receiver_realm(dom, ctx);
         JSValue result = range_rects(dom, ctx, r, &rects) < 0 ? JS_EXCEPTION
-                       : magic == M_CLIENT_RECTS ? d_rect_list_new(dom, ctx, rects.v, rects.count)
-                                                 : bounding(dom, ctx, &rects);
+                       : magic == M_CLIENT_RECTS ? d_rect_list_new(dom, made, rects.v, rects.count)
+                                                 : bounding(dom, made, &rects);
         d_free(dom, rects.v);
         return result;
     }
     case M_CLONE_RANGE: {
-        JSValue copy = range_new(dom, ctx, JS_UNDEFINED, dom->document->document);
+        JSValue copy = range_new(dom, d_receiver_realm(dom, ctx), JS_UNDEFINED, dom->document->document);
         DRange *c = JS_IsException(copy) ? NULL : JS_GetOpaque(copy, dom->ranges->range_class);
         if (c != NULL) {
             (void)range_set(c, 0, b.start, b.start_offset);
@@ -1070,8 +1115,20 @@ static JSValue range_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     if (magic == M_CONTEXTUAL) {
         if (argc < 1) return JS_ThrowTypeError(ctx, "Missing markup argument");
         DString markup = {0};
-        if (!d_string(dom, ctx, argv[0], &markup)) return JS_EXCEPTION;
-        JSValue result = contextual_fragment(dom, ctx, r, &markup);
+        /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 8). Its scripts
+         * run unless a default policy's parser options say otherwise. The
+         * markup is converted first, since that may move the range: the
+         * node it starts in is read after. */
+        DHtmlOptions options = {.run = true};
+        bool trusted;
+        JSValue given = d_trusted_input(ctx, argv[0], D_TRUSTED_HTML, NULL, &trusted);
+        bool judged = !JS_IsException(given) &&
+            d_trusted_fragment(dom, bounds_of(r).start, ctx,
+                               D_SINK_OF("Range", "createContextualFragment", D_SINK_CALL, D_EMPTY_NONE),
+                               trusted ? argv[0] : given, &options, &markup);
+        JS_FreeValue(ctx, given);
+        if (!judged) return JS_EXCEPTION;
+        JSValue result = contextual_fragment(dom, ctx, r, &markup, options.run);
         d_string_free(dom, &markup);
         return result;
     }
@@ -1145,7 +1202,10 @@ static JSValue range_constructor(JSContext *ctx, JSValueConst new_target, int ar
     return object;
 }
 
-/* document.createRange(): both points at (this document, 0). */
+/* document.createRange(): both points at (this document, 0), the range
+ * the document's own binding's and made in its realm (DOM's "this's
+ * relevant realm"), whichever window's Document.prototype the member was
+ * taken from: the binding the document was made in, as d_wrap reads it. */
 static JSValue create_range(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                             JSValue *data)
 {
@@ -1155,14 +1215,18 @@ static JSValue create_range(JSContext *ctx, JSValueConst self, int argc, JSValue
     const os64_html_node_t *document = d_node(dom, ctx, self);
     if (document == NULL) return JS_EXCEPTION;
     if (document->kind != OS64_HTML_DOCUMENT) return JS_ThrowTypeError(ctx, "Expected a document");
-    return range_new(dom, ctx, JS_UNDEFINED, document);
+    if (dom->cluster != NULL && os64_html_node_creation_realm(document) >= dom->cluster->count)
+        return d_error(ctx, "InvalidStateError", "Node creation realm is unavailable");
+    os64_dom_t *owner = d_creation_owner(dom, document);
+    if (owner->ranges == NULL) return JS_ThrowTypeError(ctx, "Expected a document");
+    return range_new(owner, d_receiver_realm(owner, ctx), JS_UNDEFINED, document);
 }
 
 /* One member of StaticRangeInit, required. */
 static int init_member(os64_dom_t *dom, JSContext *ctx, JSValueConst init, const char *name, bool node,
                        const os64_html_node_t **out_node, uint32_t *out_offset, bool *attr)
 {
-    JSValue value = JS_GetPropertyStr(ctx, init, name);
+    JSValue value = d_dictionary_get(ctx, init, name);
     if (JS_IsException(value)) return -1;
     int result = 0;
     if (JS_IsUndefined(value)) {
@@ -1310,12 +1374,13 @@ static int selection_set(os64_dom_t *dom, JSContext *ctx, JSValue range, uint8_t
     return JS_SetPropertyStr(ctx, dom->ranges->held->value, "r", range) < 0 ? -1 : 0;
 }
 
-/* A new Range at the window's document with both points given; JS_EXCEPTION
- * with the set's refusal thrown. */
+/* A new Range at the window's document with both points given, made in
+ * the window's realm whichever window's member asked (d_receiver_realm);
+ * JS_EXCEPTION with the set's refusal thrown. */
 static JSValue selection_new_range(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *sn, uint32_t so,
                                    const os64_html_node_t *en, uint32_t eo)
 {
-    JSValue object = range_new(dom, ctx, JS_UNDEFINED, dom->document->document);
+    JSValue object = range_new(dom, d_receiver_realm(dom, ctx), JS_UNDEFINED, dom->document->document);
     DRange *r = JS_IsException(object) ? NULL : JS_GetOpaque(object, dom->ranges->range_class);
     if (r == NULL) return object;
     if (set_both(ctx, r, sn, so) < 0 || (en != sn || eo != so ? set_point(ctx, r, 1, en, eo) : 0) < 0) {
@@ -1370,7 +1435,10 @@ static JSValue selection_ranges_member(JSContext *ctx, JSValueConst self, int ar
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    if (!d_same_object(self, dom->selection)) return JS_ThrowTypeError(ctx, "Expected a Selection");
+    /* The receiver's window's selection (d_receiver_binding); a window made
+     * without ranges has the plain Selection, whose members these are not. */
+    if ((dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_SELECTION)) == NULL) return JS_EXCEPTION;
+    if (dom->ranges == NULL) return d_throw_receiver(ctx, "Expected a Selection");
     JSValue range = JS_UNDEFINED;
     DRange *r;
     Bounds b;
@@ -1552,6 +1620,23 @@ static JSValue selection_ranges_member(JSContext *ctx, JSValueConst self, int ar
     return result;
 }
 
+int d_ranges_holder_fresh(os64_dom_t *dom, JSContext *ctx, DValue **out)
+{
+    *out = NULL;
+    if (dom->ranges == NULL || dom->ranges->held == NULL) return 0;
+    *out = d_retain(dom, ctx, JS_NewObjectProto(ctx, JS_NULL));
+    return *out != NULL ? 0 : -1;
+}
+
+DValue *d_ranges_holder_swap(os64_dom_t *dom, DValue *fresh)
+{
+    if (fresh == NULL) return NULL;
+    DValue *old = dom->ranges->held;
+    dom->ranges->held = fresh;
+    dom->ranges->direction = D_DIR_NONE;
+    return old;
+}
+
 /* The Selection API's members on the Selection's prototype, which
  * selection.c made and left bare with ranges on, and the object that holds
  * its range. */
@@ -1574,14 +1659,14 @@ static int selection_install(os64_dom_t *dom, JSContext *ctx)
         {"extend", S_EXTEND, 1}, {"setBaseAndExtent", S_BASE_EXTENT, 4}, {"selectAllChildren", S_SELECT_ALL, 1},
         {"deleteFromDocument", S_DELETE, 0}, {"containsNode", S_CONTAINS, 1}, {"toString", S_TO_STRING, 0},
     };
-    /* d_accessor and d_method_named answer a negative number on failure
+    /* d_accessor and d_method answer a negative number on failure
      * and anything else on success. */
     int result = 0;
     for (size_t i = 0; result >= 0 && i < sizeof(kReads) / sizeof(kReads[0]); i++)
         result = d_accessor(dom, ctx, prototype, kReads[i].name, selection_ranges_member, kReads[i].magic, false);
     for (size_t i = 0; result >= 0 && i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        result = d_method_named(dom, ctx, prototype, kMethods[i].name, selection_ranges_member, kMethods[i].argc,
-                                kMethods[i].magic);
+        result = d_method(dom, ctx, prototype, kMethods[i].name, selection_ranges_member, kMethods[i].argc,
+                          kMethods[i].magic);
     JS_FreeValue(ctx, prototype);
     return result < 0 ? -1 : 0;
 }
@@ -1654,8 +1739,8 @@ int d_ranges_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"getBoundingClientRect", M_BOUNDING, 0},
     };
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, range->value, kMethods[i].name, range_member, kMethods[i].argc,
-                           kMethods[i].magic) < 0)
+        if (d_method(dom, ctx, range->value, kMethods[i].name, range_member, kMethods[i].argc,
+                     kMethods[i].magic) < 0)
             return -1;
     JSValue abstract_interface = JS_UNDEFINED, range_interface = JS_UNDEFINED;
     if (define_interface(ctx, global, "AbstractRange", 0, NULL, abstract->value, JS_UNDEFINED,
@@ -1678,7 +1763,7 @@ int d_ranges_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_FreeValue(ctx, abstract_interface);
     JS_FreeValue(ctx, range_interface);
     if (!defined) return -1;
-    if (d_method_named(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "createRange", create_range, 0, 0) < 0)
+    if (d_method(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "createRange", create_range, 0, 0) < 0)
         return -1;
     return selection_install(dom, ctx);
 }

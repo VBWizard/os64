@@ -1,0 +1,53 @@
+From f293db217bdaca0b3b137b7034ab268b3efcb972 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Behdad=20Esfahbod=20=28=D8=A8=D9=87=D8=AF=D8=A7=D8=AF=20?=
+ =?UTF-8?q?=D8=A7=D8=B3=D9=81=D9=87=D8=A8=D8=AF=29?= <behdad@behdad.org>
+Date: Wed, 18 Nov 2026 22:38:43 -0600
+Subject: [PATCH] [autofit] Handle a missing reverse character map.
+
+If `af_reverse_character_map_new` fails, the map is `NULL`.  This
+happens if there is no Unicode charmap, or if memory is exhausted.  The
+lookups in the Latin hinter passed it on to `ft_hash_num_lookup`, which
+dereferences it.
+
+To reproduce, set the `fallback-script` property to Latin and load a
+glyph of a font without a Unicode charmap with `FT_LOAD_FORCE_AUTOHINT`.
+
+* src/autofit/aflatin.c
+(af_glyph_hints_apply_vertical_separation_adjustments,
+af_latin_hints_apply): Check `reverse_charmap`.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/autofit/aflatin.c | 12 +++++++++---
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/src/autofit/aflatin.c b/src/autofit/aflatin.c
+index 3c97f91dd..589a0afa6 100644
+--- a/src/autofit/aflatin.c
++++ b/src/autofit/aflatin.c
+@@ -3603,7 +3603,10 @@
+     if ( dim != AF_DIMENSION_VERT )
+       return;
+ 
+-    val = ft_hash_num_lookup( (FT_Int)glyph_index, reverse_charmap );
++    /* the map is missing if it could not be built */
++    val = NULL;
++    if ( reverse_charmap )
++      val = ft_hash_num_lookup( (FT_Int)glyph_index, reverse_charmap );
+     if ( val )
+     {
+       FT_UInt  codepoint = *val;
+@@ -4907,8 +4910,11 @@
+       FT_Pos  y_offset;
+ 
+ 
+-      val = ft_hash_num_lookup( (FT_Int)glyph_index,
+-                                metrics->root.reverse_charmap );
++      /* the map is missing if it could not be built */
++      val = NULL;
++      if ( metrics->root.reverse_charmap )
++        val = ft_hash_num_lookup( (FT_Int)glyph_index,
++                                  metrics->root.reverse_charmap );
+       if ( val )
+       {
+         FT_UInt    codepoint = *val;

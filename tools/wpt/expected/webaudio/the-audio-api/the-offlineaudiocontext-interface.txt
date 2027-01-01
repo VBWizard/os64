@@ -1,0 +1,54 @@
+# WPT's webaudio/the-audio-api/the-offlineaudiocontext-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-offlineaudiocontext-interface --update
+# rewrites [passing].
+[required]
+current-time-block-size.html	Test currentTime at completion of OfflineAudioContext rendering
+[excluded]
+[passing]
+ctor-offlineaudiocontext.html	  c = new OfflineAudioContext{"length":1,"sampleRate":8000,"numberOfChannels":7}) did not throw an exception.
+ctor-offlineaudiocontext.html	  c = new OfflineAudioContext{"length":1,"sampleRate":8000}) did not throw an exception.
+ctor-offlineaudiocontext.html	  c.destination.channelCount is equal to 1.
+ctor-offlineaudiocontext.html	  c.destination.channelCount is equal to 7.
+ctor-offlineaudiocontext.html	  c.destination.channelCountMode is equal to explicit.
+ctor-offlineaudiocontext.html	  c.destination.channelCountMode is equal to speakers.
+ctor-offlineaudiocontext.html	  c.length is equal to 1.
+ctor-offlineaudiocontext.html	  c.sampleRate is equal to 8000.
+ctor-offlineaudiocontext.html	  context = new OfflineAudioContext(3, 42, 12345) did not throw an exception.
+ctor-offlineaudiocontext.html	  context.destination.channelCount is equal to 3.
+ctor-offlineaudiocontext.html	  context.destination.channelCountMode is equal to explicit.
+ctor-offlineaudiocontext.html	  context.destination.channelInterpretation is equal to speakers.
+ctor-offlineaudiocontext.html	  context.length is equal to 42.
+ctor-offlineaudiocontext.html	  context.sampleRate is equal to 12345.
+ctor-offlineaudiocontext.html	  new OfflineAudioContext() threw TypeError: "Missing offline dimensions".
+ctor-offlineaudiocontext.html	  new OfflineAudioContext(3) threw TypeError: "Missing offline dimensions".
+ctor-offlineaudiocontext.html	  new OfflineAudioContext(3, 42) threw TypeError: "Missing offline dimensions".
+ctor-offlineaudiocontext.html	  new OfflineAudioContext({"length":0,"sampleRate":8000}) threw NotSupportedError: "Unsupported offline dimensions".
+ctor-offlineaudiocontext.html	  new OfflineAudioContext({"length":1,"sampleRate":1}) threw NotSupportedError: "Unsupported offline dimensions".
+ctor-offlineaudiocontext.html	  new OfflineAudioContext({"length":42,"sampleRate":8000,"numberOfChannels":33}) threw NotSupportedError: "Unsupported offline dimensions".
+ctor-offlineaudiocontext.html	  new OfflineAudioContext({"length":42}) threw TypeError: "Missing offline dimensions".
+ctor-offlineaudiocontext.html	  new OfflineAudioContext({}) threw TypeError: "Missing offline dimensions".
+ctor-offlineaudiocontext.html	# AUDIT TASK RUNNER STARTED.
+ctor-offlineaudiocontext.html	< [basic] All assertions passed. (total 8 assertions)
+ctor-offlineaudiocontext.html	< [options-2] All assertions passed. (total 3 assertions)
+ctor-offlineaudiocontext.html	< [options-3] All assertions passed. (total 8 assertions)
+ctor-offlineaudiocontext.html	> [basic] Old-style constructor
+ctor-offlineaudiocontext.html	> [options-1] Required options
+ctor-offlineaudiocontext.html	> [options-2] Invalid options
+ctor-offlineaudiocontext.html	> [options-3] Valid options
+ctor-offlineaudiocontext.html	Audit report
+ctor-offlineaudiocontext.html	Executing "basic"
+ctor-offlineaudiocontext.html	Executing "options-2"
+ctor-offlineaudiocontext.html	Executing "options-3"
+current-time-block-size.html	Test currentTime at completion of OfflineAudioContext rendering
+offlineaudiocontext-detached-execution-context.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+offlineaudiocontext-detached-execution-context.html	# AUDIT TASK RUNNER STARTED.
+offlineaudiocontext-detached-execution-context.html	Audit report
+offlineaudiocontext-incremental-rendering-data-integrity.html	Incremental rendering produces identical data to one-shot rendering
+offlineaudiocontext-rendersizehint.html	OfflineAudioContext [Throws Exception]: sampleRate 3000, renderSizeHint 18001
+offlineaudiocontext-rendersizehint.html	OfflineAudioContext [Throws Exception]: sampleRate 48000, renderSizeHint -1
+offlineaudiocontext-rendersizehint.html	OfflineAudioContext [Throws Exception]: sampleRate 48000, renderSizeHint 0
+offlineaudiocontext-rendersizehint.html	OfflineAudioContext [Throws Exception]: sampleRate 48000, renderSizeHint 288001
+offlineaudiocontext-rendersizehint.html	OfflineAudioContext with "default" hint
+offlineaudiocontext-rendersizehint.html	OfflineAudioContext with "hardware" hint
+offlineaudiocontext-rendersizehint.html	OfflineAudioContext with no hint hint

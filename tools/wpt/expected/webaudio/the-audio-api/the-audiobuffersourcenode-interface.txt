@@ -1,0 +1,303 @@
+# WPT's webaudio/the-audio-api/the-audiobuffersourcenode-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-audiobuffersourcenode-interface --update
+# rewrites [passing].
+[required]
+sub-sample-scheduling.html	< [sub-sample accurate start with playbackRate] All assertions passed. (total 5 assertions)
+[excluded]
+[passing]
+active-processing.https.html	Verify input channel count change after AudioBufferSourceNode stops
+audiobuffersource-basic.html	  Calling start() twice threw InvalidStateError: "Source cannot start".
+audiobuffersource-basic.html	  Calling stop() before start() threw InvalidStateError: "Source has not started".
+audiobuffersource-basic.html	  start(-1) threw RangeError: "Expected a nonnegative time".
+audiobuffersource-basic.html	  start(-Infinity) threw TypeError: "Expected a finite audio value".
+audiobuffersource-basic.html	  start(0,-1) threw RangeError: "Expected a nonnegative time".
+audiobuffersource-basic.html	  start(0,0,-1) threw RangeError: "Expected a nonnegative time".
+audiobuffersource-basic.html	  start(Infinity) threw TypeError: "Expected a finite audio value".
+audiobuffersource-basic.html	  start(NaN) threw TypeError: "Expected a finite audio value".
+audiobuffersource-basic.html	  stop(-1) threw RangeError: "Expected a nonnegative time".
+audiobuffersource-basic.html	  stop(-Infinity) threw TypeError: "Expected a finite audio value".
+audiobuffersource-basic.html	  stop(Infinity) threw TypeError: "Expected a finite audio value".
+audiobuffersource-basic.html	  stop(NaN) threw TypeError: "Expected a finite audio value".
+audiobuffersource-basic.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+audiobuffersource-basic.html	# AUDIT TASK RUNNER STARTED.
+audiobuffersource-basic.html	< [start/stop exceptions] All assertions passed. (total 12 assertions)
+audiobuffersource-basic.html	Audit report
+audiobuffersource-basic.html	Executing "start/stop exceptions"
+audiobuffersource-channels.html	validate .buffer: Validation of AudioBuffer in .buffer attribute setter
+audiobuffersource-duration-loop.html	loop with duration
+audiobuffersource-ended.html	  source.onended called is true.
+audiobuffersource-ended.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+audiobuffersource-ended.html	# AUDIT TASK RUNNER STARTED.
+audiobuffersource-ended.html	< [AudioBufferSourceNode calls its onended EventListener] All assertions passed. (total 1 assertions)
+audiobuffersource-ended.html	Audit report
+audiobuffersource-ended.html	Executing "AudioBufferSourceNode calls its onended EventListener"
+audiobuffersource-grain.html	  Buffer was played is true.
+audiobuffersource-grain.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+audiobuffersource-grain.html	# AUDIT TASK RUNNER STARTED.
+audiobuffersource-grain.html	< [Test setting the source buffer after starting the grain] All assertions passed. (total 1 assertions)
+audiobuffersource-grain.html	Audit report
+audiobuffersource-grain.html	Executing "Test setting the source buffer after starting the grain"
+audiobuffersource-loop-continuous.html	Continuous looping on quantum + 1 boundary (129 frames) at 48000 Hz renders seamlessly
+audiobuffersource-loop-continuous.html	Continuous looping on sub-quantum prime (67 frames) at 48000 Hz renders seamlessly
+audiobuffersource-loop-continuous.html	Indefinite looping on unaligned buffer (65,201 frames) renders continuously without stopping or firing onended
+audiobuffersource-loop-continuous.html	Looping source with explicit grain duration plays exact buffer duration and terminates
+audiobuffersource-loop-short-duration.html	audiobuffersource-loop-short-duration
+audiobuffersource-null.html	ABSN with null buffer
+audiobuffersource-one-sample-loop.html	  Rendered data contains only the constant 1.
+audiobuffersource-one-sample-loop.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+audiobuffersource-one-sample-loop.html	# AUDIT TASK RUNNER STARTED.
+audiobuffersource-one-sample-loop.html	< [one-sample-loop] All assertions passed. (total 1 assertions)
+audiobuffersource-one-sample-loop.html	Audit report
+audiobuffersource-one-sample-loop.html	Executing "one-sample-loop"
+audiobuffersource-output-channel-count.html	A playing source outputs the buffer channel count, then one channel at the end of the buffer
+audiobuffersource-output-channel-count.html	A playing source whose buffer is null outputs one channel
+audiobuffersource-output-channel-count.html	A source outputs one channel after its duration has elapsed
+audiobuffersource-output-channel-count.html	A source that is stopped outputs one channel after the stop time
+audiobuffersource-output-channel-count.html	A source whose buffer is set to null outputs one channel
+audiobuffersource-output-channel-count.html	A source whose buffer was never set outputs one channel
+audiobuffersource-output-channel-count.html	A source with a stereo buffer that was never started outputs one channel
+audiobuffersource-playbackrate-dynamic-direction.html	Dynamic direction switch negative to positive honors duration
+audiobuffersource-playbackrate-dynamic-direction.html	Dynamic direction switch positive to negative honors duration
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode clamps offset to loopStart for playbackRate < 0
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode enters loop backwards from offset > loopEnd
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode handles offset exactly at duration with negative rate
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode handles out-of-bounds start offset correctly
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode loops backwards using clamped loopStart when loopStart < 0
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode loops backwards using entire buffer when loopEnd < 0
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode loops backwards using entire buffer when loopStart > loopEnd
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode loops backwards with negative rate (offset in loop)
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode performs sub-sample interpolation backwards
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode ran successfully with zero delta and playbackRate 0
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode supports fractional negative playbackRate
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode supports high negative playbackRate (-2.0)
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode supports high negative playbackRate (-5.0)
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode supports negative playbackRate (-1.0)
+audiobuffersource-playbackrate-negative.html	AudioBufferSourceNode supports very low negative playbackRate (-0.02)
+audiobuffersource-playbackrate-zero.html	Subsample start with playbackRate 0 should produce sample-and-hold from exact start frame
+audiobuffersource-playbackrate-zero.html	Synthesize and verify sample-and-hold behavior when playbackRate is set to zero halfway
+audiobuffersource-reverse-long-buffer.html	Reverse playback of a short buffer renders a sub-sample interpolated signal
+audiobuffersource-start-null-buffer.html	start() with null buffer fires ended event immediately and ignores subsequent buffer assignment
+audiobuffersource-start.html	AudioBufferSourceNode start() - sub-sample scheduling semantics
+audiosource-onended.html	absn-add-listener: onended event fires for AudioBufferSourceNode when using addEventListener
+audiosource-onended.html	absn-set-onended: onended event fires for AudioBufferSourceNode when set directly
+audiosource-onended.html	osc-add-listener: onended event fires for OscillatorNode when using addEventListener
+audiosource-onended.html	osc-set-onended: onended event fires for OscillatorNode when set directly
+audiosource-time-limits.html	buffersource: huge stop time
+audiosource-time-limits.html	oscillator: huge stop time
+ctor-audiobuffersource.html	  context = new OfflineAudioContext(...) did not throw an exception.
+ctor-audiobuffersource.html	  new AudioBufferSourceNode() threw TypeError: "Expected BaseAudioContext".
+ctor-audiobuffersource.html	  new AudioBufferSourceNode(1) threw TypeError: "Expected BaseAudioContext".
+ctor-audiobuffersource.html	  new AudioBufferSourceNode(context, 42) threw TypeError: "Expected options".
+ctor-audiobuffersource.html	  node = new AudioBufferSourceNode(c, {"buffer":{},"detune":0.5,"loop":true,"loopEnd":0.010416666666666666,"loopStart":0.00010416666666666667,"playbackRate":0.75}) did not throw an exception.
+ctor-audiobuffersource.html	  node0 = new AudioBufferSourceNode(context) did not throw an exception.
+ctor-audiobuffersource.html	  node0 instanceof AudioBufferSourceNode is equal to true.
+ctor-audiobuffersource.html	  node0.buffer is equal to null.
+ctor-audiobuffersource.html	  node0.channelCount is equal to 2.
+ctor-audiobuffersource.html	  node0.channelCountMode is equal to max.
+ctor-audiobuffersource.html	  node0.channelInterpretation is equal to speakers.
+ctor-audiobuffersource.html	  node0.detune.value is equal to 0.
+ctor-audiobuffersource.html	  node0.loop is equal to false.
+ctor-audiobuffersource.html	  node0.loopEnd is equal to 0.
+ctor-audiobuffersource.html	  node0.loopStart is equal to 0.
+ctor-audiobuffersource.html	  node0.numberOfInputs is equal to 0.
+ctor-audiobuffersource.html	  node0.numberOfOutputs is equal to 1.
+ctor-audiobuffersource.html	  node0.playbackRate.value is equal to 1.
+ctor-audiobuffersource.html	  node1 = new AudioBufferSourceNode(c, {"buffer":null} did not throw an exception.
+ctor-audiobuffersource.html	  node1.buffer is equal to null.
+ctor-audiobuffersource.html	  node2.buffer === buffer is equal to true.
+ctor-audiobuffersource.html	  node2.detune.value is equal to 0.5.
+ctor-audiobuffersource.html	  node2.loop is equal to true.
+ctor-audiobuffersource.html	  node2.loopEnd is equal to 0.010416666666666666.
+ctor-audiobuffersource.html	  node2.loopStart is equal to 0.00010416666666666667.
+ctor-audiobuffersource.html	  node2.playbackRate.value is equal to 0.75.
+ctor-audiobuffersource.html	# AUDIT TASK RUNNER FINISHED: 5 tasks ran successfully.
+ctor-audiobuffersource.html	# AUDIT TASK RUNNER STARTED.
+ctor-audiobuffersource.html	< [constructor options] All assertions passed. (total 7 assertions)
+ctor-audiobuffersource.html	< [default constructor] All assertions passed. (total 13 assertions)
+ctor-audiobuffersource.html	< [initialize] All assertions passed. (total 1 assertions)
+ctor-audiobuffersource.html	< [invalid constructor] All assertions passed. (total 3 assertions)
+ctor-audiobuffersource.html	< [nullable buffer] All assertions passed. (total 2 assertions)
+ctor-audiobuffersource.html	Audit report
+ctor-audiobuffersource.html	Executing "constructor options"
+ctor-audiobuffersource.html	Executing "default constructor"
+ctor-audiobuffersource.html	Executing "initialize"
+ctor-audiobuffersource.html	Executing "invalid constructor"
+ctor-audiobuffersource.html	Executing "nullable buffer"
+looped-constant-buffer.html	looped-constant-buffer-keeps-rendering
+note-grain-on-play.html	Test noteGrainOn offset rendering
+note-grain-on-timing.html	  Found all grain starts and ends is true.
+note-grain-on-timing.html	  Number of end frames is equal to 100.
+note-grain-on-timing.html	  Number of grains that ended at the correct time is equal to 100.
+note-grain-on-timing.html	  Number of grains that started at the correct time is equal to 100.
+note-grain-on-timing.html	  Number of start frames is equal to 100.
+note-grain-on-timing.html	  Pulse 0 boundary is identical to the array [0,327].
+note-grain-on-timing.html	  Pulse 1 boundary is identical to the array [490,817].
+note-grain-on-timing.html	  Pulse 10 boundary is identical to the array [4900,5227].
+note-grain-on-timing.html	  Pulse 11 boundary is identical to the array [5390,5717].
+note-grain-on-timing.html	  Pulse 12 boundary is identical to the array [5880,6207].
+note-grain-on-timing.html	  Pulse 13 boundary is identical to the array [6370,6697].
+note-grain-on-timing.html	  Pulse 14 boundary is identical to the array [6860,7187].
+note-grain-on-timing.html	  Pulse 15 boundary is identical to the array [7350,7677].
+note-grain-on-timing.html	  Pulse 16 boundary is identical to the array [7840,8167].
+note-grain-on-timing.html	  Pulse 17 boundary is identical to the array [8330,8657].
+note-grain-on-timing.html	  Pulse 18 boundary is identical to the array [8820,9147].
+note-grain-on-timing.html	  Pulse 19 boundary is identical to the array [9310,9637].
+note-grain-on-timing.html	  Pulse 2 boundary is identical to the array [980,1307].
+note-grain-on-timing.html	  Pulse 20 boundary is identical to the array [9800,10127].
+note-grain-on-timing.html	  Pulse 21 boundary is identical to the array [10290,10617].
+note-grain-on-timing.html	  Pulse 22 boundary is identical to the array [10780,11107].
+note-grain-on-timing.html	  Pulse 23 boundary is identical to the array [11270,11597].
+note-grain-on-timing.html	  Pulse 24 boundary is identical to the array [11760,12087].
+note-grain-on-timing.html	  Pulse 25 boundary is identical to the array [12250,12577].
+note-grain-on-timing.html	  Pulse 26 boundary is identical to the array [12740,13067].
+note-grain-on-timing.html	  Pulse 27 boundary is identical to the array [13230,13557].
+note-grain-on-timing.html	  Pulse 28 boundary is identical to the array [13720,14047].
+note-grain-on-timing.html	  Pulse 29 boundary is identical to the array [14210,14537].
+note-grain-on-timing.html	  Pulse 3 boundary is identical to the array [1470,1797].
+note-grain-on-timing.html	  Pulse 30 boundary is identical to the array [14700,15027].
+note-grain-on-timing.html	  Pulse 31 boundary is identical to the array [15190,15517].
+note-grain-on-timing.html	  Pulse 32 boundary is identical to the array [15680,16007].
+note-grain-on-timing.html	  Pulse 33 boundary is identical to the array [16170,16497].
+note-grain-on-timing.html	  Pulse 34 boundary is identical to the array [16660,16987].
+note-grain-on-timing.html	  Pulse 35 boundary is identical to the array [17150,17477].
+note-grain-on-timing.html	  Pulse 36 boundary is identical to the array [17640,17967].
+note-grain-on-timing.html	  Pulse 37 boundary is identical to the array [18130,18457].
+note-grain-on-timing.html	  Pulse 38 boundary is identical to the array [18620,18947].
+note-grain-on-timing.html	  Pulse 39 boundary is identical to the array [19110,19437].
+note-grain-on-timing.html	  Pulse 4 boundary is identical to the array [1960,2287].
+note-grain-on-timing.html	  Pulse 40 boundary is identical to the array [19600,19927].
+note-grain-on-timing.html	  Pulse 41 boundary is identical to the array [20090,20417].
+note-grain-on-timing.html	  Pulse 42 boundary is identical to the array [20580,20907].
+note-grain-on-timing.html	  Pulse 43 boundary is identical to the array [21070,21397].
+note-grain-on-timing.html	  Pulse 44 boundary is identical to the array [21560,21887].
+note-grain-on-timing.html	  Pulse 45 boundary is identical to the array [22050,22377].
+note-grain-on-timing.html	  Pulse 46 boundary is identical to the array [22540,22867].
+note-grain-on-timing.html	  Pulse 47 boundary is identical to the array [23030,23357].
+note-grain-on-timing.html	  Pulse 48 boundary is identical to the array [23520,23847].
+note-grain-on-timing.html	  Pulse 49 boundary is identical to the array [24010,24337].
+note-grain-on-timing.html	  Pulse 5 boundary is identical to the array [2450,2777].
+note-grain-on-timing.html	  Pulse 50 boundary is identical to the array [24500,24827].
+note-grain-on-timing.html	  Pulse 51 boundary is identical to the array [24990,25317].
+note-grain-on-timing.html	  Pulse 52 boundary is identical to the array [25480,25807].
+note-grain-on-timing.html	  Pulse 53 boundary is identical to the array [25970,26297].
+note-grain-on-timing.html	  Pulse 54 boundary is identical to the array [26460,26787].
+note-grain-on-timing.html	  Pulse 55 boundary is identical to the array [26950,27277].
+note-grain-on-timing.html	  Pulse 56 boundary is identical to the array [27440,27767].
+note-grain-on-timing.html	  Pulse 57 boundary is identical to the array [27930,28257].
+note-grain-on-timing.html	  Pulse 58 boundary is identical to the array [28420,28747].
+note-grain-on-timing.html	  Pulse 59 boundary is identical to the array [28910,29237].
+note-grain-on-timing.html	  Pulse 6 boundary is identical to the array [2940,3267].
+note-grain-on-timing.html	  Pulse 60 boundary is identical to the array [29400,29727].
+note-grain-on-timing.html	  Pulse 61 boundary is identical to the array [29890,30217].
+note-grain-on-timing.html	  Pulse 62 boundary is identical to the array [30380,30707].
+note-grain-on-timing.html	  Pulse 63 boundary is identical to the array [30870,31197].
+note-grain-on-timing.html	  Pulse 64 boundary is identical to the array [31360,31687].
+note-grain-on-timing.html	  Pulse 65 boundary is identical to the array [31850,32177].
+note-grain-on-timing.html	  Pulse 66 boundary is identical to the array [32340,32667].
+note-grain-on-timing.html	  Pulse 67 boundary is identical to the array [32830,33157].
+note-grain-on-timing.html	  Pulse 68 boundary is identical to the array [33320,33647].
+note-grain-on-timing.html	  Pulse 69 boundary is identical to the array [33810,34137].
+note-grain-on-timing.html	  Pulse 7 boundary is identical to the array [3430,3757].
+note-grain-on-timing.html	  Pulse 70 boundary is identical to the array [34300,34627].
+note-grain-on-timing.html	  Pulse 71 boundary is identical to the array [34790,35117].
+note-grain-on-timing.html	  Pulse 72 boundary is identical to the array [35280,35607].
+note-grain-on-timing.html	  Pulse 73 boundary is identical to the array [35770,36097].
+note-grain-on-timing.html	  Pulse 74 boundary is identical to the array [36260,36587].
+note-grain-on-timing.html	  Pulse 75 boundary is identical to the array [36750,37077].
+note-grain-on-timing.html	  Pulse 76 boundary is identical to the array [37240,37567].
+note-grain-on-timing.html	  Pulse 77 boundary is identical to the array [37730,38057].
+note-grain-on-timing.html	  Pulse 78 boundary is identical to the array [38220,38547].
+note-grain-on-timing.html	  Pulse 79 boundary is identical to the array [38710,39037].
+note-grain-on-timing.html	  Pulse 8 boundary is identical to the array [3920,4247].
+note-grain-on-timing.html	  Pulse 80 boundary is identical to the array [39200,39527].
+note-grain-on-timing.html	  Pulse 81 boundary is identical to the array [39690,40017].
+note-grain-on-timing.html	  Pulse 82 boundary is identical to the array [40180,40507].
+note-grain-on-timing.html	  Pulse 83 boundary is identical to the array [40670,40997].
+note-grain-on-timing.html	  Pulse 84 boundary is identical to the array [41160,41487].
+note-grain-on-timing.html	  Pulse 85 boundary is identical to the array [41650,41977].
+note-grain-on-timing.html	  Pulse 86 boundary is identical to the array [42140,42467].
+note-grain-on-timing.html	  Pulse 87 boundary is identical to the array [42630,42957].
+note-grain-on-timing.html	  Pulse 88 boundary is identical to the array [43120,43447].
+note-grain-on-timing.html	  Pulse 89 boundary is identical to the array [43610,43937].
+note-grain-on-timing.html	  Pulse 9 boundary is identical to the array [4410,4737].
+note-grain-on-timing.html	  Pulse 90 boundary is identical to the array [44100,44427].
+note-grain-on-timing.html	  Pulse 91 boundary is identical to the array [44590,44917].
+note-grain-on-timing.html	  Pulse 92 boundary is identical to the array [45080,45407].
+note-grain-on-timing.html	  Pulse 93 boundary is identical to the array [45570,45897].
+note-grain-on-timing.html	  Pulse 94 boundary is identical to the array [46060,46387].
+note-grain-on-timing.html	  Pulse 95 boundary is identical to the array [46550,46877].
+note-grain-on-timing.html	  Pulse 96 boundary is identical to the array [47040,47367].
+note-grain-on-timing.html	  Pulse 97 boundary is identical to the array [47530,47857].
+note-grain-on-timing.html	  Pulse 98 boundary is identical to the array [48020,48347].
+note-grain-on-timing.html	  Pulse 99 boundary is identical to the array [48510,48837].
+note-grain-on-timing.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+note-grain-on-timing.html	# AUDIT TASK RUNNER STARTED.
+note-grain-on-timing.html	< [Test timing of noteGrainOn] All assertions passed. (total 105 assertions)
+note-grain-on-timing.html	Audit report
+note-grain-on-timing.html	Executing "Test timing of noteGrainOn"
+sample-accurate-scheduling.html	  Content of left and right channels match and is identical to the array [1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0...].
+sample-accurate-scheduling.html	  Non-zero sample found at sample offset 0 is true.
+sample-accurate-scheduling.html	  Non-zero sample found at sample offset 1000 is true.
+sample-accurate-scheduling.html	  Non-zero sample found at sample offset 1005 is true.
+sample-accurate-scheduling.html	  Non-zero sample found at sample offset 20000 is true.
+sample-accurate-scheduling.html	  Non-zero sample found at sample offset 21234 is true.
+sample-accurate-scheduling.html	  Non-zero sample found at sample offset 3 is true.
+sample-accurate-scheduling.html	  Non-zero sample found at sample offset 37590 is true.
+sample-accurate-scheduling.html	  Non-zero sample found at sample offset 512 is true.
+sample-accurate-scheduling.html	  Non-zero sample found at sample offset 517 is true.
+sample-accurate-scheduling.html	  Number of impulses found is equal to 9.
+sample-accurate-scheduling.html	  bad offset is equal to 0.
+sample-accurate-scheduling.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+sample-accurate-scheduling.html	# AUDIT TASK RUNNER STARTED.
+sample-accurate-scheduling.html	< [test] All assertions passed. (total 12 assertions)
+sample-accurate-scheduling.html	> [test] Test sample-accurate scheduling
+sample-accurate-scheduling.html	Audit report
+sample-accurate-scheduling.html	Executing "test"
+sub-sample-scheduling.html	  Source start frame is equal to 17.8.
+sub-sample-scheduling.html	  With playbackRate 0.25: output0[17] is equal to 0.
+sub-sample-scheduling.html	  With playbackRate 0.25: output0[18] is 1.0499999999999998 within an error of 4.542e-8.
+sub-sample-scheduling.html	  With playbackRate 4: output1[17] is equal to 0.
+sub-sample-scheduling.html	  With playbackRate 4: output1[18] is 1.7999999999999972 within an error of 4.542e-8.
+sub-sample-scheduling.html	  output0 is identical to the array [0,0,0,0,1,1,1,1,1,1,1,1,1,1,1,1...].
+sub-sample-scheduling.html	  output0[0:33] contains only the constant 0.
+sub-sample-scheduling.html	  output0[32] is not equal to 0.
+sub-sample-scheduling.html	  output0[33:] contains only the constant 0.
+sub-sample-scheduling.html	  output0[34:8190] equals [1.899999976158142,2.9000000953674316,3.9000000953674316,4.900000095367432,5.900000095367432,6.900000095367432,7.900000095367432,8.899999618530273,9.899999618530273,10.899999618530273,11.899999618530273,12.899999618530273,13.899999618530273,14.899999618530273,15.899999618530273,16.899999618530273...] with an element-wise tolerance of {"absoluteThreshold":0,"relativeThreshold":0}.
+sub-sample-scheduling.html	  output0[37] is not equal to 0.
+sub-sample-scheduling.html	  output0[38] is equal to 0.
+sub-sample-scheduling.html	  output0[3] is equal to 0.
+sub-sample-scheduling.html	  output0[4] is not equal to 0.
+sub-sample-scheduling.html	  output1 is identical to the array [0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,1...].
+sub-sample-scheduling.html	  output1[0:33] contains only the constant 0.
+sub-sample-scheduling.html	  output1[33] is not equal to 0.
+sub-sample-scheduling.html	  output1[34:8190] equals [1.100000023841858,2.0999999046325684,3.0999999046325684,4.099999904632568,5.099999904632568,6.099999904632568,7.099999904632568,8.100000381469727,9.100000381469727,10.100000381469727,11.100000381469727,12.100000381469727,13.100000381469727,14.100000381469727,15.100000381469727,16.100000381469727...] with an element-wise tolerance of {"absoluteThreshold":0,"relativeThreshold":0}.
+sub-sample-scheduling.html	  output1[34:] contains only the constant 0.
+sub-sample-scheduling.html	  output1[43] is not equal to 0.
+sub-sample-scheduling.html	  output1[44] is equal to 0.
+sub-sample-scheduling.html	  output1[5] is equal to 0.
+sub-sample-scheduling.html	  output1[6] is not equal to 0.
+sub-sample-scheduling.html	  output2[33] is not equal to 0.
+sub-sample-scheduling.html	  output2[34:] contains only the constant 0.
+sub-sample-scheduling.html	  src0 end frame is equal to 32.
+sub-sample-scheduling.html	  src0 grain duration is equal to 34.1.
+sub-sample-scheduling.html	  src0 grain end is equal to 37.2.
+sub-sample-scheduling.html	  src0 grain start is equal to 3.1.
+sub-sample-scheduling.html	  src0 start frame is equal to 33.1.
+sub-sample-scheduling.html	  src1 end frame is equal to 33.1.
+sub-sample-scheduling.html	  src1 grain duration is equal to 38.1.
+sub-sample-scheduling.html	  src1 grain end is equal to 43.9.
+sub-sample-scheduling.html	  src1 grain start is equal to 5.8.
+sub-sample-scheduling.html	  src1 start frame is equal to 33.9.
+sub-sample-scheduling.html	  src2 end frame is equal to 33.9.
+sub-sample-scheduling.html	# AUDIT TASK RUNNER FINISHED: 4 tasks ran successfully.
+sub-sample-scheduling.html	# AUDIT TASK RUNNER STARTED.
+sub-sample-scheduling.html	< [sub-sample accurate start with playbackRate] All assertions passed. (total 5 assertions)
+sub-sample-scheduling.html	< [sub-sample accurate start] All assertions passed. (total 6 assertions)
+sub-sample-scheduling.html	< [sub-sample accurate stop] All assertions passed. (total 9 assertions)
+sub-sample-scheduling.html	< [sub-sample-grain] All assertions passed. (total 16 assertions)
+sub-sample-scheduling.html	Audit report
+sub-sample-scheduling.html	Executing "sub-sample accurate start with playbackRate"
+sub-sample-scheduling.html	Executing "sub-sample accurate start"
+sub-sample-scheduling.html	Executing "sub-sample accurate stop"
+sub-sample-scheduling.html	Executing "sub-sample-grain"

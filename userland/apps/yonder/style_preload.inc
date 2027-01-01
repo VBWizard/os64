@@ -3,7 +3,8 @@
 
 static bool style_request_read(const os64_html_node_t *node, StyleRequest *r)
 {
-    *r = (StyleRequest){.mode = WAY_MODE_NO_CORS, .credentials = WAY_CREDENTIALS_INCLUDE};
+    *r = (StyleRequest){.mode = WAY_MODE_NO_CORS, .credentials = WAY_CREDENTIALS_INCLUDE,
+                        .policy = WAY_POLICY_UNSAID};
     if (node == NULL)
         return true;
     const os64_html_attr_t *cors = os64_html_attr(node, "crossorigin");
@@ -12,14 +13,7 @@ static bool style_request_read(const os64_html_node_t *node, StyleRequest *r)
         r->credentials = os64_streq_nocase(cors->value, "use-credentials")
                          ? WAY_CREDENTIALS_INCLUDE : WAY_CREDENTIALS_SAME_ORIGIN;
     }
-    static const char *const policies[] = {
-        "strict-origin-when-cross-origin", "no-referrer", "no-referrer-when-downgrade",
-        "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "unsafe-url"
-    };
-    const os64_html_attr_t *policy = os64_html_attr(node, "referrerpolicy");
-    for (size_t i = 0; policy != NULL && i < sizeof(policies) / sizeof(*policies); i++)
-        if (os64_streq_nocase(policy->value, policies[i]))
-            r->policy = (way_policy_t)i;
+    r->policy = element_policy(node, WAY_POLICY_WRITER_PLAIN);
     const os64_html_attr_t *integrity = os64_html_attr(node, "integrity");
     if (integrity != NULL && integrity->value[0] != '\0') {
         r->integrity = copy_text(integrity->value);
@@ -45,17 +39,21 @@ static void style_job_request(Page *p, const StyleRequest *r, const char *url, y
         os64_strcopy(job->environment, sizeof(job->environment), doc->charset);
     job->quirks = doc->quirks == OS64_HTML_QUIRKS;
     request_origin(p, p->document, &job->request.origin);
+    job->request.prohibits_mixed = request_prohibits_mixed(p);
     job->request.mode = r->mode;
     job->request.credentials = r->credentials;
-    job->request.policy = r->policy;
     os64_strcopy(job->request.method, sizeof(job->request.method), "GET");
     job->hooks.jar = g.way.jar;
     job->hooks.cache = g.cache;
-    os64_strcopy(job->hooks.referrer, sizeof(job->hooks.referrer), p->way.url);
+    hooks_name(&job->hooks, referrer_as(page_referrer(p), r->policy));
+    job->request.policy = job->hooks.policy;
     way_origin_t from;
     request_origin(p, 0, &from);
     hooks_ask_from(&job->hooks, &from, WAY_DEST_STYLE);
     job->keep = s_diag.keep;
+    char words[160];
+    yonder_diag_t *diag = frames_diag(p);
+    job->tap = net_tap(diag, YONDER_NET_SHEET, net_body_in_d(diag, "a sheet", words, sizeof(words)));
 }
 
 static bool style_rel(const os64_html_node_t *node, const char *wanted)
@@ -138,9 +136,12 @@ static void preloads_tell(Page *p)
     yonder_scripts_t *host = page_host(p);
     for (int32_t i = 0; i < p->preloads->count; i++) {
         StylePreload *entry = &p->preloads->entries[i];
-        if (entry->active && entry->settled && !entry->told)
+        if (entry->active && entry->settled && !entry->told) {
             entry->told = yonder_scripts_owe_guarded(host, entry->node,
                            !entry->fetched, preload_event_valid, entry);
+            if (entry->told)
+                work_left();
+        }
     }
 }
 
@@ -243,18 +244,21 @@ static void preloads_start(Page *p)
             job->page = map->document;
             job->index = index;
             os64_work_t work = {yonder_sheet_run, yonder_sheet_release, job, SHEET_RESERVE};
-            entry->id = os64_work_submit(g.pool, &work);
+            entry->id = pool_give(&work, frames_diag(p));
             if (entry->id == 0) yonder_sheet_release(job, NULL);
         }
         if (entry->id == 0) {
             entry->settled = true;
             preload_refused(p, "style preload: request could not be submitted");
+            sheet_failed_note(p, resolved, "no memory to ask for it, or no worker");
+            entry->failure_said = true;
         }
     }
     preloads_tell(p);
 }
 
 static void sheet_owe(Page *p, Sheet *sh, bool failed);
+static void sheet_failed_said(Page *p, const Sheet *sh, const char *url, const char *why);
 
 static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
 {
@@ -264,25 +268,25 @@ static void preload_parse(Page *p, Sheet *sh, StylePreload *entry)
     const yonder_sheet_t *response = entry->response;
     style_job_request(p, &sh->request,
                       response != NULL && !entry->body_dropped ? response->url : entry->url, job);
-    job->page = p->serial;
-    job->index = sh->at;
     job->input_present = !entry->body_dropped;
     if (response != NULL && job->input_present) {
         job->input_fetched = response->fetched;
         job->input_usable = response->usable;
         job->input_len = response->kept_len;
         os64_strcopy(job->input_label, sizeof(job->input_label), response->label);
+        os64_strcopy(job->input_why, sizeof(job->input_why), response->why);
         job->input = os64_malloc(job->input_len != 0 ? job->input_len : 1);
         if (job->input == NULL) { yonder_sheet_release(job, NULL); goto refused; }
         os64_memcpy(job->input, response->kept, job->input_len);
     }
     os64_work_t work = {yonder_sheet_run, yonder_sheet_release, job, SHEET_RESERVE};
-    sh->id = os64_work_submit(g.pool, &work);
+    sh->id = pool_give(&work, frames_diag(p));
     if (sh->id != 0) return;
     yonder_sheet_release(job, NULL);
 refused:
     sh->waiting = false;
     if (sh->holds) p->sheets_waiting--;
+    sheet_failed_said(p, sh, entry->url, "no memory to read it, or no worker");
     sheet_owe(p, sh, true);
 }
 
@@ -338,6 +342,7 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     // stylesheet that consumes the preload is fed these bytes and fetches
     // nothing, so its arrival keeps nothing more (sheet_arrived).
     bool came = got != NULL && got->fetched && got->usable;
+    local_refused_note(p == &g.stream.page ? g.stream.diag : p->diag, &job->hooks, job->url, "a preloaded style sheet");
     diag_keep(p == &g.stream.page ? g.stream.diag : p->diag, YONDER_DIAG_KEPT_SHEET,
               yonder_diag_sheet_identity(job->index, true), job->url, came ? got->url : job->url,
               came ? got->label : "",
@@ -345,6 +350,18 @@ static void preload_arrived(const yonder_sheet_job_t *job, yonder_sheet_t *got)
     entry->id = 0;
     entry->settled = true;
     entry->fetched = got != NULL && got->fetched;
+    // A failure is said here as its element is told `error`. One whose
+    // element was changed or removed since is told nothing, and the failure
+    // is the sheet's that uses it, if one does (sheet_failed_said), as it is
+    // for one that came and is no CSS, which is told `load`. A refused file
+    // has its own line.
+    if (!entry->fetched) {
+        entry->failure_said = way_file_refused(&job->hooks.metadata.origin, job->url);
+        if (!entry->failure_said && preload_event_valid(entry)) {
+            sheet_failed_note(p, job->url, got != NULL ? got->why : "no memory to fetch it");
+            entry->failure_said = true;
+        }
+    }
     if (got != NULL) {
         entry->response = os64_malloc(sizeof(*entry->response));
         if (entry->response != NULL) {

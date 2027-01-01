@@ -26,6 +26,7 @@
 #include "fetch_job.h"
 #include "fetch_pipe.h"
 #include "media_bytes.h"
+#include "net_record.h"
 
 #include "dom/dom.h"
 #include "os64/date.h"
@@ -40,13 +41,16 @@
 typedef struct {
     yonder_fetch_job_t *job;
     way_request_t *r;
-    const char *url;                // this hop's address
     bool preflight;                 // a preflight: no cookies go, none are heard
     // The request's Fetch Metadata, stepped at every hop of its URL list,
     // and the lines the page set of its own (WAY_GIVEN_: Accept-Language,
     // Priority), which the browser's then does not double.
     way_metadata_t metadata;
     unsigned page_given;
+    // Its Referer hop by hop, and the Referrer-Policy the last head said. A
+    // preflight carries the line its request will, and its answer's word is
+    // nobody's: it redirects nothing.
+    way_referer_t referer;
     bool (*cancelled)(void *ctx);
     void *cancel_ctx;
     // Where the cookies a hop left out for want of room are noted: the
@@ -79,7 +83,8 @@ static bool hop_cancelled(void *ctx)
 // only when the hop's includeCredentials is true (§ 4.6). SameSite is not
 // enforced here: the jar records it and does not choose by it, so under
 // `include` a cross-site script request carries Lax and Strict cookies a
-// browser would not send (DEBTS, paid with the public-suffix list).
+// browser would not send (DEBTS; way_origin_same_site, by the public-suffix
+// list, is the test a filter would ask).
 static size_t hop_cookies(const Hop *h, const os64_url_t *to, bool encrypted, char *out, size_t cap)
 {
     static const char kCookie[] = "Cookie: ";
@@ -132,17 +137,17 @@ static bool hop_fields(void *ctx, const os64_url_t *to, bool encrypted, char *ou
     out[0] = '\0';
     size_t used = hop_identity(h, to, out, cap);
     used += hop_cookies(h, to, encrypted, out + used, cap - used);
-    char referrer[OS64_FETCH_URL_MAX];
-    if (way_referrer_for(h->r, h->job->referrer, h->url, referrer, sizeof(referrer))) {
-        size_t n = os64_strlen(referrer);
-        if (used + 9 + n + 3 <= cap) {
-            os64_memcpy(out + used, "Referer: ", 9);
-            os64_memcpy(out + used + 9, referrer, n);
-            used += 9 + n;
-            out[used++] = '\r';
-            out[used++] = '\n';
-            out[used] = '\0';
-        }
+    way_origin_t where;
+    way_origin_of_url(to, 0, &where);
+    const char *referer = way_referer_hop(&h->referer, &where);
+    size_t n = os64_strlen(referer);
+    if (n > 0 && used + 9 + n + 3 <= cap) {
+        os64_memcpy(out + used, "Referer: ", 9);
+        os64_memcpy(out + used + 9, referer, n);
+        used += 9 + n;
+        out[used++] = '\r';
+        out[used++] = '\n';
+        out[used] = '\0';
     }
     return true;
 }
@@ -184,6 +189,8 @@ static bool grow_append(Hop *h, char **buf, size_t *len, size_t *cap, const char
 static void hop_header(void *ctx, const char *name, size_t nlen, const char *value, size_t vlen)
 {
     Hop *h = ctx;
+    if (!h->preflight)
+        way_referer_hear(&h->referer, name, nlen, value, vlen);
     if (h->too_long || h->no_memory)
         return;
     if (value == NULL) {
@@ -197,9 +204,8 @@ static void hop_header(void *ctx, const char *name, size_t nlen, const char *val
         grow_append(h, &h->block, &h->len, &h->cap, "\r\n", 2);
 }
 
-static void hop_reset(Hop *h, const char *url, bool preflight)
+static void hop_reset(Hop *h, bool preflight)
 {
-    h->url = url;
     h->preflight = preflight;
     h->len = h->olen = 0;
     if (h->block != NULL)
@@ -319,148 +325,6 @@ static bool fields_of(const way_request_t *r, Fields *f)
     return true;
 }
 
-// ── data: URLs (Fetch § 6) ──────────────────────────────────────────────
-
-static int hex_value(char c)
-{
-    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
-         : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-}
-
-static bool ascii_space(char c)
-{
-    return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
-}
-
-static int base64_value(char c)
-{
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+') return 62;
-    if (c == '/') return 63;
-    return -1;
-}
-
-// Infra's forgiving-base64 decode of `in` into itself (it only shrinks).
-static bool forgiving_base64(uint8_t *in, size_t *len)
-{
-    size_t n = 0;
-    for (size_t i = 0; i < *len; i++)
-        if (!ascii_space((char)in[i]))
-            in[n++] = in[i];
-    if (n % 4 == 0 && n >= 1 && in[n - 1] == '=') {
-        n--;
-        if (n >= 1 && in[n - 1] == '=')
-            n--;
-    }
-    if (n % 4 == 1)
-        return false;
-    uint32_t buffer = 0;
-    int bits = 0;
-    size_t out = 0;
-    for (size_t i = 0; i < n; i++) {
-        int v = base64_value((char)in[i]);
-        if (v < 0)
-            return false;
-        buffer = (buffer << 6) | (uint32_t)v;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            in[out++] = (uint8_t)(buffer >> bits);
-            buffer &= (1u << bits) - 1;
-        }
-    }
-    *len = out;
-    return true;
-}
-
-bool yonder_fetch_data_url(const char *url, uint64_t max_body, uint8_t **body, size_t *len,
-                           char *type, size_t type_cap)
-{
-    *body = NULL;
-    *len = 0;
-    size_t total = os64_strlen(url);
-    if (total < 5 || total > YONDER_FETCH_DATA_URL_MAX)
-        return false;
-    for (size_t i = 0; i < 4; i++)
-        if ((url[i] | 0x20) != "data"[i])
-            return false;
-    if (url[4] != ':')
-        return false;
-    const char *p = url + 5, *end = url + total;
-    const char *hash = os64_memchr(p, '#', (size_t)(end - p));
-    if (hash != NULL)
-        end = hash;                                 // the URL without its fragment
-    const char *comma = os64_memchr(p, ',', (size_t)(end - p));
-    if (comma == NULL)
-        return false;
-    const char *mt = p, *mt_end = comma;
-    while (mt < mt_end && ascii_space(*mt))
-        mt++;
-    while (mt_end > mt && ascii_space(mt_end[-1]))
-        mt_end--;
-    // The percent-decoded body is never longer than its text; past the cap
-    // in text it may still decode under it, so the cap is judged after.
-    size_t text = (size_t)(end - comma - 1);
-    uint8_t *bytes = os64_malloc(text + 1);
-    if (bytes == NULL)
-        return false;
-    size_t n = 0;
-    for (const char *q = comma + 1; q < end; q++) {
-        if (*q == '%' && end - q > 2 && hex_value(q[1]) >= 0 && hex_value(q[2]) >= 0) {
-            bytes[n++] = (uint8_t)(hex_value(q[1]) * 16 + hex_value(q[2]));
-            q += 2;
-        } else {
-            bytes[n++] = (uint8_t)*q;
-        }
-    }
-    // "…;base64", its case not regarded, with zero or more U+0020 SPACE
-    // between: SPACE only, not ASCII whitespace, as Fetch's data: URL
-    // processor says (a tab there leaves the body as written).
-    const char *b = mt_end;
-    bool base64 = false;
-    if (b - mt >= 6) {
-        bool word = true;
-        for (size_t i = 0; i < 6; i++)
-            if ((b[-6 + (ptrdiff_t)i] | 0x20) != "base64"[i])
-                word = false;
-        if (word) {
-            const char *s = b - 6;
-            while (s > mt && s[-1] == ' ')
-                s--;
-            if (s > mt && s[-1] == ';') {
-                base64 = true;
-                mt_end = s - 1;
-            }
-        }
-    }
-    if (base64 && !forgiving_base64(bytes, &n)) {
-        os64_free(bytes);
-        return false;
-    }
-    if ((uint64_t)n > max_body) {
-        os64_free(bytes);
-        return false;
-    }
-    // Its type: what was written (`text/plain` before a bare parameter
-    // list), parsed and serialized whole, every parameter that parses kept;
-    // US-ASCII text when what was written is not a MIME type, or is longer
-    // than WAY_MIME_SERIALIZE_IN_MAX.
-    char written[WAY_MIME_SERIALIZE_IN_MAX + 1];
-    size_t wlen = (size_t)(mt_end - mt);
-    bool fit;
-    if (wlen > 0 && mt[0] == ';')
-        fit = os64_snprintf(written, sizeof(written), "text/plain%.*s", (int)wlen, mt) < (int32_t)sizeof(written);
-    else
-        fit = os64_snprintf(written, sizeof(written), "%.*s", (int)wlen, mt) < (int32_t)sizeof(written);
-    if (!fit || !way_mime_serialize(written, os64_strlen(written), type, type_cap))
-        os64_strcopy(type, type_cap, "text/plain;charset=US-ASCII");
-    *body = bytes;
-    *len = n;
-    return true;
-}
-
 // ── The product ─────────────────────────────────────────────────────────
 
 void yonder_fetched_free(yonder_fetched_t *got)
@@ -481,6 +345,7 @@ void yonder_fetch_release(void *job, void *product)
     if (j != NULL) {
         yonder_fetch_pipe_release(j->pipe);
         os64_dom_blob_release(j->blob);
+        yonder_net_tap_done(j->tap);
         os64_free(j->url);
         os64_free(j->headers);
         os64_free(j->body);
@@ -701,6 +566,7 @@ static void opt_base(os64_fetch_options_t *opt, Hop *h, yonder_fetch_job_t *job,
     opt->on_set_cookie = hop_cookie_heard;
     opt->on_header = hop_header;
     opt->ctx = h;
+    opt->tap = yonder_net_tap_calls(job->tap);
 }
 
 // § 4.8: the preflight for this hop, judged, and its grants kept. False
@@ -713,13 +579,15 @@ static bool preflight(Hop *h, yonder_fetch_job_t *job, way_request_t *r, const c
         network_error(got, "the preflight's headers do not fit");
         return false;
     }
-    hop_reset(h, url, true);
+    hop_reset(h, true);
     os64_fetch_options_t opt;
     opt_base(&opt, h, job, 64 * 1024);
     opt.method_name = "OPTIONS";
     opt.accept = "*/*";
     opt.extra_headers = lines;
+    yonder_net_tap_preflight(job->tap, true);
     os64_fetch_t *f = os64_fetch_open(url, &opt);
+    yonder_net_tap_preflight(job->tap, false);
     if (f == NULL) {
         network_error(got, "out of memory");
         return false;
@@ -755,7 +623,7 @@ static bool preflight(Hop *h, yonder_fetch_job_t *job, way_request_t *r, const c
 // because a song is played as it comes).
 static bool streams(way_dest_t destination)
 {
-    return destination == WAY_DEST_EMPTY || destination == WAY_DEST_AUDIO;
+    return destination == WAY_DEST_EMPTY || destination == WAY_DEST_AUDIO || destination == WAY_DEST_VIDEO;
 }
 
 // The final response, filtered for the page: from the network (`f`, whose
@@ -791,7 +659,9 @@ static bool finish(yonder_fetched_t *got, way_request_t *r, const char *current,
             return false;
     } else if (got->has_body && f != NULL) {
         bool limit;
-        if (!read_body(f, max_body, &got->body, &got->body_len, &limit)) {
+        // A beacon asks only that the server answered, which it has.
+        got->body_lost = !read_body(f, max_body, &got->body, &got->body_len, &limit);
+        if (got->body_lost && destination != WAY_DEST_BEACON) {
             char text[256];
             os64_snprintf(text, sizeof(text), "%s", limit ? "the body is past its cap" : os64_fetch_reason(f));
             return network_error(got, text), false;
@@ -954,13 +824,14 @@ static way_cache_mode_t cache_mode_of(const yonder_fetch_job_t *job)
 }
 
 // Whether this request may use the cache at all: a GET with no body, and
-// no Range, whose answer is a part of a reply the cache would keep whole.
+// no Range, whose answer is a part of a reply the cache would keep whole,
+// except a media element's for all of it (fetch_job.h § range_whole).
 static bool cache_wanted(const yonder_fetch_job_t *job, const way_request_t *r)
 {
     bool range = false;
     size_t at = 0, len = job->headers != NULL ? os64_strlen(job->headers) : 0;
     way_header_t h;
-    while (!range && way_header_next(job->headers, len, &at, &h))
+    while (!range && !job->range_whole && way_header_next(job->headers, len, &at, &h))
         range = is_named(h.name, h.name_len, "range");
     return !range && way_cache_enabled(job->cache) && job->cache_mode != WAY_CACHE_NO_STORE &&
            os64_streq(r->method, "GET") && !r->body;
@@ -1148,6 +1019,11 @@ static bool cache_confirmed(const yonder_fetch_job_t *job, way_request_t *r, con
                                                 OS64_FETCH_EXTRA_MAX)) != SIZE_MAX;
             b.vary = vary;
         }
+        // The 304 may have said a Content-Security-Policy the kept reply had
+        // not, and nothing here read its headers for one (way/cache.h).
+        c->e.no_policy = false;
+        if (h->referer.heard != WAY_POLICY_UNSAID)
+            c->e.referrer_policy = h->referer.heard;
         c->held = keep && way_cache_put(job->cache, &c->e, &b, c->body, c->len);
         if (!c->held)
             way_cache_drop(job->cache, &c->key);
@@ -1158,9 +1034,39 @@ static bool cache_confirmed(const yonder_fetch_job_t *job, way_request_t *r, con
     return ok && got->ok;
 }
 
+// Whether an answer's body is the whole resource's: a 200's, or a 206's
+// whose range is all of it, `bytes 0-(N-1)/N` with N bytes come.
+static bool answer_whole(const Hop *h, const os64_fetch_head_t *head, const yonder_fetched_t *got)
+{
+    uint64_t first;
+    int64_t total;
+    return head->status == 200 ||
+           (head->status == 206 && h->block != NULL && yonder_media_content_range(h->block, h->len, &first, &total) &&
+            first == 0 && total >= 0 && (uint64_t)total == got->body_len);
+}
+
+// `headers` (`len` bytes of whole lines) without its Content-Range lines,
+// in place; the new length.
+static size_t range_line_dropped(char *headers, size_t len)
+{
+    size_t at = 0, kept = 0;
+    while (at < len) {
+        size_t end = at, next = at;
+        way_header_t h;
+        while (end < len && headers[end++] != '\n')
+            ;
+        bool drop = way_header_next(headers, end, &next, &h) && is_named(h.name, h.name_len, "content-range");
+        while (at < end && !drop)
+            headers[kept++] = headers[at++];
+        at = end;
+    }
+    return kept;
+}
+
 // A new answer from the network, at the key's address with no redirect on
-// the way: kept when it is a whole 200 with retained bytes and permits
-// storage. Native consumers retain opaque bytes; script fetches discard
+// the way: kept when it is whole, with retained bytes, and permits
+// storage. A 206 that is whole is kept as the 200 a request with no Range
+// would have had. Native consumers retain opaque bytes; script fetches discard
 // them. Keep its head without cookies, and what the request said of each
 // header it varies on. One the cache may not keep is still newer than
 // whatever the cache holds under the key, read or not (a reload does not
@@ -1169,8 +1075,8 @@ static void cache_store(const yonder_fetch_job_t *job, Cached *c, const way_requ
                         const os64_fetch_head_t *head, const yonder_fetched_t *got)
 {
     // A streamed body past max_body has no copy to keep (fetch_job.h).
-    bool keep = job->cache_mode != WAY_CACHE_ONLY_IF_CACHED && r->urls == 1 && head->status == 200 &&
-                got->has_body && got->body != NULL;
+    bool keep = job->cache_mode != WAY_CACHE_ONLY_IF_CACHED && r->urls == 1 &&
+                got->has_body && got->body != NULL && answer_whole(h, head, got);
     way_entry_t *e = keep ? os64_calloc(1, sizeof(*e)) : NULL;
     char *headers = e != NULL ? os64_malloc(h->len + 1) : NULL;
     char *vary = headers != NULL ? os64_malloc(OS64_FETCH_EXTRA_MAX) : NULL;
@@ -1183,9 +1089,12 @@ static void cache_store(const yonder_fetch_job_t *job, Cached *c, const way_requ
         e->credentials = c->key.credentials;
         os64_strcopy(e->url, sizeof(e->url), c->url);
         os64_strcopy(e->final, sizeof(e->final), c->url);
-        e->status = head->status;
+        e->status = 200;
+        if (head->status == 206)
+            hlen = range_line_dropped(headers, hlen);
         os64_strcopy(e->content_type, sizeof(e->content_type), head->content_type);
         os64_strcopy(e->charset, sizeof(e->charset), head->charset);
+        e->referrer_policy = h->referer.heard;
         way_blocks_t b = {headers, hlen, h->omitted != NULL ? h->omitted : "", h->olen, vary, vlen};
         keep = way_cache_put(job->cache, e, &b, got->body, got->body_len);
         c->held = keep;
@@ -1197,11 +1106,13 @@ static void cache_store(const yonder_fetch_job_t *job, Cached *c, const way_requ
     os64_free(e);
 }
 
-// A module's compiled form (BYTECODE_CACHE.md § 9), for an answer whose
-// body the entry holds: where a compile of it is kept, and the blob kept
-// for this very body, read beside the entry. Without memory for the
-// record, or an address too long for it, the module is compiled as source.
-static void module_bytecode(const yonder_fetch_job_t *job, const Cached *c, yonder_fetched_t *got)
+// A script's compiled form (BYTECODE_CACHE.md § 9), for an answer whose
+// body the entry holds: where a compile of it is kept, and for a module the
+// blob kept for this very body, read beside the entry. A classic script's
+// tag is of its text, which its own job decodes, so that job names the tag
+// and reads the blob. Without memory for the record, or an address too long
+// for it, the script is compiled as source.
+static void script_bytecode(const yonder_fetch_job_t *job, const Cached *c, yonder_fetched_t *got)
 {
     yonder_bytecode_t *bc = os64_calloc(1, sizeof(*bc));
     if (bc == NULL)
@@ -1212,10 +1123,12 @@ static void module_bytecode(const yonder_fetch_job_t *job, const Cached *c, yond
         os64_free(bc);
         return;
     }
+    got->bytecode = bc;
+    if (job->classic)
+        return;
     yonder_module_bytecode_tag(got->has_body ? got->body : NULL, got->has_body ? got->body_len : 0, bc->tag,
                                sizeof(bc->tag));
     (void)way_cache_companion_get(job->cache, &c->key, bc->tag, &bc->blob, &bc->length, SCRIPT_BYTECODE_MAX);
-    got->bytecode = bc;
 }
 
 // A non-error response to an unsafe hop invalidates its target (RFC 9111
@@ -1254,7 +1167,7 @@ static int64_t blob_answer(const yonder_fetch_job_t *job, const way_request_t *r
                            uint64_t max_body, yonder_fetched_t *got)
 {
     if (job->blob == NULL)
-        return network_error(got, "a blob: URL that names nothing here (revoked, never made, or another page's)");
+        return network_error(got, "a blob: URL that names nothing here (revoked, never made, or another origin's)");
     if (!os64_streq(r->method, "GET"))
         return network_error(got, "a blob: URL fetched with a method other than GET");
     size_t len = os64_dom_blob_length(job->blob);
@@ -1324,7 +1237,9 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
         return network_error(got, "out of memory");
     way_request_start(r, current);
     way_metadata_request(&h.metadata, &r->origin, destination, r->mode);
+    h.metadata.from_worker = job->worker != 0;
     h.page_given = page_sets(r);
+    way_referer_start(&h.referer, job->referrer, r->policy);
     int64_t verdict = 0;
     Cached *cached = NULL;          // the cache's, for the first hop (cache_open)
     // A blob: address is answered from its entry and never reaches a hop:
@@ -1414,7 +1329,7 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
             network_error(got, fields == NULL ? "out of memory" : "the request's headers do not fit");
             break;
         }
-        hop_reset(&h, current, false);
+        hop_reset(&h, false);
         os64_fetch_options_t opt;
         // A body streamed has no cap (fetch_job.h).
         opt_base(&opt, &h, job, job->pipe != NULL && streams(destination) ? 0 : max_body);
@@ -1524,6 +1439,10 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
                 }
                 os64_free(current);
                 current = target;
+                // The redirect's Referrer-Policy is the request's from here
+                // on, for its Referer and for an Origin line a policy
+                // decides (way_origin_header).
+                r->policy = way_policy_or(h.referer.heard, r->policy);
                 continue;
             }
         }
@@ -1541,8 +1460,9 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
     }
     got->hops = r->urls > 0 ? r->urls - 1 : 0;
     branches_clear(&branches, job, r, !got->ok);
-    if (job->module && got->ok && cached != NULL && cached->held && !(cancelled != NULL && cancelled(ctx)))
-        module_bytecode(job, cached, got);
+    if ((job->module || job->classic) && got->ok && cached != NULL && cached->held &&
+        !(cancelled != NULL && cancelled(ctx)))
+        script_bytecode(job, cached, got);
     cached_free(cached);
     os64_free(current);
     os64_free(h.block);
@@ -1551,7 +1471,11 @@ static int64_t fetch_run(void *job_ptr, bool (*cancelled)(void *ctx), void *ctx,
 }
 
 int64_t yonder_fetch_run(void *job,bool (*cancelled)(void *),void *ctx,void **out)
-{ return fetch_timed(job,cancelled,ctx,out,WAY_DEST_EMPTY); }
+{
+    const yonder_fetch_job_t *j = job;
+    return fetch_timed(job, cancelled, ctx, out,
+                       j->script ? WAY_DEST_SCRIPT : j->beacon ? WAY_DEST_BEACON : WAY_DEST_EMPTY);
+}
 int64_t yonder_fetch_image_run(void *job,bool (*cancelled)(void *),void *ctx,void **out)
 { return fetch_timed(job,cancelled,ctx,out,WAY_DEST_IMAGE); }
 
@@ -1559,4 +1483,7 @@ int64_t yonder_fetch_style_run(void *job, bool (*cancelled)(void *), void *ctx, 
 { return fetch_timed(job, cancelled, ctx, out, WAY_DEST_STYLE); }
 
 int64_t yonder_fetch_media_run(void *job, bool (*cancelled)(void *), void *ctx, void **out)
-{ return fetch_timed(job, cancelled, ctx, out, WAY_DEST_AUDIO); }
+{
+    const yonder_fetch_job_t *j = job;
+    return fetch_timed(job, cancelled, ctx, out, j->video ? WAY_DEST_VIDEO : WAY_DEST_AUDIO);
+}

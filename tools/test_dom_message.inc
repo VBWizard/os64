@@ -242,7 +242,7 @@ static void dom_clone_hostile_cases(void)
         "let c=structuredClone(o),depth=0;while(typeof c.a==='object'){c=c.a;depth++}"
         "assert(depth===20&&c.a==='end','a clone inside a getter is a clone of its own: '+depth);"
         "let e;const forever={get a(){return structuredClone(forever)}};try{structuredClone(forever)}catch(x){e=x}"
-        "assert(e instanceof RangeError||e instanceof InternalError,'endless re-entry ends as the engine ends recursion: '+e);"
+        "assert(e instanceof RangeError,'endless re-entry ends as the engine ends recursion: '+e);"
         "globalThis.order=[];addEventListener('message',m=>order.push(m.data.tag));"
         "postMessage({tag:'outer',get x(){postMessage({tag:'inner'},'*');return 1}},'*');"
         "const buf=new ArrayBuffer(4);throws('DataCloneError',()=>structuredClone({get x(){structuredClone(buf,{transfer:[buf]});return 1}},{transfer:[buf]}));"
@@ -451,12 +451,55 @@ static void dom_message_cases(void)
           os64_dom_registry_count(f.binding) == registry,
           "message: one nothing could hear is dropped without a task");
     /* Two nobody hears yet, a timer between them that adds a listener: the
-     * first is dropped, and the second waits for the timer. */
+     * first is dropped, and the second waits for the timer, whether it was
+     * queued as it was set (a zero one, in the clock's same reading) or as
+     * a look found its time come. A timer nothing has looked for is behind
+     * both, and both are dropped. */
+    uint64_t number, after;
+    p2b_ms = 110;
+    dom_script(&f, "globalThis.logged=[];globalThis.hear=e=>logged.push(e.data);postMessage(1,'*');"
+                   "setTimeout(()=>addEventListener('message',hear),0);postMessage(2,'*');", "message: a zero timer between");
+    check(os64_dom_task_due(f.binding, p2b_ms, &number) == OS64_DOM_TASK_MESSAGE && number != 0,
+          "message: the first queued is the first due");
+    check(!p2b_message(&f, &outcome) && os64_dom_message_next(f.binding) == 110 &&
+          os64_dom_task_due(f.binding, p2b_ms, &after) == OS64_DOM_TASK_TIMER && after == number + 1,
+          "message: the first dropped, the second left for the zero timer set before it");
+    check(os64_dom_timer_fire(f.binding, p2b_ms, &outcome) && p2b_message(&f, &outcome),
+          "message: the zero timer, then the message");
+    p2b_script(&f, "assert(logged.join()==='2',logged.join());logged.length=0;removeEventListener('message',hear);"
+                   "setTimeout(()=>logged.push('t'),5);postMessage(1,'*');", "message: a timer of 5 ms, then a message");
+    p2b_ms = 120;
+    dom_script(&f, "postMessage(2,'*');", "message: posted after the timer fell due, and nothing has looked");
+    check(!p2b_message(&f, &outcome) && os64_dom_message_next(f.binding) == UINT64_MAX &&
+          os64_dom_task_due(f.binding, p2b_ms, &number) == OS64_DOM_TASK_TIMER,
+          "message: both dropped, the timer behind them");
+    check(os64_dom_timer_fire(f.binding, p2b_ms, &outcome) &&
+          os64_dom_task_due(f.binding, p2b_ms, &number) == OS64_DOM_TASK_NONE && number == UINT64_MAX,
+          "message: then the timer, and nothing more");
+    /* The next time asked for is the first to come due, which a timer set
+     * later with no delay does not hide. */
+    dom_script(&f, "setTimeout(()=>{},5);", "message: a timer of 5 ms");
+    p2b_ms = 130;
+    dom_script(&f, "setTimeout(()=>{},0);", "message: a zero timer, once the other fell due and nothing has looked");
+    check(os64_dom_timer_next(f.binding) == 125, "message: the next timer's time is the one that fell due first");
+    check(os64_dom_timer_fire(f.binding, p2b_ms, &outcome) && os64_dom_timer_fire(f.binding, p2b_ms, &outcome) &&
+          os64_dom_timer_next(f.binding) == UINT64_MAX, "message: both run");
+    /* What the host itself holds, by its number, as the timer: the first is
+     * dropped whatever it is, a later one only from before it. */
+    dom_script(&f, "postMessage(1,'*');", "message: one nobody hears");
+    uint64_t held = os64_dom_task_number();
+    dom_script(&f, "postMessage(2,'*');", "message: another, behind what the host queued");
+    check(!os64_dom_message_fire_until(f.binding, held, &outcome) &&
+          os64_dom_task_due(f.binding, p2b_ms, &after) == OS64_DOM_TASK_MESSAGE && after > held,
+          "message: the first dropped, the second left for what the host queued before it");
+    check(!os64_dom_message_fire_until(f.binding, os64_dom_task_number(), &outcome) &&
+          os64_dom_message_next(f.binding) == UINT64_MAX, "message: and dropped in its turn");
     p2b_ms = 100;
-    dom_script(&f, "globalThis.logged=[];postMessage(1,'*');"
+    dom_script(&f, "logged.length=0;postMessage(1,'*');"
                    "setTimeout(()=>addEventListener('message',e=>logged.push(e.data)),5);", "message: a timer between");
     p2b_ms = 110;
-    dom_script(&f, "postMessage(2,'*');", "message: posted after the timer fell due");
+    check(os64_dom_task_due(f.binding, p2b_ms, &number) == OS64_DOM_TASK_MESSAGE, "message: a look numbers the timer");
+    dom_script(&f, "postMessage(2,'*');", "message: posted after the look");
     check(!p2b_message(&f, &outcome) && os64_dom_message_next(f.binding) == 110,
           "message: the first dropped, the second left for the timer queued before it");
     check(os64_dom_timer_fire(f.binding, p2b_ms, &outcome) && p2b_message(&f, &outcome),

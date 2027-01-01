@@ -61,10 +61,11 @@ static void dom_animation_routing_cases(void)
                 check(os64_js_realm_retire(realms[1],OS64_JS_ABI_ID,&out)==OS64_JS_OK,
                       "animation routing: creator retired after export");
                 d_web_animations_cancel(bindings[1]);
-                realm_script(realms[0],"var refused=false;try{B.node.animate(null,{timeline:B.document.timeline})}"
-                    "catch(e){refused=e.name==='InvalidStateError'}assert(refused);"
-                    "var idle=new B.Animation(null,B.document.timeline);refused=false;"
-                    "try{idle.play()}catch(e){refused=e.name==='InvalidStateError'}assert(refused);",
+                /* The retired creator's animate and play answer their
+                 * inert rows (null, undefined) and start nothing. */
+                realm_script(realms[0],"assert(B.node.animate(null,{timeline:B.document.timeline})===null);"
+                    "var idle=new B.Animation(null,B.document.timeline);"
+                    "assert(idle.play()===undefined&&idle.playState==='idle','played: '+idle.playState);",
                     "animation routing: explicit departed timeline cannot be revived");
                 check(os64_dom_web_animations_update(bindings[0],p2b_ms,OS64_DOM_FRAME_NOW,&out)&&out.status==OS64_JS_OK,
                       "animation routing: live timeline starts foreign animation");

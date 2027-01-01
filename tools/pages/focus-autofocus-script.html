@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Focus: a script's focus at load</title>
+<!--
+  FOCUS.md's F2b: a script's focus() during the first load, before the
+  page has been laid out. Other browsers (Chrome 159) show the second
+  field focused as the page appears, with its ring and caret, and typing
+  goes into it with no click first. The line below the fields reads what
+  the script saw: "active: b".
+-->
+<style>
+body{margin:12px;font:16px sans-serif}
+p{margin:0 0 12px}
+</style>
+<p><input id=a value="first"></p>
+<p><input id=b placeholder="focused by the script"></p>
+<p id=out></p>
+<p><a href="focus-autofocus.html">back to the autofocus page</a></p>
+<script>
+document.getElementById('b').focus();
+document.getElementById('out').textContent = 'active: ' + (document.activeElement.id || document.activeElement.tagName);
+</script>

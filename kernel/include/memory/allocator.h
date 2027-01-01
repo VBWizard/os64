@@ -45,6 +45,13 @@ void compact_memory_array();
 // Frees what allocate_memory* returned, by the address it returned; any
 // other address panics, naming it. Returns 0.
 uint64_t free_memory(uint64_t address);
+// free_memory without telling the other CPUs to drop the run's HHDM
+// entries: until somebody broadcasts, a CPU that touches the freed run
+// through a stale entry misses the use-after-free tripwire. Its caller owes
+// that broadcast before it is done, which is what frame_batch is for
+// (frame_batch.h); tools/test_frame_batch_host.sh fails when anything but
+// the batch's kernel verbs calls it.
+void free_memory_quiet(uint64_t address);
 
 // The frame table's counts, in frames, at one instant (shutdown, reports).
 void allocator_frame_counts(uint64_t *usable, uint64_t *free_frames, uint64_t *run_frames,

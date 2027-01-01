@@ -89,6 +89,18 @@ typedef struct {
 // the progresses 0.
 garb_clock_t garb_clock_at(const garb_timing_t *t, double local, bool backwards);
 
+// Whether a running CSS transition is over by its clock as it stands, at
+// local time `local` and playback rate `rate`: at or past `end` (its
+// delay and its duration) while it does not run backwards. One running
+// backwards past its end is heading back into its interval, and one run
+// back to its start is held there by its CSSTransition, so neither is.
+// Written once so that the host keeping the transition and the binding
+// handing it to a script cannot disagree about it.
+static inline bool garb_transition_over(double local, double end, double rate)
+{
+    return rate >= 0 && local >= end;
+}
+
 // A script's keyframe effect on an element (WEB_ANIMATIONS.md § 2), as
 // libdom's Animation hands it to libflow: its keyframes as libgarb read
 // them (an offset in [0, 1], an easing of its own or the linear one, the

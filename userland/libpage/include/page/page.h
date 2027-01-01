@@ -29,6 +29,9 @@
 #pragma GCC visibility push(default)
 
 // A model snapshots one document version; control properties share node state.
+// libpage reads no element state bit, so its versions are the document's
+// beyond those bits (os64_html_version_beyond_state): a focus's or a
+// pointer's move leaves a model current and its state's records where they were.
 typedef struct os64_page os64_page_t;
 typedef struct os64_page_state os64_page_state_t;
 
@@ -137,7 +140,7 @@ typedef enum {
 typedef struct {
     bool spelled;                  // the attribute was there, empty included
     const char *url;               // canonical, no scheme-default port; NULL if refused
-    const char *fragment;          // decoded, no '#'; decoded NUL refuses the reference
+    const char *fragment;          // as the address spells it, no '#'
     bool has_fragment;
     os64_page_reason_t refused;    // OK when `url` is good
 } os64_page_ref_t;
@@ -433,6 +436,27 @@ bool os64_page_resolve_in(const os64_html_document_t *doc, const char *document_
 // other than a data: URL is longer than OS64_URL_REF_MAX, or on no memory.
 char *os64_page_resolve_in_alloc(const os64_html_document_t *doc, const char *document_url,
                                  const char *reference);
+
+// A LINK AS IT WAS CLICKED: what following an `a` or an `area` uses, or a
+// frame offered as a link to its document (its `src`), read in one go, so
+// what the page does to the link after its click (takes it out, changes its
+// href) moves nothing. Every text is a whole copy, however long, in one
+// allocation with the record itself: no node is held, and one
+// os64_page_link_ask_free gives it all back.
+typedef struct {
+    os64_page_ref_t href;    // the reference as a model's row resolves it, a refusal included
+    bool same_document;      // it named this document then (os64_page_link_t's)
+    const char *target;      // what it is aimed at (os64_page_target); NULL for nothing
+    const char *rel;         // NULL without one
+    const char *referrerpolicy;  // the attribute as written; NULL without one
+    const char *download;    // the attribute's value, "" when it is bare; NULL without one
+} os64_page_link_ask_t;
+// `link` read against `doc`'s base, `fallback` standing for a document with
+// none (os64_page_resolve_in's rule); `address` is the document's own, which
+// an about:blank one's fallback is not. NULL when there is no memory.
+os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const char *fallback, const char *address,
+                                         const os64_html_node_t *link);
+void os64_page_link_ask_free(os64_page_link_ask_t *ask);
 // Where the page came from, canonical. Never NULL.
 const char *os64_page_document_url(const os64_page_t *page);
 
@@ -446,6 +470,17 @@ const char *os64_page_document_url(const os64_page_t *page);
 int32_t os64_page_nlinks(const os64_page_t *page);
 const os64_page_link_t *os64_page_link(const os64_page_t *page, int32_t i);
 int32_t os64_page_link_for(const os64_page_t *page, const os64_html_node_t *node);
+// The first `<base target>`'s value as the model was built, "" when it is
+// empty, NULL when no `base` has a target (os64_page_target's `base`).
+const char *os64_page_base_target(const os64_page_t *page);
+// WHAT AN ELEMENT IS AIMED AT (HTML's "get an element's target"): `own`,
+// its own target (a submitter's `formtarget` before its form's), else
+// `base`, the document's `<base target>`; NULL for neither. An empty `own`
+// takes `base` when there is one, as Chrome 159 has it, where HTML's words
+// let the empty one stand (DIVERGENCES.md). A target holding a tab or a line
+// break and a `<`, an unclosed attribute's, is "_blank". The answer is one of
+// the two texts, or that literal.
+const char *os64_page_target(const char *own, const char *base);
 
 int32_t os64_page_nforms(const os64_page_t *page);
 const os64_page_form_t *os64_page_form(const os64_page_t *page, int32_t i);
@@ -525,17 +560,22 @@ const os64_page_sheet_t *os64_page_sheet(const os64_page_t *page, int32_t i);
 int32_t os64_page_sheets_in(const os64_html_document_t *doc, const char *document_url,
                             bool (*each)(void *ctx, const os64_page_sheet_t *sheet), void *ctx);
 
-// Decoded fragment lookup: IDs take precedence over legacy <a name> matches;
-// first in tree order wins within each group. NULL means absent or incomplete.
-// Use resolve_fragment for navigation, including the empty and "top" fallbacks.
-const os64_html_node_t *os64_page_anchor(const os64_page_t *page, const char *decoded_fragment);
+// The element `name` names exactly, as it is: IDs take precedence over legacy
+// <a name> matches; first in tree order wins within each group. NULL means
+// absent or incomplete. Use os64_page_resolve_fragment for an address's
+// fragment, which decodes and has the empty and "top" fallbacks.
+const os64_html_node_t *os64_page_anchor(const os64_page_t *page, const char *name);
 
-// OK with *node == NULL means the document top; OK with a node means that
-// exact target. NO_ANCHOR leaves the reader in place. Nonempty lookups on an
-// absent/incomplete model return NO_MEMORY, even if a partial index has a match.
-// The destination document owns the node; this operation allocates nothing.
+// HTML's indicated part of the document for `fragment`, as the address
+// spells it, without its '#': the element it names as spelled, else the one
+// its percent-decoding names. OK with *node == NULL means the document top
+// (an empty fragment, or one decoding to "top" in any case); OK with a node
+// means that exact target. NO_ANCHOR leaves the reader in place. Nonempty
+// lookups on an absent/incomplete model return NO_MEMORY, even if a partial
+// index has a match, and so does a decoding there was no memory for. The
+// destination document owns the node.
 os64_page_reason_t os64_page_resolve_fragment(const os64_page_t *page,
-                                             const char *decoded_fragment,
+                                             const char *fragment,
                                              const os64_html_node_t **node);
 
 // ── Filling it in ───────────────────────────────────────────────────────
@@ -871,7 +911,7 @@ typedef enum {
 
 typedef struct {
     const char *url;             // NAVIGATE: where to; owned by the request
-    const char *fragment;        // the `#name` decoded; an address cannot hold it
+    const char *fragment;        // the `#name` as the address spells it, no '#'; `url` has none
     bool has_fragment;
     os64_page_method_t method;
     os64_page_enctype_t enctype;
@@ -894,6 +934,14 @@ typedef struct {
     // that failed so a face can put the cursor on it. -1 when none.
     os64_page_reason_t reason;
     int32_t control;
+    // THE FACE'S WORD, false from libpage: the form was aimed at another
+    // window, which could not take it, and its answer comes in its own
+    // place. It goes with the request so that the page the answer makes can
+    // say so, however long the request waits.
+    bool in_place;
+    // THE FACE'S WORD too, false from libpage: the form starts a window
+    // that has no opener.
+    bool unopened;
 } os64_page_request_t;
 
 // EVERYTHING IN LIBPAGE'S RULES RUNS HERE AND NOWHERE ELSE: form ownership,
@@ -912,7 +960,46 @@ os64_page_verdict_t os64_page_activate(const os64_page_t *page, os64_page_what_t
 // refuse the submission, and the model does not validate it again.
 os64_page_verdict_t os64_page_activate_validated(const os64_page_t *page, os64_page_what_t what,
                                                  os64_page_request_t *out);
+// The same for a link read at its click: what LINK answers for the model's
+// row of that link, whether or not the model still has one. Which node a
+// `#name` is, is asked of the page as it is now. NULL, a read that had no
+// memory, is refused with NO_MEMORY.
+os64_page_verdict_t os64_page_activate_link_ask(const os64_page_t *page, const os64_page_link_ask_t *ask,
+                                                os64_page_request_t *out);
 void os64_page_request_free(os64_page_request_t *request);
+// A FORM AS IT WAS SENT, read whole at its submission as HTML reads it: its
+// entry list, address, method and encoding (`request`, with `verdict`), and
+// what a host aims it with. The page may change or remove any of it before
+// the host acts, and none of that moves this. It holds no node: `request`
+// names no anchor and no control, and `invalid`, the control that failed
+// (reason INVALID), is borrowed from the document.
+typedef struct {
+    os64_page_verdict_t verdict;     // NAVIGATE, NOTHING or REFUSED
+    os64_page_request_t request;
+    const char *target;              // what it is aimed at (os64_page_target)
+    const char *rel;                 // the form's; NULL without one, as `target` is
+    const os64_html_node_t *invalid; // NULL when none failed
+} os64_page_form_ask_t;
+// `what`, a CONTROL, IMPLICIT or FORM ask, read from a model the host
+// keeps: os64_page_activate's answer, or os64_page_activate_validated's.
+// `address` is the document's own (os64_page_link_ask's), which a form with
+// no action is sent to. NULL when there was no memory to keep it.
+os64_page_form_ask_t *os64_page_form_read(const os64_page_t *page, os64_page_what_t what, bool validated,
+                                          const char *address);
+// A submission already decided: `form` sent by `submitter`, or by itself
+// with NULL, which nothing validates. HTML asks whether the button may
+// submit before the page's submit event and not again, so what a listener
+// then does to the button stops nothing: its attributes still say how the
+// form goes, and its entry goes with the form while it is that form's submit
+// button and not disabled (Chrome 159's answers, kit
+// frames-f3/named/chrome_nt_sub.txt). `validated` says its constraints were
+// judged before that event; false judges a submitter's here. A model is
+// built of `doc` over `state` for the read, against `fallback` as
+// os64_page_link_ask reads.
+os64_page_form_ask_t *os64_page_form_ask(const os64_html_document_t *doc, const char *fallback, const char *address,
+                                         os64_page_state_t *state, const os64_html_node_t *form,
+                                         const os64_html_node_t *submitter, bool validated);
+void os64_page_form_ask_free(os64_page_form_ask_t *ask);
 // The submitter os64_page_activate would take for a button pressed or Enter
 // in a field (its own first question, asked alone): the control's index, -1
 // when the form submits itself. False when the ask would submit nothing,

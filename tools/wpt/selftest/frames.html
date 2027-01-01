@@ -1,0 +1,29 @@
+<!doctype html>
+<title>The runner's own: display frames</title>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<div id="box"></div>
+<script>
+// Each of these resolves only in a display frame the window asked for, so
+// a runner that gives the window no frames times every one of them out.
+promise_test(function() {
+  return new Promise(function(resolve) {
+    requestAnimationFrame(function(first) {
+      requestAnimationFrame(function(second) {
+        assert_greater_than(second, first, "the second frame's time");
+        resolve();
+      });
+    });
+  });
+}, "requestAnimationFrame's callbacks run, frame after frame");
+
+promise_test(function() {
+  var animation = document.getElementById("box").animate([{opacity: 0}, {opacity: 1}], 100);
+  return animation.ready.then(function() {
+    assert_equals(animation.playState, "running");
+    return animation.finished;
+  }).then(function() {
+    assert_equals(animation.playState, "finished");
+  });
+}, "an animation's ready and finished promises resolve");
+</script>

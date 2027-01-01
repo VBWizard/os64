@@ -297,7 +297,7 @@ static void element(Buf *b, const FStyles *styles, const os64_html_node_t *n,
     if (parent == NULL) {
         os64_memset(&base, 0, sizeof(base));
         base.family = (flow_family_list_t){.generic = env->default_generic};
-        base.font_weight = 400;
+        base.font_weight = base.web_weight = 400;
         base.font_size = (flow_unit_t)env->viewport_font_px * FLOW_UNITS_PER_PX;
         base.color = env->ink;
         parent = &base;
@@ -325,8 +325,11 @@ static void element(Buf *b, const FStyles *styles, const os64_html_node_t *n,
         }
         puts_(b, s_generic[s->family.generic]);
     }
-    if (s->font_weight != parent->font_weight)
-        putf(b, " weight=%u", (unsigned)s->font_weight);
+    if (s->font_weight != parent->font_weight) {
+        char weight[48];
+        garb_css_number(s->font_weight, weight, sizeof(weight));
+        putf(b, " weight=%s", weight);
+    }
     if (s->font_style != parent->font_style)
         puts_(b, s->font_style == FLOW_FONT_ITALIC ? " italic" : " upright");
     if (s->font_size != parent->font_size) {
@@ -523,6 +526,8 @@ static void element(Buf *b, const FStyles *styles, const os64_html_node_t *n,
             unit(b, s->outline_offset);
         }
     }
+    if (s->field != FLOW_FIELD_NONE)
+        puts_(b, s->field == FLOW_FIELD_WELL ? " field=well" : " field=box");
     if (s->cursor != parent->cursor)
         putf(b, " cursor=%s", f_cursor_words[s->cursor]);
     static const char *const kUserSelect[] = {"auto", "text", "none", "contain", "all"};

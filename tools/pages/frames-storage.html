@@ -1,0 +1,146 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - storage</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
+iframe{width:260px;height:60px;border:2px solid #b9ae98;margin:0 12px 12px 0;vertical-align:top}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / STORAGE</p>
+<h1>One storage for the page's windows</h1>
+<p>This page and its frames of its own origin share one
+<code>localStorage</code>: what one window writes, the others read in the
+same task, and each of the others hears a <code>storage</code> event for
+it, which says what changed and the address of the window that wrote it.
+The window that wrote hears nothing, and so does a window of another
+origin. A frame removed from the page has a Storage that refuses with
+<code>SecurityError</code>, and a frame that writes and is removed in one
+task is still heard. The page does all of it by itself and shows its
+lines within about six seconds. With <code>frames = on</code> and
+<code>scripts = on</code> in <code>yonder.conf</code> every line should
+read <code>pass</code>, as it does in other browsers; the title says how
+many passed.</p>
+<p>The four frames: one written by this page (<code>srcdoc</code>), one
+loaded from this page's own origin, one of it sandboxed with
+<code>allow-scripts allow-same-origin</code>, and one sandboxed with
+<code>allow-scripts</code> alone, which has no origin and no storage.
+Opened as a local file, each file is an origin of its own, so the two
+frames loaded from <code>frames-storage-child.html</code> are another
+origin than this page: the two lines about them begin with dashes and say
+they are not checked, and the title counts the rest. Each line goes to
+the console too.</p>
+<iframe id="d" srcdoc="<script>var heard=[];addEventListener('storage',function(e){heard.push(e)});</script>written by the page"></iframe>
+<iframe id="k" name="same" src="frames-storage-child.html"></iframe>
+<iframe id="s" name="kept" sandbox="allow-scripts allow-same-origin" src="frames-storage-child.html"></iframe>
+<iframe id="o" name="opaque" sandbox="allow-scripts" src="frames-storage-child.html"></iframe>
+<ol id="out"></ol>
+<script>
+var keys = ['fs-a', 'fs-b', 'fs-w'], heard = [], said = {}, reports = {}, results = [], shown = [];
+var local = location.protocol === 'file:', page = location.href, began = false, done = false;
+for (var i = 0; i < keys.length; i++) localStorage.removeItem(keys[i]);
+addEventListener('storage', function (e) { heard.push(e); });
+function line(what, ok) { results.push([what, ok]); }
+// A line is pass (true), FAIL (false) or not checked (null), which the
+// title's count leaves out.
+function show(r) {
+    var item = document.createElement('li');
+    item.className = r[1] === null ? 'note' : r[1] ? 'pass' : 'fail';
+    item.textContent = (r[1] === null ? '----  ' : r[1] ? 'pass  ' : 'FAIL  ') + r[0];
+    document.getElementById('out').appendChild(item);
+    shown.push(r);
+    var checked = shown.filter(function (s) { return s[1] !== null; });
+    document.title = 'frames storage ' + checked.filter(function (s) { return s[1]; }).length + '/' + checked.length;
+    console.log(item.textContent);
+}
+function find(list, key, value) {
+    for (var i = 0; i < list.length; i++) if (list[i].key === key && list[i].newValue === value) return list[i];
+    return null;
+}
+function begin() {
+    if (began) return;
+    began = true;
+    var d = document.getElementById('d').contentWindow;
+    // One task: a frame's write read by the page, the page's by the frame.
+    var read;
+    try { d.localStorage.setItem('fs-a', '1'); read = localStorage.getItem('fs-a'); } catch (e) { read = e.name; }
+    line('the page reads the srcdoc frame\'s write in the same task (' + read + ')', read === '1');
+    try { localStorage.setItem('fs-b', '2'); read = d.localStorage.getItem('fs-b') + ', length ' +
+          (d.localStorage.length === localStorage.length ? 'the same' : 'different'); } catch (e) { read = e.name; }
+    line('the frame reads the page\'s in the same task (' + read + ')', read === '2, length the same');
+    // A frame that writes and is removed in one task: its document is the
+    // about:blank it was born with, the page's origin.
+    var w = document.createElement('iframe');
+    document.body.appendChild(w);
+    var removed = w.contentWindow.localStorage;
+    try { w.contentWindow.localStorage.setItem('fs-w', '1'); } catch (e) { line('the removed writer could not write (' + e.name + ')', false); }
+    w.remove();
+    var refused;
+    try { removed.getItem('fs-w'); refused = 'it answered'; } catch (e) { refused = e.name; }
+    line('a removed frame\'s Storage refuses (' + refused + ')', refused === 'SecurityError');
+    // The same value again tells nobody.
+    localStorage.setItem('fs-b', '2');
+    setTimeout(ask, 600);
+}
+function ask() {
+    var frames = ['k', 's', 'o'];
+    for (var i = 0; i < frames.length; i++)
+        try { document.getElementById(frames[i]).contentWindow.postMessage({ask: 'report'}, '*'); } catch (e) {}
+    // At the three reports, or whatever has come by then.
+    setTimeout(finish, 3000);
+}
+function finish() {
+    if (done) return;
+    done = true;
+    var d = document.getElementById('d').contentWindow, dl = d.heard || [];
+    var e = find(dl, 'fs-b', '2'), n = dl.filter(function (x) { return x.key === 'fs-b' && x.newValue === '2'; }).length;
+    line('the srcdoc frame hears the page\'s write once' + (e ? ' (url ' + e.url + ', trusted ' + e.isTrusted + ')' : ' (heard none)'),
+         !!e && n === 1 && e.url === page && e.isTrusted && e.storageArea === d.localStorage && !e.bubbles);
+    e = find(heard, 'fs-a', '1');
+    line('the page hears the srcdoc frame\'s write' + (e ? ' (url ' + e.url + ')' : ' (heard none)'), !!e && e.url === 'about:srcdoc');
+    line('the page hears none of its own writes (' + (find(heard, 'fs-b', '2') ? 'it heard one' : 'none') + ')',
+         !find(heard, 'fs-b', '2'));
+    e = find(heard, 'fs-w', '1');
+    line('the page hears the frame that wrote and was removed' + (e ? ' (url ' + e.url + ')' : ' (heard none)'),
+         !!e && e.url === 'about:blank');
+    var o = reports.opaque;
+    line('the frame sandboxed without allow-same-origin has no storage' + (o ? ' (' + o.storage + ')' : ' (it said nothing)') +
+         ' and hears nothing', !!o && o.storage === 'SecurityError' && o.heard.length === 0);
+    var k = reports.same, s = reports.kept;
+    if (local) {
+        line('not checked from a local file: the frame loaded from this page\'s origin is another origin here', null);
+        line('not checked from a local file: nor is the frame sandboxed with allow-same-origin', null);
+    } else {
+        var kh = k && find(k.heard.map(function (h) { return {key: h.key, newValue: h.value, url: h.url, mine: h.mine}; }), 'fs-b', '2');
+        line('the frame of this page\'s origin reads its value and hears its write' +
+             (k ? ' (read ' + k.value + (kh ? ', url ' + kh.url : ', heard none') + ')' : ' (it said nothing)'),
+             !!k && k.value === '2' && !!kh && kh.url === page && kh.mine);
+        var sh = s && find(s.heard.map(function (h) { return {key: h.key, newValue: h.value, url: h.url}; }), 'fs-b', '2');
+        line('the frame sandboxed with allow-same-origin is one of them too' +
+             (s ? ' (read ' + s.value + (sh ? ', heard it' : ', heard none') + ')' : ' (it said nothing)'),
+             !!s && s.value === '2' && !!sh);
+    }
+    var made;
+    try {
+        var ev = new StorageEvent('storage', {key: 'k', newValue: 'n', url: 'u', storageArea: localStorage});
+        var c = document.createEvent('StorageEvent');
+        c.initStorageEvent('storage', false, false, 'k', 'o', 'n', 'u', null);
+        made = [ev.key, ev.oldValue, ev.newValue, ev.url, ev.storageArea === localStorage, ev.isTrusted, c.oldValue].join('|');
+    } catch (x) { made = x.name; }
+    line('StorageEvent makes an event a page may dispatch (' + made + ')', made === 'k||n|u|true|false|o');
+    for (var i = 0; i < keys.length; i++) localStorage.removeItem(keys[i]);
+    for (var j = 0; j < results.length; j++) show(results[j]);
+    console.log('RESULT ' + document.title);
+}
+addEventListener('message', function (e) {
+    if (!e.data || typeof e.data.who !== 'string') return;
+    if (e.data.who === 'hello') said[e.data.name] = e.data;
+    if (e.data.who === 'report') reports[e.data.name] = e.data;
+    if (reports.same && reports.kept && reports.opaque) setTimeout(finish, 100);
+    if (said.same && said.kept && said.opaque) setTimeout(begin, 100);
+});
+// Whatever has answered by then: a frame that never speaks is a FAIL line.
+setTimeout(begin, 3000);
+</script>

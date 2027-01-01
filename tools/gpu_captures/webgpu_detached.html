@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGPU and a removed frame</title>
+<pre id="o"></pre>
+<iframe id="a" src="about:blank"></iframe><iframe id="b" src="about:blank"></iframe>
+<script>
+/* What navigator.gpu answers once its frame is gone, first read before and
+ * after; whose promise a refusal is; and a removed frame's callback. */
+var out = [];
+function ask(q, f) {
+    try { out.push(q + '\t' + f()); } catch (e) { out.push(q + '\tthrows ' + e.name + ': ' + e.message); }
+}
+var w = a.contentWindow, nav = w.navigator, w2 = b.contentWindow, nav2 = w2.navigator, gpu2 = nav2.gpu;
+var call = w2.GPU.prototype.requestAdapter;
+function whose(p) { p.catch(function () {}); return p instanceof Promise ? 'the object\'s' : p instanceof w2.Promise ? 'the function\'s' : '?'; }
+ask('a frame\'s requestAdapter on this window\'s gpu, answered: the promise is', function () { return whose(call.call(navigator.gpu)); });
+ask('the same, its argument refused', function () { return whose(call.call(navigator.gpu, 5)); });
+ask('the same, its enum refused', function () { return whose(call.call(navigator.gpu, {powerPreference: 'x'})); });
+var called = 0, f = w.Function('parent.called++');
+a.remove(); b.remove();
+ask('removed, gpu never read', function () { return nav.gpu; });
+ask('and again the same', function () { return nav.gpu === nav.gpu; });
+ask('its features', function () { return nav.gpu.wgslLanguageFeatures.size; });
+ask('its window\'s GPU', function () { return w.GPU; });
+ask('removed, gpu read before', function () { return nav2.gpu === gpu2; });
+ask('forEach of a removed frame\'s function', function () { return navigator.gpu.wgslLanguageFeatures.forEach(f); });
+ask('calls', function () { return called; });
+window.Symbol = {};
+ask('keys() once Symbol is replaced', function () { return Object.prototype.toString.call(navigator.gpu.wgslLanguageFeatures.keys()); });
+o.textContent = out.join('\n');
+</script>

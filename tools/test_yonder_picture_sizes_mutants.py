@@ -5,7 +5,8 @@ reduction (scale.c), the worker that keeps a picture smaller and lets the
 whole decode go (picture.c), and the page that keeps a picture's natural size
 apart from its kept one, finds each picture's need after a layout, judges it
 by the design's two rules, and swaps a resample in — against the scripted
-host's picture_sizes_cases (tools/test_yonder_picture_sizes.inc). A mutant is
+host's picture_sizes_cases (tools/test_yonder_picture_sizes.inc); and the
+styles of a page with no sheet, against its no_sheet_cases. A mutant is
 CAUGHT when they fail, MISSED when they pass, which means a test is missing
 and gets written. A build failure is neither.
 
@@ -56,7 +57,7 @@ mutants = [
      '                    uint64_t wa = (right - left) * wy * 255u;'),
     ('the-reduction-weighs-rows-alike', SCALE,
      '            uint64_t wy = bottom - top;',
-     '            uint64_t wy = dh;'),
+     '            uint64_t wy = ((void)(bottom - top), dh);'),
     ('the-reduction-truncates', SCALE,
      '                                   (uint32_t)((s[1] + a / 2) / a) << 16 |',
      '                                   (uint32_t)(s[1] / a) << 16 |'),
@@ -92,9 +93,9 @@ mutants = [
     # The first ask.
     ('the-first-ask-is-whole', YONDER,
      '        pic->id = picture_submit(p, index, pic->cover_whole ? 0 : pic->cover_w,\n'
-     '                                 pic->cover_whole ? 0 : pic->cover_h, false, &why);',
+     '                                 pic->cover_whole ? 0 : pic->cover_h, false, 0, &why);',
      '        pic->id = picture_submit(p, index, 0,\n'
-     '                                 0, false, &why);'),
+     '                                 0, false, 0, &why);'),
     ('a-waiting-box-is-asked-small', YONDER,
      '            if (c.w <= 0 || c.h <= 0 || b->style->pixelated ||\n'
      '                (fit != FLOW_OBJECT_FILL && fit != FLOW_OBJECT_CONTAIN && fit != FLOW_OBJECT_COVER)) {\n'
@@ -145,8 +146,8 @@ mutants = [
      '        } else if (false) {\n            pic->resample_owed = false;\n            p->resample_owed--;'),
     # The feed and the arrival.
     ('a-resample-is-asked-as-new', YONDER,
-     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, &why);',
-     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, false, &why);'),
+     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, true, 0, &why);',
+     '        pic->resample_id = picture_submit(p, k, pic->want_w, pic->want_h, false, 0, &why);'),
     ('a-resample-arrives-as-new', YONDER,
      '    if (job->resample) {\n        // Asked for by pictures_judge',
      '    if (false && job->resample) {\n        // Asked for by pictures_judge'),
@@ -211,6 +212,19 @@ mutants = [
     ('the-record-counts-whole-pictures', YONDER,
      '            (pic->image.width >= pic->width && pic->image.height >= pic->height))',
      '            false)'),
+    # A page with no sheet (no_sheet_cases).
+    ('no-sheet-asks-for-no-styles-picture', YONDER,
+     '                        p->sheets_ready > 0 || p->sheets_waiting == 0};',
+     '                        p->sheets_ready > 0};'),
+    ('a-styles-picture-asked-before-its-sheets', YONDER,
+     '                        p->sheets_ready > 0 || p->sheets_waiting == 0};',
+     '                        true};'),
+    ('a-failed-sheet-leaves-the-pictures-unasked', YONDER,
+     '    } else if (p == &g.page && p->sheets_waiting == 0) {',
+     '    } else if (false) {'),
+    ('a-new-height-alone-is-not-laid-out', YONDER,
+     '         g.zoom == g.page.laid_zoom && height == g.page.laid_height)',
+     '         g.zoom == g.page.laid_zoom)'),
 ]
 
 if args.check:

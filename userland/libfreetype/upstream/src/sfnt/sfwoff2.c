@@ -304,31 +304,50 @@
   }
 
 
+  static void*
+  woff2_alloc( void* opaque, size_t size )
+  {
+    FT_Memory memory = (FT_Memory)opaque;
+
+    if ( !size || size > FT_LONG_MAX )
+      return NULL;
+    return memory->alloc( memory, (FT_Long)size );
+  }
+
+
+  static void
+  woff2_free( void* opaque, void* block )
+  {
+    FT_Memory memory = (FT_Memory)opaque;
+
+    if ( block )
+      memory->free( memory, block );
+  }
+
+
   static FT_Error
-  woff2_decompress( FT_Byte*        dst,
+  woff2_decompress( FT_Memory       memory,
+                    FT_Byte*        dst,
                     FT_ULong        dst_size,
                     const FT_Byte*  src,
                     FT_ULong        src_size )
   {
-    /* this cast is only of importance on 32bit systems; */
-    /* we don't validate it                              */
-    FT_Offset            uncompressed_size = (FT_Offset)dst_size;
+    size_t               in_left = src_size, out_left = dst_size;
     BrotliDecoderResult  result;
+    BrotliDecoderState*  state;
 
+    state = BrotliDecoderCreateInstance( woff2_alloc, woff2_free, memory );
+    if ( !state )
+      return FT_THROW( Out_Of_Memory );
 
-    result = BrotliDecoderDecompress( src_size,
-                                      src,
-                                      &uncompressed_size,
-                                      dst );
-
-    if ( result != BROTLI_DECODER_RESULT_SUCCESS ||
-         uncompressed_size != dst_size           )
-    {
-      FT_ERROR(( "woff2_decompress: Stream length mismatch.\n" ));
+    /* The directory sizes the transformed stream.  totalSfntSize is
+     * an estimate for the separate SFNT reconstructed from it. */
+    result = BrotliDecoderDecompressStream( state, &in_left, &src,
+                                           &out_left, &dst, NULL );
+    BrotliDecoderDestroyInstance( state );
+    if ( result != BROTLI_DECODER_RESULT_SUCCESS || in_left || out_left )
       return FT_THROW( Invalid_Table );
-    }
 
-    FT_TRACE2(( "woff2_decompress: Brotli stream decompressed.\n" ));
     return FT_Err_Ok;
   }
 
@@ -1222,7 +1241,7 @@
       info->x_mins[i] = (FT_Short)x_min;
     }
 
-    info->glyf_table->dst_length = dest_offset - info->glyf_table->dst_offset;
+    info->glyf_table->dst_length = dest_offset - glyf_start;
     info->loca_table->dst_offset = dest_offset;
 
     /* `loca[n]' will be equal to the length of the `glyf' table. */
@@ -1284,91 +1303,71 @@
   {
     FT_UShort  num_glyphs;
     FT_UShort  index_format;
-    FT_ULong   glyf_offset;
-    FT_UShort  glyf_offset_short;
-    FT_ULong   loca_offset;
-    FT_Int     i;
-    FT_Error   error = FT_Err_Ok;
+    FT_ULong   previous = 0;
     FT_ULong   offset_size;
+    FT_UInt    i;
+    FT_Error   error = FT_Err_Ok;
 
-    /* At this point of time those tables might not have been read yet. */
-    const WOFF2_Table  maxp_table = find_table( tables, num_tables,
-                                                TTAG_maxp );
-    const WOFF2_Table  head_table = find_table( tables, num_tables,
-                                                TTAG_head );
+    const WOFF2_Table  maxp = find_table( tables, num_tables, TTAG_maxp );
+    const WOFF2_Table  head = find_table( tables, num_tables, TTAG_head );
+    const WOFF2_Table  glyf = info->glyf_table;
+    const WOFF2_Table  loca = info->loca_table;
 
 
-    if ( !maxp_table )
-    {
-      FT_ERROR(( "`maxp' table is missing.\n" ));
+    if ( !maxp || maxp->src_length < 6 || !head || head->src_length < 52 ||
+         !glyf || !loca )
       return FT_THROW( Invalid_Table );
-    }
 
-    if ( !head_table )
-    {
-      FT_ERROR(( "`head' table is missing.\n" ));
-      return FT_THROW( Invalid_Table );
-    }
-
-    if ( !info->loca_table )
-    {
-      FT_ERROR(( "`loca' table is missing.\n" ));
-      return FT_THROW( Invalid_Table );
-    }
-
-    /* Read `numGlyphs' field from `maxp' table. */
-    if ( FT_STREAM_SEEK( maxp_table->src_offset ) || FT_STREAM_SKIP( 8 ) )
-      return error;
-
-    if ( FT_READ_USHORT( num_glyphs ) )
+    if ( FT_STREAM_SEEK( maxp->src_offset + 4 )  ||
+         FT_READ_USHORT( num_glyphs )            ||
+         FT_STREAM_SEEK( head->src_offset + 50 ) ||
+         FT_READ_USHORT( index_format ) )
       return error;
 
     info->num_glyphs = num_glyphs;
-
-    /* Read `indexToLocFormat' field from `head' table. */
-    if ( FT_STREAM_SEEK( head_table->src_offset ) ||
-         FT_STREAM_SKIP( 50 )                     )
-      return error;
-
-    if ( FT_READ_USHORT( index_format ) )
-      return error;
-
     offset_size = index_format ? 4 : 2;
+    if ( index_format > 1 ||
+         loca->src_length < ( num_glyphs + 1UL ) * offset_size )
+      return FT_THROW( Invalid_Table );
 
-    /* Create `x_mins' array. */
-    if ( FT_QNEW_ARRAY( info->x_mins, num_glyphs ) )
+    /* Empty glyphs share an offset with their successor and have zero
+     * bearing.  Read the sentinel too so this works for the last glyph. */
+    if ( FT_NEW_ARRAY( info->x_mins, num_glyphs ) )
       return error;
 
-    loca_offset = info->loca_table->src_offset;
-
-    for ( i = 0; i < num_glyphs; ++i )
+    for ( i = 0; i <= num_glyphs; ++i )
     {
-      if ( FT_STREAM_SEEK( loca_offset ) )
+      FT_ULong  offset;
+
+
+      if ( FT_STREAM_SEEK( loca->src_offset + i * offset_size ) )
         return error;
-
-      loca_offset += offset_size;
-
       if ( index_format )
       {
-        if ( FT_READ_ULONG( glyf_offset ) )
+        if ( FT_READ_ULONG( offset ) )
           return error;
       }
       else
       {
-        if ( FT_READ_USHORT( glyf_offset_short ) )
-          return error;
+        FT_UShort  short_offset;
 
-        glyf_offset = (FT_ULong)( glyf_offset_short );
-        glyf_offset = glyf_offset << 1;
+
+        if ( FT_READ_USHORT( short_offset ) )
+          return error;
+        offset = 2UL * short_offset;
       }
 
-      glyf_offset += info->glyf_table->src_offset;
-
-      if ( FT_STREAM_SEEK( glyf_offset ) || FT_STREAM_SKIP( 2 ) )
-        return error;
-
-      if ( FT_READ_SHORT( info->x_mins[i] ) )
-        return error;
+      if ( offset < previous || offset > glyf->src_length )
+        return FT_THROW( Invalid_Table );
+      if ( i && offset != previous )
+      {
+        if ( offset - previous < 10 )
+          return FT_THROW( Invalid_Table );
+        if ( FT_STREAM_SEEK( glyf->src_offset + previous + 2 ) ||
+             FT_READ_SHORT( info->x_mins[i - 1] ) )
+          return error;
+      }
+      previous = offset;
     }
 
     return error;
@@ -1377,6 +1376,7 @@
 
   static FT_Error
   reconstruct_hmtx( FT_Stream  stream,
+                    FT_ULong   length,
                     FT_UShort  num_glyphs,
                     FT_UShort  num_hmetrics,
                     FT_Short*  x_mins,
@@ -1420,8 +1420,10 @@
          ( num_hmetrics < 1 )          )
       goto Fail;
 
-    /* Must have at least one entry. */
-    if ( num_hmetrics < 1 )
+    /* The input stream also contains the following tables. */
+    if ( length != 1UL + 2UL * num_hmetrics +
+                   ( has_proportional_lsbs ? 2UL * num_hmetrics : 0 ) +
+                   ( has_monospace_lsbs ? 2UL * ( num_glyphs - num_hmetrics ) : 0 ) )
       goto Fail;
 
     if ( FT_QNEW_ARRAY( advance_widths, num_hmetrics ) ||
@@ -1656,6 +1658,9 @@
                                  memory ) )
             goto Fail;
 
+          /* Adjust to the value as set by `reconstruct_glyf`. */
+          table.dst_length = info->glyf_table->dst_length;
+
           FT_TRACE4(( "Checksum = %09lx.\n", checksum ));
         }
 
@@ -1664,7 +1669,12 @@
 
         else if ( table.Tag == TTAG_hmtx )
         {
-          /* If glyf is not transformed and hmtx is, handle separately. */
+          const WOFF2_Table  hhea = find_table( indices, num_tables, TTAG_hhea );
+
+
+          if ( !hhea || hhea->src_length < 36 || !table.src_length )
+            goto Fail;
+          /* Reading xMin from plain glyphs moves the shared cursor. */
           if ( !is_glyf_xform )
           {
             if ( get_x_mins( stream, indices, num_tables, info, memory ) )
@@ -1673,7 +1683,12 @@
 
           table.dst_offset = dest_offset;
 
+          if ( table.dst_length != 2UL * ( info->num_glyphs + info->num_hmetrics ) ||
+               FT_STREAM_SEEK( table.src_offset ) )
+            goto Fail;
+
           if ( reconstruct_hmtx( stream,
+                                 table.src_length,
                                  info->num_glyphs,
                                  info->num_hmetrics,
                                  info->x_mins,
@@ -1836,15 +1851,17 @@
     FT_TRACE4(( "privOffset    -> %lu\n", woff2.privOffset ));
     FT_TRACE4(( "privLength    -> %lu\n", woff2.privLength ));
 
-    /* Make sure we don't recurse back here. */
-    if ( woff2.flavor == TTAG_wOF2 )
+    if ( woff2.signature != TTAG_wOF2 )
       return FT_THROW( Invalid_Table );
+    if ( woff2.flavor != 0x00010000UL && woff2.flavor != TTAG_true &&
+         woff2.flavor != TTAG_OTTO )
+      return FT_THROW( Unimplemented_Feature );
 
     /* Miscellaneous checks. */
     if ( woff2.length != stream->size                               ||
          woff2.num_tables == 0                                      ||
          woff2.num_tables >  0xFFFU                                 ||
-         48 + woff2.num_tables * 20UL >= woff2.length               ||
+         48 + woff2.num_tables * 2UL >= woff2.length                ||
          ( woff2.metaOffset == 0 && ( woff2.metaLength != 0     ||
                                       woff2.metaOrigLength != 0 ) ) ||
          ( woff2.metaLength != 0 && woff2.metaOrigLength == 0 )     ||
@@ -1897,7 +1914,20 @@
       }
 
       flags = 0;
+      /* TrueType axes are checked when opening the resulting SFNT. */
+      if ( table->Tag == TTAG_CFF2 )
+      {
+        error = FT_THROW( Unimplemented_Feature );
+        goto Exit;
+      }
+
       xform_version = ( table->FlagByte >> 6 ) & 0x03;
+
+      if ( table->Tag == TTAG_hmtx && xform_version > 1 )
+      {
+        error = FT_THROW( Invalid_Table );
+        goto Exit;
+      }
 
       /* 0 means xform for glyph/loca, non-0 for others. */
       if ( table->Tag == TTAG_glyf || table->Tag == TTAG_loca )
@@ -2262,7 +2292,7 @@
       goto Exit;
 
     /* Uncompress the stream. */
-    error = woff2_decompress( uncompressed_buf,
+    error = woff2_decompress( memory, uncompressed_buf,
                               woff2.uncompressed_size,
                               stream->cursor,
                               woff2.totalCompressedSize );

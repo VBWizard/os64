@@ -147,11 +147,13 @@ canvas_status_t canvas_draw_image(canvas_context_t *,const draw2d_surface_t *,bo
  * with a non-reentrant clock. Mask time includes allocating and clearing
  * coverage. Paint time covers sampling and compositing. Pixels is the area
  * of the destination paint box, including any retained raster fringe. Shadows
- * use a separate renderer. Unreached phases leave their timestamps zero. */
+ * use a separate renderer. Unreached phases leave their timestamps zero.
+ * Route stays NONE unless the foreground pixel loop runs. */
 typedef struct {
     uint64_t (*now)(void);
     uint64_t pixels, outline_start, outline_end, mask_start, mask_end, paint_start, paint_end;
     bool shadow;
+    draw2d_image_route_t route;
 } canvas_image_trace_t;
 canvas_status_t canvas_draw_image_traced(canvas_context_t *,const draw2d_surface_t *,bool origin_clean,
     double sx,double sy,double sw,double sh,double dx,double dy,double dw,double dh,canvas_image_trace_t *);

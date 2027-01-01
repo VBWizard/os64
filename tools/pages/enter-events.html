@@ -1,0 +1,182 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Enter: what a person's Enter makes</title>
+<!--
+  T5, judged by eye with a real keyboard and mouse. The steps are on the
+  page, in a person's words, each with its verdict beside it and, small
+  beneath it, what the step checks against Chrome 159's answer. The step
+  to do next is marked. "Start over" clears every verdict.
+-->
+<style>
+html{background:#fff}
+body{margin:0 0 0 60px;font:16px sans-serif;color:#222}
+h1{font-size:22px;margin:16px 0 6px}
+.intro{margin:0 0 12px;max-width:640px}
+#box{background:#eee;padding:10px 14px;width:520px}
+.row{margin:0 0 12px}
+textarea{width:200px;height:40px}
+#steps{margin:14px 0;padding:0;list-style:none;max-width:760px}
+#steps li{margin:0 0 10px;padding:6px 10px;border-left:6px solid transparent}
+#steps li.next{border-left-color:#c80;background:#fff6e0}
+.num{display:inline-block;width:28px;font-weight:bold}
+.do{font-weight:bold}
+.verdict{float:right;margin-left:16px;font-weight:bold}
+.detail{display:block;margin:3px 0 0 28px;font-size:13px;color:#777}
+.saw{display:block;margin:3px 0 0 28px;font-size:13px;color:#b00}
+.pass{color:#060}.fail{color:#b00}.wait{color:#777}
+.now{color:#c80}
+#again{margin:6px 0 0;font:15px sans-serif}
+</style>
+<h1>What a person's Enter makes</h1>
+<p class="intro">Do the steps below in order, with the real keyboard and
+mouse. The step to do next is marked in orange. Each step's verdict
+appears beside it: <b>pass</b>, or <b>FAIL</b> with what was heard
+under it. What is typed in the text field does not matter.</p>
+<div id="box">
+<form id="f" onsubmit="return false">
+<div class="row"><input id="t" name="q" value="typed"> <button id="send">Send</button></div>
+<div class="row"><label><input type="checkbox" id="c" name="c"> the checkbox</label></div>
+<div class="row"><textarea id="ta" name="ta"></textarea></div>
+<div class="row"><input type="button" id="plain" value="Plain"> <a id="ln" href="#here">the link</a></div>
+</form>
+</div>
+<ol id="steps"></ol>
+<button id="again">Start over</button>
+<script>
+var lines = {};
+var order = ['text', 'held', 'check', 'area', 'button', 'space', 'mouse', 'link'];
+// What a person does for each step, and what the step checks (Chrome
+// 159's answer).
+var todo = {
+  text: 'Click in the text field and press Enter once.',
+  held: 'With the text field still focused, hold Enter down for about a second, then let go.',
+  check: 'Press Tab twice (the first lands on Send, the second on the checkbox), then press Enter.',
+  area: 'Click in the empty box under the checkbox and press Enter.',
+  button: 'Press Tab once (it lands on Plain), then press Enter.',
+  space: 'With Plain still focused, press Space.',
+  mouse: 'Click Plain with the mouse.',
+  link: 'Press Enter (the page has moved the focus to the link).'
+};
+var checks = {
+  text: 'checks: keydown, keypress 13, beforeinput insertLineBreak, Send\'s positionless click, submit by Send, then keyup',
+  held: 'checks: every repeat marked and a whole Enter, one submit each',
+  check: 'checks: Send\'s positionless click and submit, the box not ticked, no beforeinput',
+  area: 'checks: beforeinput insertLineBreak, no click, no submit',
+  button: 'checks: keypress, then Plain\'s own positionless click before keyup, no submit',
+  space: 'checks: Plain\'s click is positionless',
+  mouse: 'checks: the mouse\'s click has its place (detail 1, client not 0)',
+  link: 'checks: the link hears no keypress'
+};
+function draw() {
+  var out = document.getElementById('steps');
+  out.textContent = '';
+  var passed = 0, marked = false;
+  order.forEach(function (k, i) {
+    var li = document.createElement('li');
+    var v = lines[k];
+    var next = v === undefined && !marked;
+    if (next) { marked = true; li.className = 'next'; }
+    var verdict = document.createElement('span');
+    verdict.className = 'verdict ' + (v === undefined ? (next ? 'now' : 'wait') : v === true ? 'pass' : 'fail');
+    verdict.textContent = v === undefined ? (next ? 'do this now' : 'waiting') : v === true ? 'pass' : 'FAIL';
+    li.appendChild(verdict);
+    var num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = (i + 1) + '.';
+    li.appendChild(num);
+    var what = document.createElement('span');
+    what.className = 'do';
+    what.textContent = todo[k];
+    li.appendChild(what);
+    var detail = document.createElement('span');
+    detail.className = 'detail';
+    detail.textContent = checks[k];
+    li.appendChild(detail);
+    if (v !== undefined && v !== true) {
+      var saw = document.createElement('span');
+      saw.className = 'saw';
+      saw.textContent = 'heard: ' + v;
+      li.appendChild(saw);
+    }
+    if (v === true) passed++;
+    out.appendChild(li);
+  });
+  document.title = 'Enter: ' + passed + '/' + order.length;
+}
+// A line keeps its first verdict, except that a FAIL is never overwritten
+// by a later pass: one wrong event is the thing to report.
+function say(k, ok, saw) {
+  if (lines[k] === undefined || (lines[k] === true && !ok)) lines[k] = ok ? true : saw;
+  console.log((ok ? 'pass ' : 'FAIL ') + k + (ok ? '' : ' [' + saw + ']'));
+  draw();
+}
+// What a click says of its place: a positionless one is "keyed".
+function place(e) {
+  var keyed = e.isTrusted && e.detail === 0 && e.pointerId === -1 && e.clientX === 0 && e.clientY === 0 &&
+      e.screenX === 0 && e.screenY === 0 && e.pageX === scrollX && e.pageY === scrollY &&
+      e.offsetX === 0 && e.offsetY === 0;
+  return keyed ? 'keyed' : 'placed d' + e.detail + ' p' + e.pointerId + ' c' + e.clientX + ',' + e.clientY +
+      ' o' + e.offsetX + ',' + e.offsetY;
+}
+// One press of a key, from its first down to its up: what was heard.
+var press = null, spaceAt = null;
+var heard = ['keydown', 'keypress', 'beforeinput', 'click', 'submit', 'keyup'];
+heard.forEach(function (t) {
+  document.addEventListener(t, function (e) {
+    if (e.target.id === 'again') return;
+    if (t === 'keydown' && e.key === 'Enter' && !e.repeat) press = {at: e.target.id, said: []};
+    // Space's click comes after its keyup: the press it answers is the
+    // last Space, until another key goes down.
+    if (t === 'keydown' && !e.repeat) spaceAt = e.key === ' ' ? e.target.id : null;
+    if (t === 'click' && press === null && spaceAt === null && e.target.id === 'plain' && e.detail > 0)
+    {
+      say('mouse', e.clientX !== 0 && place(e) !== 'keyed', place(e));
+      setTimeout(function () { document.getElementById('ln').focus(); }, 0);
+    }
+    if (t === 'click' && spaceAt === 'plain' && e.target.id === 'plain') {
+      say('space', place(e) === 'keyed', place(e));
+      spaceAt = null;
+    }
+    if (press === null) return;
+    var s = t;
+    if (t === 'keydown') s += e.repeat ? ' rep' : '';
+    if (t === 'keypress') s += ' ' + e.charCode + ',' + e.keyCode + ',' + e.which;
+    if (t === 'beforeinput') s += ' ' + e.inputType + (e.cancelable && e instanceof InputEvent ? '' : ' odd');
+    if (t === 'click') s += ' ' + e.target.id + ' ' + place(e);
+    if (t === 'submit') s += ' ' + (e.submitter ? e.submitter.id : 'null');
+    press.said.push(s);
+    if (t === 'keyup' && e.key === 'Enter') { judge(press); press = null; }
+  }, true);
+});
+function judge(p) {
+  var said = p.said.join('|');
+  var one = 'keydown|keypress 13,13,13|beforeinput insertLineBreak|click send keyed|submit send|keyup';
+  if (p.at === 't') {
+    var downs = p.said.filter(function (s) { return s.indexOf('keydown') === 0; }).length;
+    if (downs === 1) say('text', said === one, said);
+    else {
+      var whole = 'keypress 13,13,13|beforeinput insertLineBreak|click send keyed|submit send';
+      var want = ['keydown|' + whole];
+      for (var i = 1; i < downs; i++) want.push('keydown rep|' + whole);
+      say('held', said === want.join('|') + '|keyup', said);
+    }
+  }
+  if (p.at === 'c')
+    say('check', said === 'keydown|keypress 13,13,13|click send keyed|submit send|keyup' &&
+        !document.getElementById('c').checked, said + ' checked ' + document.getElementById('c').checked);
+  if (p.at === 'ta') say('area', said === 'keydown|keypress 13,13,13|beforeinput insertLineBreak|keyup', said);
+  if (p.at === 'plain') say('button', said === 'keydown|keypress 13,13,13|click plain keyed|keyup', said);
+  if (p.at === 'ln') say('link', said.indexOf('keypress') < 0, said);
+}
+// Start over: every verdict cleared and the form as it loaded, so step 1
+// is the step to do.
+document.getElementById('again').addEventListener('click', function () {
+  lines = {};
+  press = null; spaceAt = null;
+  document.getElementById('c').checked = false;
+  document.getElementById('ta').value = '';
+  console.log('start over');
+  draw();
+});
+draw();
+</script>

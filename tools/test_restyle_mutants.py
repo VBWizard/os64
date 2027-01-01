@@ -55,7 +55,7 @@ mutants = [
     ('another-cascade-kept', RESTYLE, '                      : r->generation != garb_cascade_generation(env->cascade) ? "another cascade"',
      '                      : 0 ? "another cascade"'),
     # The verdict.
-    ('geometry-kept', RESTYLE, '    } else if (!f_style_paint_only(&was->style, &is->style)) {', '    } else if (0) {'),
+    ('geometry-kept', RESTYLE, '    } else if (!f_style_paint_only(node, &was->style, &is->style)) {', '    } else if (0) {'),
     # A box that only moves (N4: keep_move, move_box, public_box's relocation).
     ('a-relative-inline-taken-as-a-move', RESTYLE,
      '                    : box->kind == FLOW_BOX_SPAN || box->kind == FLOW_BOX_ATOMIC ? "a relative inline"\n',
@@ -87,7 +87,7 @@ mutants = [
      '    if (0 && marking)\n        marked = keep_changed(tree, &k, &written, &changed, &all);\n'),
     ('the-observers-not-told-of-a-move', YONDER,
      '    if (kept.moved > 0)\n        s_ticks_moved++;\n', ''),
-    ('a-moved-box-s-ink-kept', FLOW, '    ink_reach(box);\n    for (const flow_box_t *b = box;',
+    ('a-moved-box-s-ink-kept', FLOW, '    ink_reach(box, t->zoom);\n    for (const flow_box_t *b = box;',
      '    for (const flow_box_t *b = box;'),
     ('a-move-left-unmarked-in-the-snapshot', FLOW,
      '    if (t->reuse != NULL)\n        reuse_mark(t->reuse, node);\n', ''),
@@ -101,7 +101,7 @@ mutants = [
     # The writes.
     ('the-style-not-written', RESTYLE, '        k.pairs[i].was->style = values[i];', '        (void)values;'),
     ('the-frame-not-filled', RESTYLE, '            transform_fill(f, box->style);', '            (void)0;'),
-    ('the-ink-not-grown', RESTYLE, '        ink_grown(box);', '        (void)0;'),
+    ('the-ink-not-grown', RESTYLE, '        ink_grown(box, tree->zoom);', '        (void)0;'),
     ('not-stamped-drawn', RESTYLE, '        drawn_changed(box, true, stamp);', '        (void)stamp;'),
     ('anonymous-boxes-not-taken-again', RESTYLE,
      '            f_style_anonymous(tree->styles, box->parent->style, box->style->display, (flow_style_t *)box->style);',

@@ -127,7 +127,10 @@ static os64_font_status_t face_info(os64_font_face_t *face, os64_font_face_info_
         .flags = (*face->source == 'M' || *face->source == 'T') ? OS64_FONT_FACE_FIXED_WIDTH : 0,
         .family = "Contract fixture", .style = "Regular",
         .ascent = 768, .descent = 256,
-        .line_height = (*face->source == 'S' || *face->source == 'T') ? (int32_t)face->pixel_height * 64 : 1024};
+        .line_height = (*face->source == 'S' || *face->source == 'T') ? (int32_t)face->pixel_height * 64 : 1024,
+        // A fixed face's one advance; a proportional face's 'e' and 'W'.
+        .avg_advance = (*face->source == 'M' || *face->source == 'T') ? 512 : 320,
+        .max_extent = (*face->source == 'M' || *face->source == 'T') ? 512 : 576};
     return OS64_FONT_OK;
 }
 
@@ -209,7 +212,7 @@ static void glyph_release(os64_font_glyph_t *glyph)
 static const os64_font_backend_t backend = {
     OS64_FONT_BACKEND_REVISION, sizeof(os64_font_backend_t), engine_create,
     engine_destroy, engine_stats, face_open, face_close, face_info, lookup,
-    pair_adjust, render, glyph_view, glyph_release, NULL
+    pair_adjust, render, glyph_view, glyph_release, NULL, NULL, NULL
 };
 
 const os64_font_backend_t *os64_fake_font_backend(void) { return &backend; }

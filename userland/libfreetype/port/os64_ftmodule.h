@@ -12,9 +12,10 @@
  * opens and every glyph comes back empty.
  *
  * `pshinter` is also the answer to "what hints an OpenType/CFF face here?".
- * The autofitter hints TrueType — which has no other hinter in this
- * configuration — while CFF keeps its own, native one. Two hinters, split by
- * format; port/os64_ftoption.h says why, under the bytecode interpreter.
+ * A TrueType face is hinted by its own instructions, or by the autofitter
+ * when it carries none, while CFF keeps its own, native hinter;
+ * port/os64_ftoption.h says how the choice is made, under the bytecode
+ * interpreter.
  *
  * Every module here has its sources in `upstream/src/<name>/`, and
  * `sources.mk` compiles exactly those. A module added to one list and not

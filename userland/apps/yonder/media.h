@@ -26,8 +26,11 @@
 extern const os64_dom_audio_decode_t yonder_audio_decode_ops;
 void yonder_audio_decode_init(int64_t window, uint32_t bit);
 void yonder_audio_decode_shutdown(void);
-extern const os64_dom_audio_live_t yonder_audio_live_ops;
-void yonder_audio_source_duration(void *source, double input_frames);
+#include "slow_task.h"
+void yonder_audio_graph_trace(yonder_audio_trace_t trace);
+void yonder_audio_graph_selected(void *handle, int status);
+extern const os64_dom_audio_graph_t yonder_audio_graph_ops;
+void yonder_audio_graph_init(void (*notify)(void));
 struct os64_media_output *yonder_media_shared_output(void);
 #include "os64/media_player.h"
 #include "way/cache.h"
@@ -52,8 +55,11 @@ typedef struct {
 } yonder_media_env_t;
 
 // The resource: its absolute address (http, https, data:, blob: or file:),
-// the page that asks (its address, which is its origin and the Referer,
-// and its serial, which names an opaque origin), and the element's
+// the document that asks (the origin its requests ask as, an opaque one
+// when its sandbox refuses it an origin; whether mixed content is
+// prohibited to them whatever that origin says, way_request_t's
+// `prohibits_mixed`; the address its Referer is made from, NULL for none,
+// and the document's referrer policy; and its serial), and the element's
 // crossorigin; the browser's agent and preset lines as they are chosen
 // when it opens (Settings can change them), borrowed for the session's
 // life as a script's request borrows them; and a blob: address's entry,
@@ -65,9 +71,15 @@ typedef struct {
 // element's kind and the address. `fed`: the session plays a fed media
 // (os64/media_fed.h, a page's MediaSource) that it makes and holds the
 // page's hold of, so there is nothing to fetch and `url` is never opened.
+// `tap`: what hears its requests for the record's messages (net_record.h),
+// borrowed for the call: the session takes one of its own like it, and each
+// request it makes another. NULL for nothing.
 typedef struct {
     const char *url;
-    const char *page_url;
+    way_origin_t origin;
+    bool prohibits_mixed;
+    const char *referrer;
+    way_policy_t policy;
     uint64_t page;
     os64_dom_media_cors_t cors;
     const char *agent;
@@ -77,6 +89,7 @@ typedef struct {
     const char *element;
     const char *named;
     bool fed;
+    struct yonder_net_tap *tap;
 } yonder_media_request_t;
 
 // Once, before the first open; and once as yonder leaves, after the pages

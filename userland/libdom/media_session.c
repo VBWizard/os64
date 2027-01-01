@@ -93,7 +93,7 @@ static int freeze(JSContext *ctx, JSValueConst object, const char *const *names,
 static JSValue string_member(JSContext *ctx, JSValueConst dict, const char *name, const char *fallback, bool required,
                              const char *what)
 {
-    JSValue v = JS_IsUndefined(dict) ? JS_UNDEFINED : JS_GetPropertyStr(ctx, dict, name);
+    JSValue v = JS_IsUndefined(dict) ? JS_UNDEFINED : d_dictionary_get(ctx, dict, name);
     if (JS_IsException(v)) return v;
     if (JS_IsUndefined(v)) {
         if (required) return JS_ThrowTypeError(ctx, "%s needs its %s", what, name);
@@ -220,7 +220,7 @@ static JSValue metadata_constructor(JSContext *ctx, JSValueConst new_target, int
      * title; then the constructor's steps resolve the artwork. */
     JSValue album = string_member(ctx, init, "album", "", false, "MediaMetadata");
     JSValue artist = JS_IsException(album) ? JS_EXCEPTION : string_member(ctx, init, "artist", "", false, "MediaMetadata");
-    JSValue art_given = JS_IsException(artist) || JS_IsUndefined(init) ? JS_UNDEFINED : JS_GetPropertyStr(ctx, init, "artwork");
+    JSValue art_given = JS_IsException(artist) || JS_IsUndefined(init) ? JS_UNDEFINED : d_dictionary_get(ctx, init, "artwork");
     JSValue raw = JS_IsException(artist) || JS_IsException(art_given) ? JS_EXCEPTION
                 : JS_IsUndefined(art_given) ? JS_NewArray(ctx) : images_read(dom, ctx, art_given);
     JS_FreeValue(ctx, art_given);
@@ -299,7 +299,7 @@ static int action_index(const char *text)
  * infinities, as a WebIDL double does. */
 static int position_member(JSContext *ctx, JSValueConst dict, const char *name, bool restricted, double *out)
 {
-    JSValue v = JS_GetPropertyStr(ctx, dict, name);
+    JSValue v = d_dictionary_get(ctx, dict, name);
     if (JS_IsException(v)) return -1;
     if (JS_IsUndefined(v)) return 0;
     int done = JS_ToFloat64(ctx, out, v);
@@ -317,17 +317,17 @@ static JSValue session_member(JSContext *ctx, JSValueConst self, int argc, JSVal
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
-    struct DMediaSession *ms = dom->media_session;
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
     if (magic == S_NAVIGATOR) {
-        if (!JS_IsObject(self) || JS_VALUE_GET_PTR(self) != JS_VALUE_GET_PTR(dom->navigator->value))
-            return JS_ThrowTypeError(ctx, "Expected a Navigator");
-        return JS_DupValue(ctx, ms->object->value);
+        /* The session of the window whose navigator it is called on. */
+        dom = d_receiver_binding(dom, ctx, self, D_RECEIVER_NAVIGATOR);
+        if (dom == NULL) return JS_EXCEPTION;
+        return JS_DupValue(ctx, dom->media_session->object->value);
     }
     /* The receiver's session, which a method borrowed from another
      * window's prototype must act on, not its own binding's. */
-    ms = JS_GetOpaque(self, os64_js_class_id(&session_slot));
+    struct DMediaSession *ms = JS_GetOpaque(self, os64_js_class_id(&session_slot));
     if (ms == NULL) return JS_ThrowTypeError(ctx, "Expected a MediaSession");
     dom = ms->dom;
     switch (magic) {
@@ -364,7 +364,10 @@ static JSValue session_member(JSContext *ctx, JSValueConst self, int argc, JSVal
         uint32_t script = 0;
         if (!clear) {
             if (!d_scheduled_capture(dom, ctx, argv[1], &callback)) return JS_EXCEPTION;
-            if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback) ||
+            /* A handler that can never run (d_capture_retired), or one a
+             * retired window's session is given, is kept, as Chrome keeps
+             * it, and its call refused (d_scheduled_call). */
+            if (d_owner_look(dom, ctx).is == D_OWNER_THROWN ||
                 (script = d_callback_record(dom, ctx, argv[1], &owner)) == D_SCRIPT_FAILED) {
                 d_scheduled_clear(dom, &callback);
                 return JS_EXCEPTION;
@@ -445,10 +448,10 @@ int d_media_session_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global
         return -1;
     if (d_accessor(dom, ctx, session_prototype, "metadata", session_member, S_METADATA, true) < 0 ||
         d_accessor(dom, ctx, session_prototype, "playbackState", session_member, S_PLAYBACK, true) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setActionHandler", session_member, 2, S_SET_ACTION) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setPositionState", session_member, 0, S_SET_POSITION) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setMicrophoneActive", session_member, 1, S_MICROPHONE) < 0 ||
-        d_method_named(dom, ctx, session_prototype, "setCameraActive", session_member, 1, S_CAMERA) < 0)
+        d_method(dom, ctx, session_prototype, "setActionHandler", session_member, 2, S_SET_ACTION) < 0 ||
+        d_method(dom, ctx, session_prototype, "setPositionState", session_member, 0, S_SET_POSITION) < 0 ||
+        d_method(dom, ctx, session_prototype, "setMicrophoneActive", session_member, 1, S_MICROPHONE) < 0 ||
+        d_method(dom, ctx, session_prototype, "setCameraActive", session_member, 1, S_CAMERA) < 0)
         return -1;
     JSValue session = JS_NewObjectClass(ctx, (int)session_id);
     ms->object = d_retain(dom, ctx, session);

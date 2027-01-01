@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>frames-abort's twice-navigated document</title>
+<!-- frames-abort.html's right frame. While its parse waits for a slow
+     script it asks for a slow document, then, before that answers, for a
+     204: the first ask aborted this document and the second finds it
+     aborted, so it hears one readystatechange and stays. -->
+<script>
+window.L = [];
+window.ran = {};
+document.addEventListener('readystatechange', function () { L.push('rs:' + document.readyState); });
+addEventListener('DOMContentLoaded', function () { L.push('dcl'); });
+addEventListener('load', function () { L.push('load'); });
+setTimeout(function () {
+    location.href = 'frames-abort-inside.html?delay=1500';
+    setTimeout(function () { location.href = 'frames-abort.html?status=204'; }, 200);
+}, 300);
+</script>
+<p style="font:15px sans-serif">the second navigation</p>
+<script src="frames-abort-slow.js?delay=4000"></script>
+<p>after the cut: this line should not be shown</p>

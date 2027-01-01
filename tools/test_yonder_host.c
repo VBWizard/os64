@@ -183,10 +183,11 @@ static struct {
 } s_fonts[64];
 static int s_nfonts;
 
-static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *families, bool bold,
+static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *families, flow_font_request_t request,
                                      bool italic, uint32_t px, os64_text_font_t *const **list,
                                      size_t *count, os64_font_face_info_t *primary)
 {
+    bool bold = request.weight >= 600 * 65536;
     (void)ctx;
     (void)bold;
     (void)italic;
@@ -213,6 +214,9 @@ static os64_font_status_t test_fonts(void *ctx, const flow_family_list_t *famili
     primary->ascent = (int32_t)px * 48;
     primary->descent = (int32_t)px * 16;
     primary->line_height = (int32_t)px * 80;
+    // The test face's own widths (test_libflow_fonts.c).
+    primary->avg_advance = (int32_t)px * 32;
+    primary->max_extent = (int32_t)px * (kind == 'M' ? 32 : 48);
     return OS64_FONT_OK;
 }
 
@@ -382,11 +386,15 @@ static void rec_stand_in(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64
         ink & 0xffffffu, paper & 0xffffffu);
 }
 
-static void rec_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip)
+static void rec_control(void *ctx, const flow_box_t *b, os64_gui_rect_t c, os64_gui_rect_t clip,
+                        const yonder_field_ink_t *ink)
 {
     (void)clip;
     Rec *rec = ctx;
-    out(&rec->out, "control %d %d %d %d %d\n", b->control, c.x, c.y, c.w, c.h);
+    out(&rec->out, "control %d %d %d %d %d", b->control, c.x, c.y, c.w, c.h);
+    if (ink != NULL)
+        out(&rec->out, " ink %08x placeholder %08x", ink->text, ink->placeholder);
+    out(&rec->out, "\n");
 }
 
 // A box has a picture behind it when libpage lists one for its element or
@@ -694,7 +702,7 @@ static yonder_verbs_t verbs_of(Rec *rec)
                             rec_through_close, rec_clip_open, rec_clip_fill, rec_clip_close,
                             s_canvas_verb ? rec_canvas : NULL,
                             rec_layer_open, rec_layer_close, rec_backdrop_filter,
-                            rec_layer_take, NULL};
+                            rec_layer_take, NULL, 0};
 }
 
 // The oracle's caches: the suite's, which every page painted before fills,
@@ -794,6 +802,9 @@ static bool s_paint_scrolls;
 static flow_point_t s_paint_scroll;
 // The page a paint_of lays out is laid out as scripting-enabled, when set.
 static bool s_paint_scripting;
+// The page a paint_of cascades is read with the Modern Web switch off,
+// when set.
+static bool s_paint_modern_off;
 
 static char *paint_of(const char *html, size_t len, int32_t width, os64_gui_rect_t view,
                       bool *escaped, bool css)
@@ -812,7 +823,8 @@ static char *paint_of(const char *html, size_t len, int32_t width, os64_gui_rect
         n++;
     }
     garb_cascade_t *c = css ? garb_cascade(in, n, doc, (garb_env_t){.width = width, .height = view.h,
-                                                               .dark = s_dark_paint != NULL})
+                                                               .dark = s_dark_paint != NULL,
+                                                               .modern_off = s_paint_modern_off})
                             : NULL;
     flow_env_t env = kEnv;
     env.cascade = c;
@@ -1546,6 +1558,16 @@ static void dark_cases(void)
            strstr(got, " #ffff00\n") == NULL && strstr(got, " #00ff00\n") == NULL &&
            painted_in(got, "warning", "#e4e4e4") && painted_in(got, "confirmed", "#e4e4e4"), got);
     free(got);
+    // A text field's paper is the painter's, so the inks written on it are
+    // too: its white goes dark, its black value goes light as the page's
+    // text does, and its placeholder's #757575, a mid colour, is kept, as
+    // a page's text in it would be.
+    const char *field = "<!doctype html><style>body{margin:0}</style><input placeholder=p>";
+    got = paint_of(field, strlen(field), 300, view, NULL, true);
+    expect("dark: a field's paper goes dark, and the inks it is handed are the page's text's",
+           got != NULL && strstr(got, " #101010\n") != NULL &&
+               strstr(got, "control 0 4 3 143 17 ink 00e4e4e4 placeholder 00757575\n") != NULL, got);
+    free(got);
     const char *scheme = "<!doctype html><style>body{margin:0;background:#ffffff;color:#000000}"
                          "@media (prefers-color-scheme: dark){body{background:#0a0a0a;color:#c0c0c0}}"
                          "</style><p>styled</p>";
@@ -1662,6 +1684,55 @@ static void scale_reference_cases(void)
     pixels[2] = 0xff000100; pixels[3] = 0xff000000;
     expect("scale: opaque taps round once after mixing both rows",
            yonder_scale_part(&sample, 1, center, 3, 3, &source) && sample == 0xff000140, "");
+}
+
+// Smoothed canvas presentation, including repeated source rows across a
+// colour change, a partially transparent row against a changing backdrop,
+// and a last pixel with no readable padding. Use the scalar four-tap
+// reference, independent of the two-row reuse and the vector arithmetic.
+static void canvas_enlargement_cases(void)
+{
+    static const struct { int sw, sh, w, h, cut; } cases[] = {
+        {800,600,1606,1204,0}, {800,600,1600,1200,11},
+        {1,1,259,17,0}, {1,8,7,31,0}, {7,1,517,9,5},
+        {13,9,25,19,0}, {13,9,26,25,3}, {9,8,16,19,0},
+        {128,17,256,39,0}, {129,17,257,39,0}, {130,17,258,39,0}, {131,17,259,39,0},
+        {271,5,39,17,4}, {257,7,258,8,0}, {2,2,4,3,0}, {5,3,5,769,0}
+    };
+    uint32_t state = 9467;
+    for (size_t c = 0; c < sizeof(cases)/sizeof(*cases); ++c) {
+        int sw = cases[c].sw, sh = cases[c].sh, w = cases[c].w, h = cases[c].h;
+        int stride = sw + 3, pitch = w + 7, cut = cases[c].cut;
+        size_t count = (size_t)(sh - 1)*stride + sw, size = (size_t)pitch*(h+2);
+        uint32_t *src = malloc(count*4), *got = malloc(size*4), *want = malloc(size*4);
+        if (!src || !got || !want) abort();
+        draw2d_surface_t surface = {src, sw, sh, stride*4, count*4, DRAW2D_ARGB8_PREMULTIPLIED};
+        os64_gui_rect_t box = {1-cut,1-cut,w,h}, clip = {1,1,w-cut,h-cut};
+        for (unsigned mode = 0; mode < 4; ++mode) {
+            for (int y = 0; y < sh; ++y) {
+                for (int x = 0; x < sw; ++x) {
+                    uint32_t p = 0xff000000u | (scale_random(&state) & 0xffffff);
+                    if (mode == 1) p = scale_pixel(&state, true);
+                    if (mode >= 2) {
+                        p = 0xff000000u | ((x*0x807f01u + (y/4)*0xffc183u) & 0xffffff);
+                        if (x == sw-1 && y == 2) p ^= 1;
+                        if (mode == 3 && x == sw/2) p = 0x80400071;
+                        if (mode == 3 && x == sw-1) p = 0x00000000;
+                    }
+                    src[y*stride+x] = p;
+                }
+            }
+            for (size_t i = 0; i < size; ++i)
+                got[i] = want[i] = 0xff000000u | (scale_random(&state) & 0xffffff);
+            bool ok = yonder_draw_surface(got,pitch,clip,box,true,&surface) &&
+                      ref_draw_surface(want,pitch,clip,box,true,&surface) &&
+                      memcmp(got,want,size*4) == 0;
+            char name[128];
+            snprintf(name,sizeof(name),"scale: canvas %dx%d to %dx%d, cut %d, mode %u",sw,sh,w,h,cut,mode);
+            expect(name,ok,NULL);
+        }
+        free(src); free(got); free(want);
+    }
 }
 
 // KEPT CANVAS PICTURES (canvas_keep.h): a canvas drawn through the keep
@@ -1889,6 +1960,7 @@ static void canvas_keep_cases(void)
 static void scale_cases(void)
 {
     scale_reference_cases();
+    canvas_enlargement_cases();
     canvas_keep_cases();
     uint32_t premul[] = {0x80800000, 0, 0xdeadbeef, 0xff00ff00, 0xff0000ff};
     draw2d_surface_t surface = {premul, 2, 2, 12, sizeof(premul), DRAW2D_ARGB8_PREMULTIPLIED};
@@ -2159,8 +2231,10 @@ static void background_size_cases(void)
         edged.border_width[k] = 2 * 64;
         edged.padding[k] = (flow_length_t){FLOW_LENGTH_PX, 3 * 64, 0};
     }
+    // A span's piece has no content box of its own, and takes the style's.
     flow_box_t box;
     memset(&box, 0, sizeof(box));
+    box.kind = FLOW_BOX_SPAN;
     box.style = &edged;
     os64_gui_rect_t pad = yonder_box_edge(&box, area, FLOW_EDGE_PADDING);
     os64_gui_rect_t content = yonder_box_edge(&box, area, FLOW_EDGE_CONTENT);
@@ -2171,6 +2245,18 @@ static void background_size_cases(void)
            content.x == 15 && content.y == 25 && content.w == 90 && content.h == 70, NULL);
     expect("edge: the border box is the box",
            border.x == 10 && border.y == 20 && border.w == 100 && border.h == 80, NULL);
+    // Any other box's content edge is where layout put it, whatever its
+    // style says (a percentage padding resolved, here 8 and 6 a side), as
+    // insets of its own border box applied to the rect asked about.
+    box.kind = FLOW_BOX_BLOCK;
+    box.rect = (os64_gui_rect_t){500, 600, 100, 80};
+    box.content = (os64_gui_rect_t){510, 608, 80, 64};
+    content = yonder_box_edge(&box, area, FLOW_EDGE_CONTENT);
+    pad = yonder_box_edge(&box, area, FLOW_EDGE_PADDING);
+    expect("edge: a placed box's content box is layout's",
+           content.x == 20 && content.y == 28 && content.w == 80 && content.h == 64, NULL);
+    expect("edge: a placed box's padding box is still inside the borders",
+           pad.x == 12 && pad.y == 22 && pad.w == 96 && pad.h == 76, NULL);
 }
 
 // ── A download's name (download.h) ───────────────────────────────────────
@@ -2624,9 +2710,11 @@ static const char *reload_block(const yonder_agent_preset_t *p, way_initiator_t 
 // EACH PRESET BYTE FOR BYTE AGAINST WHAT THAT BROWSER SENT: the W1
 // capture files, raw request bytes Chris's Chrome and Firefox 158 on
 // Windows sent a local listener (WIRE.md § 1 as built names them), with
-// Chrome's string and client hints as Chrome 157 sent them a month later
+// Chrome's client hint lines as Chrome 157 sent them a month later
 // (HTTP2.md § 4 H2.5, capture C1): the lines and their order did not
-// change between the two. Chrome:
+// change between the two. Chrome's string and its brand list are Chrome
+// 158's (CHROME_LIKE.md's reference capture: its userAgent, and its
+// userAgentData's brands, which are sec-ch-ua's). Chrome:
 // capture-01-chrome-win-get-root (a typed navigation),
 // capture-25-chrome-win-get-clicked (a link clicked),
 // capture-26-chrome-win-get-clicked (the browser's Reload of it),
@@ -2648,9 +2736,9 @@ static void agent_identity_cases(void)
         return;
     expect_text("identity: Chrome's agent, captured",
                 chrome->agent, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                               "Chrome/157.0.0.0 Safari/537.36");
+                               "Chrome/158.0.0.0 Safari/537.36");
     expect_text("identity: Chrome's client hints, captured", chrome->identity.hints,
-                "sec-ch-ua: \"Not-A.Brand\";v=\"99\", \"Google Chrome\";v=\"157\", \"Chromium\";v=\"157\"\r\n"
+                "sec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\n"
                 "sec-ch-ua-mobile: ?0\r\n"
                 "sec-ch-ua-platform: \"Windows\"\r\n");
     expect_text("identity: Chrome's language, captured", chrome->identity.language, "en-US,en;q=0.9");
@@ -2667,6 +2755,8 @@ static void agent_identity_cases(void)
     static const char *const firefox_rows[WAY_DESTS] = {
         [WAY_DEST_DOCUMENT] = "u=0, i", [WAY_DEST_STYLE] = "u=2", [WAY_DEST_SCRIPT] = "u=2",
         [WAY_DEST_IMAGE] = "u=5, i", [WAY_DEST_EMPTY] = "u=4", [WAY_DEST_IFRAME] = "u=1, i",
+        // Firefox 161's, off a server's log for a page of ours.
+        [WAY_DEST_BEACON] = "u=6", [WAY_DEST_AUDIO] = "u=4", [WAY_DEST_VIDEO] = "u=4",
     };
     for (int d = 0; d < WAY_DESTS; d++) {
         const char *got = firefox->identity.priority[d], *want = firefox_rows[d];
@@ -2689,6 +2779,22 @@ static void agent_identity_cases(void)
            chrome->identity.h2_weight[WAY_DEST_IFRAME] == 220 &&
                strcmp(chrome->identity.h2_priority[WAY_DEST_IFRAME], "u=1, i") == 0 &&
                firefox->identity.h2_weight[WAY_DEST_IFRAME] == 22, NULL);
+    expect_text("identity: Chrome's line for a beacon over HTTP/2, captured",
+                chrome->identity.h2_priority[WAY_DEST_BEACON], "u=4, i");
+    expect("identity: and the weight that goes with it", chrome->identity.h2_weight[WAY_DEST_BEACON] == 110, NULL);
+    // A media element's request, off a server's log for pages of ours: one
+    // line and one Accept for a sound and a picture in Chrome, two Accepts
+    // in Firefox, here without the types yonder cannot read.
+    for (int d = WAY_DEST_AUDIO; d <= WAY_DEST_VIDEO; d++) {
+        expect_text("identity: Chrome's line for a media element over HTTP/2, captured",
+                    chrome->identity.h2_priority[d], "i");
+        expect("identity: and its weight", chrome->identity.h2_weight[d] == 147, NULL);
+        expect_text("identity: Chrome's Accept for a media element, captured", chrome->identity.accept[d], "*/*");
+    }
+    expect_text("identity: Firefox's Accept for an <audio>, captured", firefox->identity.accept[WAY_DEST_AUDIO],
+                "audio/wav,audio/*;q=0.9,video/*;q=0.6,*/*;q=0.5");
+    expect_text("identity: Firefox's Accept for a <video>, captured", firefox->identity.accept[WAY_DEST_VIDEO],
+                "video/*;q=0.9,audio/*;q=0.6,*/*;q=0.5");
     expect("identity: Safari sends no client hints", safari->identity.hints == NULL, NULL);
     expect_text("identity: Safari's language, cited", safari->identity.language, "en-US,en;q=0.9");
     const yonder_agent_preset_t *own = yonder_agent_preset(0);
@@ -2704,6 +2810,18 @@ static void agent_identity_cases(void)
                p->name);
     }
     expect("identity: only Firefox sends a Priority (Chrome sends none over HTTP/1.1)", no_priority, NULL);
+    // What a preset's elements say of their page's origin beyond the
+    // standard: Chrome's alone, as captured.
+    for (size_t i = 0; i < yonder_agent_npresets(); i++) {
+        const yonder_agent_preset_t *p = yonder_agent_preset(i);
+        expect("identity: only Chrome's elements name their origin past the standard, and its posters",
+               way_identity_element_origin(&p->identity) == (p == chrome) &&
+                   way_identity_poster_cors(&p->identity) == (p == chrome) &&
+                   way_identity_post_origin(&p->identity) == (p == chrome), p->name);
+        expect("identity: only Chrome's documents ask their policy for unload",
+               way_identity_unload_asks(&p->identity) == (p == chrome), p->name);
+    }
+    expect("identity: no identity asks for unload", !way_identity_unload_asks(NULL), NULL);
     expect("identity: yonder's own and Safari send no hints",
            own->identity.hints == NULL && safari->identity.hints == NULL, NULL);
     expect("identity: Netscape and Lynx claim nothing beyond their strings", costumes, NULL);
@@ -2714,9 +2832,25 @@ static void agent_identity_cases(void)
     expect("identity: a saved Chrome 156 preset is Chrome's preset now",
            yonder_agent_current("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                                 "Chrome/156.0.0.0 Safari/537.36") == chrome->agent, NULL);
+    expect("identity: a saved Chrome 157 preset is Chrome's preset now",
+           yonder_agent_current("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                                "Chrome/157.0.0.0 Safari/537.36") == chrome->agent, NULL);
     expect("identity: a saved Firefox 156 preset is Firefox's preset now",
            yonder_agent_current("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0") ==
                firefox->agent, NULL);
+    // Each preset is its name too, in the file and in the Settings window.
+    for (size_t i = 0; i < yonder_agent_npresets(); i++) {
+        const yonder_agent_preset_t *p = yonder_agent_preset(i);
+        expect("identity: a preset's name is that preset",
+               yonder_agent_named(p->name) == p->agent && yonder_agent_current(p->name) == p->agent &&
+                   yonder_agent_identity(yonder_agent_current(p->name)) == &p->identity, p->name);
+    }
+    static const char *const kNearly[] = {"chrome on windows", "Chrome on Windows 11", "Chrome", "Lynx ", " Lynx", ""};
+    for (size_t i = 0; i < sizeof(kNearly) / sizeof(kNearly[0]); i++)
+        expect("identity: a name spelled any other way is an agent typed out",
+               yonder_agent_named(kNearly[i]) == kNearly[i] && yonder_agent_current(kNearly[i]) == kNearly[i] &&
+                   yonder_agent_identity(kNearly[i]) == NULL, kNearly[i]);
+    expect("identity: no text names no preset", yonder_agent_named(NULL) == NULL, NULL);
     const char *typed = "Mozilla/3.0 (compatible)";
     expect("identity: anything else comes back as it is",
            yonder_agent_current(typed) == typed && yonder_agent_current(chrome->agent) == chrome->agent &&
@@ -2731,7 +2865,7 @@ static void agent_identity_cases(void)
     expect_text("identity: Chrome, the browser's Reload of a clicked link",
                 reload_block(chrome, WAY_BY_PERSON, "https://a.test/", "https://a.test/clicked"),
                 "Cache-Control: max-age=0\r\n"
-                "sec-ch-ua: \"Not-A.Brand\";v=\"99\", \"Google Chrome\";v=\"157\", \"Chromium\";v=\"157\"\r\n"
+                "sec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\n"
                 "sec-ch-ua-mobile: ?0\r\n"
                 "sec-ch-ua-platform: \"Windows\"\r\n"
                 "Upgrade-Insecure-Requests: 1\r\n"
@@ -2751,7 +2885,7 @@ static void agent_identity_cases(void)
                 "Priority: u=0, i\r\n");
     expect_text("identity: Chrome, an address given",
                 navigation_block(chrome, WAY_BY_BROWSER, NULL, "https://a.test/"),
-                "sec-ch-ua: \"Not-A.Brand\";v=\"99\", \"Google Chrome\";v=\"157\", \"Chromium\";v=\"157\"\r\n"
+                "sec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\n"
                 "sec-ch-ua-mobile: ?0\r\n"
                 "sec-ch-ua-platform: \"Windows\"\r\n"
                 "Upgrade-Insecure-Requests: 1\r\n"
@@ -2762,7 +2896,7 @@ static void agent_identity_cases(void)
                 "Accept-Language: en-US,en;q=0.9\r\n");
     expect_text("identity: Chrome, a link clicked",
                 navigation_block(chrome, WAY_BY_PERSON, "https://a.test/", "https://a.test/clicked"),
-                "sec-ch-ua: \"Not-A.Brand\";v=\"99\", \"Google Chrome\";v=\"157\", \"Chromium\";v=\"157\"\r\n"
+                "sec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\n"
                 "sec-ch-ua-mobile: ?0\r\n"
                 "sec-ch-ua-platform: \"Windows\"\r\n"
                 "Upgrade-Insecure-Requests: 1\r\n"
@@ -2800,8 +2934,9 @@ static void agent_identity_cases(void)
     snprintf(detail, sizeof(detail), "the longest is %zu bytes", longest);
     expect("identity: the longest block leaves 150 bytes of WAY_IDENTITY_MAX spare",
            longest + 1 + 150 <= WAY_IDENTITY_MAX, detail);
-    expect("identity: the Cookie and Referer lines keep their room beside it",
-           OS64_FETCH_HOP_FIELDS_MAX - WAY_IDENTITY_MAX >= WAY_COOKIE_LINE_MAX + WAY_REFERER_LINE_MAX, NULL);
+    expect("identity: the Origin, Cookie and Referer lines keep their room beside it",
+           OS64_FETCH_HOP_FIELDS_MAX - WAY_IDENTITY_MAX >=
+               WAY_ORIGIN_LINE_MAX + WAY_COOKIE_LINE_MAX + WAY_REFERER_LINE_MAX, NULL);
 }
 
 // One request as yonder writes it under preset `p`: the preset's lines for
@@ -2825,11 +2960,17 @@ static const char *wire_request(const yonder_agent_preset_t *p, const way_metada
     if (http_url_parse(url, &u) != HTTP_URL_OK)
         return "<bad url>";
     const char *preset = way_identity_accept(id, m->preflight ? WAY_DEST_EMPTY : m->dest);
+    // A form's POST is the writer's own method, its body's length and type
+    // with it; any other goes by name.
+    bool form = m->posted && strcmp(method, "POST") == 0;
     http_request_extras_t x = {
         .user_agent = p->agent,
         .accept = accept != NULL ? accept : preset,
         .extra_headers = lines,
-        .method_name = method,
+        .method = form ? HTTP_METHOD_POST : HTTP_METHOD_GET,
+        .body_len = form ? 3 : 0,
+        .content_type = form ? "application/x-www-form-urlencoded" : NULL,
+        .method_name = form ? NULL : method,
         .body_present = strcmp(method, "PUT") == 0,
         .keep_alive = way_identity_keep_alive(id),
         .order = way_identity_order(id, m),
@@ -2883,14 +3024,14 @@ static void wire_request_cases(void)
     char extra[512];
 
 #define CHROME_HINTS_NAV                                                                       \
-    "sec-ch-ua: \"Not-A.Brand\";v=\"99\", \"Google Chrome\";v=\"157\", \"Chromium\";v=\"157\"\r\n" \
+    "sec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\n" \
     "sec-ch-ua-mobile: ?0\r\nsec-ch-ua-platform: \"Windows\"\r\n"
 #define CHROME_UA "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " \
-                  "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36\r\n"
+                  "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\r\n"
 #define CHROME_NAV_ACCEPT "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n"
 #define CHROME_SUB_HEAD(path, host) "GET " path " HTTP/1.1\r\nHost: " host "\r\nConnection: keep-alive\r\n" \
     "sec-ch-ua-platform: \"Windows\"\r\n" CHROME_UA \
-    "sec-ch-ua: \"Not-A.Brand\";v=\"99\", \"Google Chrome\";v=\"157\", \"Chromium\";v=\"157\"\r\n" \
+    "sec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\n" \
     "sec-ch-ua-mobile: ?0\r\n"
 #define CHROME_TAIL "Referer: http://localhost:8765/\r\nAccept-Encoding: gzip, identity\r\n" \
                     "Accept-Language: en-US,en;q=0.9\r\n\r\n"
@@ -2917,6 +3058,27 @@ static void wire_request_cases(void)
                 "Upgrade-Insecure-Requests: 1\r\n" CHROME_UA CHROME_NAV_ACCEPT
                 "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-User: ?1\r\n"
                 "Sec-Fetch-Dest: document\r\n" CHROME_TAIL);
+    // The kit's frames-f3/named origin_c1 (Chrome 159): a form its page's
+    // script sent, and the lines of the GET a 303 makes of it, in the first
+    // hop's order (Chrome's client hints move on a later hop, WIRE.md § 1).
+    way_metadata_t posted;
+    way_metadata_navigation(&posted, WAY_BY_PAGE, &from);
+    way_metadata_hop(&posted, &from);
+    posted.posted = true;
+    snprintf(extra, sizeof(extra), "%s%s", origin, ref);
+    expect_text("wire: Chrome, a form's POST",
+                wire_request(chrome, &posted, "POST", "https://localhost:8765/s", NULL, extra),
+                "POST /s HTTP/1.1\r\nHost: localhost:8765\r\nConnection: keep-alive\r\nContent-Length: 3\r\n"
+                "Cache-Control: max-age=0\r\n" CHROME_HINTS_NAV
+                "Upgrade-Insecure-Requests: 1\r\nContent-Type: application/x-www-form-urlencoded\r\n" CHROME_UA
+                "Origin: http://localhost:8765\r\n" CHROME_NAV_ACCEPT
+                "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n" CHROME_TAIL);
+    expect_text("wire: Chrome, the GET a redirect makes of it",
+                wire_request(chrome, &posted, "GET", "https://localhost:8765/s", NULL, ref),
+                "GET /s HTTP/1.1\r\nHost: localhost:8765\r\nConnection: keep-alive\r\n"
+                "Cache-Control: max-age=0\r\n" CHROME_HINTS_NAV
+                "Upgrade-Insecure-Requests: 1\r\n" CHROME_UA CHROME_NAV_ACCEPT
+                "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n" CHROME_TAIL);
     // capture-02, -03, -04: the sheet, the script, the picture.
     expect_text("wire: Chrome, a sheet",
                 wire_request(chrome, &style, "GET", "https://localhost:8765/style.css", NULL, ref),
@@ -2942,6 +3104,43 @@ static void wire_request_cases(void)
                 CHROME_SUB_HEAD("/fetch-cross", "127.0.0.1:8765") "Accept: */*\r\n"
                 "Origin: http://localhost:8765\r\n"
                 "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\n" CHROME_TAIL);
+    // The same two asked by a worker's script, and its importScripts: the
+    // hints gone and every other line in its place (Chrome 159, the
+    // frames-f3 kit's workerscope/reports/chrome4-requests.txt).
+    way_metadata_t from_worker = same;
+    from_worker.from_worker = true;
+    expect_text("wire: Chrome, a worker's same-origin fetch",
+                wire_request(chrome, &from_worker, "GET", "https://localhost:8765/fetch-same", NULL, ref),
+                "GET /fetch-same HTTP/1.1\r\nHost: localhost:8765\r\nConnection: keep-alive\r\n" CHROME_UA
+                "Accept: */*\r\n"
+                "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\n" CHROME_TAIL);
+    from_worker = script;
+    from_worker.from_worker = true;
+    expect_text("wire: Chrome, a worker's importScripts",
+                wire_request(chrome, &from_worker, "GET", "https://localhost:8765/lib.js", NULL, ref),
+                "GET /lib.js HTTP/1.1\r\nHost: localhost:8765\r\nConnection: keep-alive\r\n" CHROME_UA
+                "Accept: */*\r\n"
+                "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: no-cors\r\nSec-Fetch-Dest: script\r\n" CHROME_TAIL);
+    from_worker = cross;
+    from_worker.from_worker = true;
+    expect_text("wire: Chrome, a worker's cross-site fetch",
+                wire_request(chrome, &from_worker, "GET", "https://127.0.0.1:8765/fetch-cross", NULL, extra),
+                "GET /fetch-cross HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nConnection: keep-alive\r\n" CHROME_UA
+                "Accept: */*\r\nOrigin: http://localhost:8765\r\n"
+                "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\n" CHROME_TAIL);
+    // An agent with no hints says the same whoever asks.
+    for (size_t i = 0; i < yonder_agent_npresets(); i++) {
+        const yonder_agent_preset_t *p = yonder_agent_preset(i);
+        const way_identity_t *id = yonder_agent_identity(p->agent);
+        if (id != NULL && id->hints != NULL)
+            continue;
+        char pages[4096];
+        snprintf(pages, sizeof(pages), "%s",
+                 wire_request(p, &cross, "GET", "https://127.0.0.1:8765/fetch-cross", NULL, extra));
+        expect_text("wire: an agent with no hints, a worker's request is the page's",
+                    wire_request(p, &from_worker, "GET", "https://127.0.0.1:8765/fetch-cross", NULL, extra), pages);
+        expect("wire: and it was written", strncmp(pages, "GET ", 4) == 0, p->name);
+    }
     // capture-07: its preflight.
     snprintf(extra, sizeof(extra), "Access-Control-Request-Method: PUT\r\nAccess-Control-Request-Headers: x-w1\r\n%s%s",
              origin, ref);
@@ -2958,7 +3157,7 @@ static void wire_request_cases(void)
                 wire_request(chrome, &put, "PUT", "https://127.0.0.1:8765/fetch-cross-preflight", NULL, extra),
                 "PUT /fetch-cross-preflight HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nConnection: keep-alive\r\n"
                 "Content-Length: 0\r\nsec-ch-ua-platform: \"Windows\"\r\n" CHROME_UA
-                "sec-ch-ua: \"Not-A.Brand\";v=\"99\", \"Google Chrome\";v=\"157\", \"Chromium\";v=\"157\"\r\n"
+                "sec-ch-ua: \"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\"\r\n"
                 "sec-ch-ua-mobile: ?0\r\nAccept: */*\r\nOrigin: http://localhost:8765\r\n"
                 "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\n" CHROME_TAIL);
     snprintf(extra, sizeof(extra), "X-W1: 1\r\n%s%s", ref, origin);
@@ -2984,6 +3183,16 @@ static void wire_request_cases(void)
                 "Connection: keep-alive\r\nReferer: http://localhost:8765/\r\nUpgrade-Insecure-Requests: 1\r\n"
                 "Sec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Site: same-origin\r\n"
                 "Sec-Fetch-User: ?1\r\nPriority: u=0, i\r\n\r\n");
+    // The kit's frames-f3/named origin_f1: a form its page's script sent,
+    // captured over http, whose Fetch Metadata stands where -17's does.
+    snprintf(extra, sizeof(extra), "%s%s", origin, ref);
+    expect_text("wire: Firefox, a form's POST",
+                wire_request(firefox, &posted, "POST", "https://localhost:8765/s", NULL, extra),
+                "POST /s HTTP/1.1\r\nHost: localhost:8765\r\n" FIREFOX_UA FIREFOX_NAV_ACCEPT FIREFOX_LANG_ENC
+                "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n"
+                "Origin: http://localhost:8765\r\nConnection: keep-alive\r\nReferer: http://localhost:8765/\r\n"
+                "Upgrade-Insecure-Requests: 1\r\nSec-Fetch-Dest: document\r\nSec-Fetch-Mode: navigate\r\n"
+                "Sec-Fetch-Site: same-origin\r\nPriority: u=0, i\r\n\r\n");
     // run1-overwritten/capture-10, -11, -12: the sheet, the script, the
     // picture (the clean run; -02 to -04 are the same with the cache's
     // Pragma and Cache-Control, which yonder does not send).
@@ -3068,7 +3277,13 @@ static void wire_table_cases(void)
         for (int d = 0; d < WAY_DESTS; d++)
             for (size_t k = 0; k < sizeof(kNever) / sizeof(kNever[0]); k++) {
                 const char *a = yonder_agent_preset(i)->identity.accept[d];
-                honest &= a == NULL || strstr(a, kNever[k]) == NULL;
+                // A video is for a media element alone, and there never in
+                // the containers nothing here reads.
+                bool media = d == WAY_DEST_AUDIO || d == WAY_DEST_VIDEO;
+                if (media && strcmp(kNever[k], "video/") == 0)
+                    honest &= a == NULL || (strstr(a, "/webm") == NULL && strstr(a, "/ogg") == NULL);
+                else
+                    honest &= a == NULL || strstr(a, kNever[k]) == NULL;
             }
     expect("wire: no preset's Accept names a type yonder cannot decode", honest, NULL);
     expect("wire: the browsers and yonder's own say keep-alive; the costumes say nothing",
@@ -3098,6 +3313,20 @@ static void wire_table_cases(void)
                cors == firefox->identity.order[WAY_ORDER_CORS] &&
                preflight == firefox->identity.order[WAY_ORDER_PREFLIGHT] && nav && nocors && cors && preflight &&
                nocors != cors && cors != preflight, NULL);
+    // What the browser itself starts: its Reload, and a window with no opener.
+    const char *chromes = chrome->identity.order[WAY_ORDER_BROWSER];
+    const char *origin = strstr(chromes, "Origin, "), *type = strstr(chromes, "Content-Type, ");
+    for (int own_start = 0; own_start < 2; own_start++) {
+        way_metadata_navigation(&m, WAY_BY_PAGE, &from);
+        *(own_start ? &m.unopened : &m.reload) = true;
+        expect(own_start ? "wire: a POST that starts a window with no opener has the browser's order"
+                         : "wire: the browser's Reload has the browser's order",
+               way_identity_order(&chrome->identity, &m) == chromes && chromes != nav && origin && type && origin < type &&
+                   strlen(chromes) == strlen(nav), NULL);
+        expect("wire: which for Firefox is a navigation's",
+               way_identity_order(&firefox->identity, &m) == firefox->identity.order[WAY_ORDER_NAVIGATE], NULL);
+    }
+    way_metadata_request(&m, &from, WAY_DEST_EMPTY, WAY_MODE_SAME_ORIGIN);
     expect("wire: yonder's own, Safari and the costumes keep libfetch's order",
            way_identity_order(&own->identity, &m) == NULL && way_identity_order(&safari->identity, &m) == NULL &&
                way_identity_order(NULL, &m) == NULL, NULL);

@@ -12,6 +12,7 @@ import tempfile
 sys.dont_write_bytecode = True
 from check_bearssl_import import ROOT, BASE
 from test_bearssl_host import check
+from check_tls_public_roots import snapshot
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa, padding
@@ -118,7 +119,7 @@ def corpus(work):
                 for p in re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
                                     path.read_bytes(), re.S)]
     public_chain = pem_certs(BASE / "test/public-certs/princeton-chain.pem")
-    public_roots = pem_certs(ROOT / "trust/mozilla/2026-08-13/install/roots.pem")
+    public_roots = pem_certs(snapshot() / "install/roots.pem")
     public_root = next(c for c in public_roots if x509.load_der_x509_certificate(c).subject ==
                        x509.load_der_x509_certificate(public_chain[2]).subject)
     for count in (2, 3, 4):
@@ -540,6 +541,11 @@ def corpus(work):
     case("expired", certificate(leaf_key, "example.test", int_name, int_key, dates=(dt.datetime(2020, 1, 1), dt.datetime(2021, 1, 1))))
     case("future", certificate(leaf_key, "example.test", int_name, int_key, dates=(dt.datetime(2031, 1, 1), dt.datetime(2032, 1, 1))))
     case("untrusted", chain=[leaf])
+    # A root update replaces the bundle and never unions it with the old one
+    # (TLS_PUBLIC_ROOTS.md), which is only worth something if trust ends with
+    # the anchor: the chain "valid" authenticates is refused, for want of an
+    # anchor, by a store that holds another root in place of its own.
+    case("root-removed-from-store", trust=unrelated, upstream=0)
     corrupt = leaf[:-1] + bytes([leaf[-1] ^ 1])
     case("bad-signature", corrupt)
     case("trailing-restriction-after-trust", chain=[leaf, intermediate, replace_extension(root, root_key, 30, b"\x30\0")], reason="OK", upstream=1, success=True)
@@ -597,6 +603,12 @@ def corpus(work):
     rsa_root = certificate(rsa_key, "rsa root", None, rsa_key, ca=True, san=None, eku=False)
     rsa_issued = certificate(leaf_key, "example.test", x509.load_der_x509_certificate(rsa_root).subject, rsa_key)
     case("rsa-signature-and-anchor", chain=[rsa_issued], trust=rsa_root, success=True)
+    # Roots in the shipped snapshot carry Microsoft's CA Version extension,
+    # noncritical, INTEGER 0, on RSA and on ECDSA keys: a chain authenticates
+    # to such an anchor, not merely loads it.
+    ca_version = ((21, 1), b"\x02\x01\0")
+    case("trusted-ca-version-anchor-ecdsa", trust=with_ms(root, root_key, *ca_version), success=True, upstream=1)
+    case("trusted-ca-version-anchor-rsa", chain=[rsa_issued], trust=with_ms(rsa_root, rsa_key, *ca_version), success=True)
     def rsa_spki_parameters(cert, signer, parameters):
         def edit(tbs):
             spki = split(tbs[6][1])

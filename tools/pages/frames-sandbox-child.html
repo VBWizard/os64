@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - sandbox, the child</title>
+<!-- frames-sandbox.html's child: says whether its script ran, what its
+     origin is and what reading its storage does, and asks to navigate the
+     page when told to. -->
+<body style="margin:0;background:#e8dcc0;font:14px sans-serif">
+<p id="ran" style="margin:6px">script did not run</p>
+<noscript><p style="margin:6px">noscript shown: scripts are off here</p></noscript>
+<script>
+var storage;
+try { storage = typeof localStorage; } catch (e) { storage = e.name; }
+document.getElementById('ran').textContent = 'script ran; origin ' + self.origin + '; localStorage: ' + storage;
+parent.postMessage({who: 'hello', origin: self.origin, storage: storage}, '*');
+addEventListener('message', function (e) {
+    if (!e.data || e.data.who !== 'top') return;
+    var r = 'ok';
+    try { top.location.href = e.data.go; } catch (x) { r = x.name; }
+    parent.postMessage({who: 'top', result: r}, '*');
+});
+</script>

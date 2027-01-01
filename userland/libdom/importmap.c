@@ -185,7 +185,10 @@ os64_js_status_t os64_dom_import_map(os64_dom_t *dom, const char *name, const ch
     }
     if (!d_delivery_active(dom)) return outcome->status = OS64_JS_REALM_RETIRED;
     if (d_provider_busy(dom)) return outcome->status = OS64_JS_BUSY;
-    if (text[length] != '\0' || walk->entry == NULL) return outcome->status = OS64_JS_BAD_ARGUMENT;
+    /* A sandbox without allow-scripts runs no import map: start answered 0
+     * for its element, so the host had no map to ask about. */
+    if (text[length] != '\0' || walk->entry == NULL || d_sandboxed(dom, WAY_SANDBOX_SCRIPTS))
+        return outcome->status = OS64_JS_BAD_ARGUMENT;
     struct DImportParse parse = {dom, text, length, *walk};
     if (os64_js_realm_task_begin(dom->realm, OS64_JS_ABI_ID, name, outcome) == OS64_JS_OK) {
         os64_js_outcome_t access, call;
@@ -232,7 +235,7 @@ int d_import_map_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     JSValue script = JS_GetPropertyStr(ctx, global, "HTMLScriptElement");
     if (JS_IsException(script)) return -1;
-    int made = JS_IsObject(script) ? d_method_named(dom, ctx, script, "supports", script_supports, 1, 0) : -1;
+    int made = JS_IsObject(script) ? d_method(dom, ctx, script, "supports", script_supports, 1, 0) : -1;
     if (!JS_IsObject(script)) JS_ThrowInternalError(ctx, "The import maps row runs before HTMLScriptElement");
     JS_FreeValue(ctx, script);
     return made;

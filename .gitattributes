@@ -21,5 +21,13 @@ userland/tests/webpbench/fixtures.h linguist-generated
 # Preserve exact QuickJS patch context, including space-prefixed blank lines.
 userland/libjs/patches/*.patch -text -whitespace
 
+# A PDF's cross-reference table is byte offsets and rows of a fixed width.
+*.pdf binary
+
+# Keep the pinned decoder and the context lines of the FreeType diffs intact.
+userland/libfreetype/brotli/** -text -whitespace linguist-vendored
+userland/libfreetype/patches/*.patch -text -whitespace
+userland/libfreetype/fixtures/*.woff2 binary
+
 # Keep the SQLite amalgamation and public header identical to the release.
 userland/libsqlite3/upstream/sqlite3.[ch] -text -whitespace linguist-vendored

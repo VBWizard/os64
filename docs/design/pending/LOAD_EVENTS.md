@@ -97,9 +97,10 @@ with a `src` attribute: the `Item` gains a `bool external`, set by
 `module_prepare`'s `src` branch, and by `import_map_prepare` for a map
 with `src`. An item with no element (a link's script, `MODE_ADDRESS`)
 fires nothing. An item `run_item` passes over without running fires
-nothing, as it runs nothing: one that left the document, and one whose
-kind is no longer the kind it was prepared as (a `type` changed after
-prepare) (§ 3.5).
+nothing, as it runs nothing: one whose element belongs to another document
+by its turn, unless HTML was done with it when it was prepared (an import
+map, a `src` that is no address: `Item.settled`). One taken out of the tree, moved within it or given another
+`type` since it was prepared runs, and fires, as it was prepared (§ 3.5).
 
 **`<script src="">`** already has a path: `src_fetch` refuses an empty
 `src` (`src->value[0] == '\0'`) and both its callers then fail the item
@@ -125,6 +126,44 @@ event is already after whatever script caused the fetch. It is owed, not
 dispatched on the spot, so that it runs as a task of its own in the loop's
 order, beside the image events, and never from inside `sheet_arrived`
 while the sheet table is being changed.
+
+**Sheets that arrive together are laid out once.** `sheet_arrived` lays
+nothing out for the page on screen: the page owes the layout
+(`sheets_changed`) and the pass owes one try at it (`g.sheets_owed`), which
+`sheets_settle` makes after the pass's task and its frame callbacks and
+before the animations, the observers and the paint. A layout made at each
+arrival gives the workers the time to finish another sheet, so a hundred
+sheets were a hundred layouts in one turn that heard no input. A pass is
+the bound: there is no timer and no waiting for more, so sheets that
+trickle in show as they come. What needs the layout before the settle pays
+for it: a script's read, a listener's of the `load` among them, by
+`script_current` (`focus()` makes one, to know whether its element can take
+the focus), and of where the window is scrolled to by `view_scroll_current`,
+since a sheet that makes the page shorter scrolls it back; a script's change
+by its rebuild; what a task asked of the window's controls at the turn's
+end, a scroll to a fragment, a step to another entry of the same page and
+the reading chord by asking `sheets_settle` first. A try there is no memory
+for is not made again at every pass; the next geometry read, rebuild or
+arrival makes it. A frame's sheet marks its frame (`frame_owes`), which the
+frames' layout step lays out once a pass.
+
+**A rebuild does not ask again for a sheet still on its way.** A table
+made to replace another (`script_rebuild`, `sheets_restage`) shares the
+parses that are in and takes over the jobs still out. An entry that finds
+its sheet on the way in the older table claims it (`sheet_claim`: the same
+link, or an `@import`, with the same address and request policy, not asked
+for again since) and waits; when the new table replaces the old one,
+`sheets_take_over` gives it the job, and `sheets_leave` cancels what nobody
+claimed. Until then the older table is as it was, so a rebuild refused for
+memory loses nothing. An arrival finds its entry by the job's work ID
+(`sheet_of_work`) and the job itself says nothing of a table: it is the
+pool's until it is reaped, and a pool that breaks frees its jobs from its
+own threads, so the window could not safely write a new owner in it. Two
+links to one address have a job each and each keeps its own. So a page that
+changes itself at every sheet's `load` still ends: N sheets that come are N
+requests, N loads and at most N rebuilds. (One that failed is asked for
+again at each rebuild, § 3.3.) A sheet that a preload feeds has its bytes
+read again by the new table's own job, which asks the network for nothing.
 
 - **Where the ring lives:** `yonder_scripts_t`, as `owed[]` of
   `{node, load|error}`, growable like the item table. The host already
@@ -197,10 +236,10 @@ while the sheet table is being changed.
 `sheets_restage` and the script rebuild throw the sheet table away and
 build a new one from the refreshed model, and their reuse paths call
 `sheet_ready` again for the same elements: `sheet_inline`'s reuse branch
-by node, `sheet_fetch`'s by URL. A sheet whose fetch failed is not reused;
-it is fetched again and fails again. Owing at every `sheet_ready` would
-fire `load` once per rebuild on any page that rebuilds, which a
-script-heavy page does constantly.
+by node (and by the text it parses), `sheet_fetch`'s by URL. A sheet whose
+fetch failed is not reused; it is fetched again and fails again. Owing at
+every `sheet_ready` would fire `load` once per rebuild on any page that
+rebuilds, which a script-heavy page does constantly.
 
 So each Sheet carries **`told`**: its element has had its event for the
 address it asked for. `sheet_add` copies `told` from the reuse table's
@@ -210,14 +249,21 @@ address** (the address before redirects; the Sheet keeps it, since
 parse is reusable**: a failed sheet is fetched again and fails again, and
 the copy is what keeps its second failure silent (Fable's finding 3). A
 `style` element's Sheet has no address, and its `told` is copied by
-element when its text is the text the old Sheet parsed
-(`sheet_inline_matches`): HTML makes a `style` whose text changed a new
-sheet and fires `load` again, and so does this. The verdict sites owe
-only when `told` is false, and set it.
+element when it is the same SHEET: once a script has changed the sheet's
+rules, when libdom's key for it is the old Sheet's
+(`os64_dom_sheet_text`, SHEET_RULES.md § 6), since a rule change makes no
+new sheet and fires nothing; otherwise when its text is the text the old
+Sheet parsed (`sheet_inline_matches`). HTML makes a `style` whose text
+changed a new sheet and fires `load` again, and so does this. The verdict
+sites owe only when `told` is false, and set it.
 
 Keying on the address is also the standard's answer for a changed `href`:
 a new fetch is a new event. Keying on the element keeps two links with one
 href (which share a parse through `sheet_fetch`'s reuse) each told.
+
+One thing makes the same address a new fetch: a link whose `disabled`
+attribute was put on and taken off. Its new entry copies no `told`, and a
+verdict that comes for the older request is not told (SHEET_RULES.md § 8.4).
 
 ### 3.4 A page that has no runtime yet
 
@@ -244,10 +290,11 @@ with no other script is the case it serves (§ 7, proof 3).
 - `modulepreload`: DEBTS' row stays. The ring would make its events a few
   lines, but reporting a script-inserted preload link is the larger half.
 - A script removed from the document before its turn, or whose `type`
-  changed after it was prepared: yonder passes over it and fires nothing
-  (`run_item`'s comment); HTML runs a removed external script. Booked in
-  DEBTS (Classic browser scripting), as Fable ruled (§ 6, question 3): it
-  changes when scripts run, which is its own proof.
+  changed after it was prepared: booked here first, as Fable ruled (§ 6,
+  question 3), since it changes when scripts run. **Paid 2026-12-27**: the
+  element's node document is what counts at its turn, connected or not
+  (`run_item`'s comment, Chrome 159's rows in
+  `tools/test_yonder_script_asks.inc`).
 - A link removed and inserted again: HTML fetches and fires again. Whether
   the table keeps the removed link's Sheet decides what yonder does; not
   reached by any page we have, and not chased here.
@@ -301,7 +348,8 @@ a left-out sheet fires `error`.
 2. **The page-wide no-runtime rule** (§ 3.4): kept; the drain-until-heard
    rule bounds its cost.
 3. **A removed script** (§ 3.5): left skipped, and booked in Classic
-   browser scripting with `run_item`'s comment as its pointer.
+   browser scripting with `run_item`'s comment as its pointer. Paid
+   since (§ 3.5).
 
 ## 7. Proof
 

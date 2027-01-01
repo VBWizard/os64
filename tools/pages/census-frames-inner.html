@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<title>yonder census: the frame</title>
+<!-- census-frames.html's frame: reads and asks made-up names of its own
+     window and reads its parent's; that page says what the record holds. -->
+</head>
+<body>
+<p id=answers>answers: not asked</p>
+<script>
+var answers = [
+    window.zzFrameGlobal,
+    navigator.zzFrameMember,
+    'zzFrameAsked' in window
+];
+try {
+    answers.push(parent.zzParentGlobal, parent.navigator.zzParentMember);
+} catch (e) {
+    answers.push('parent: ' + e.name);
+}
+answers.push(Object.keys(navigator).length >= 0);
+document.getElementById('answers').textContent = 'answers: ' + answers.map(String).join(' ');
+</script>
+</body>
+</html>

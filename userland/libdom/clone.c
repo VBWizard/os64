@@ -1,4 +1,5 @@
-#include "internal.h"
+#include "clone.h"
+#include "os64/lock.h"
 
 /* STRUCTURED CLONE (HTML § 2.7, "Safe passing of structured data"): the
  * StructuredSerializeWithTransfer and StructuredDeserializeWithTransfer
@@ -36,8 +37,11 @@
  * ordinary objects, each own enumerable string-keyed property read with
  * [[Get]], so a getter runs, in [[OwnPropertyKeys]] order, a key a getter
  * deleted first skipped; and the platform objects HTML makes serializable
- * that this browser has: Blob, File, DOMException and ImageData. A value met twice
- * is one value in the copy, cycles included.
+ * that this browser has: Blob, File, DOMException, ImageData and CryptoKey
+ * (its material with it, whether or not the key can be exported; a realm
+ * whose context is not secure has no CryptoKey, and reading one there is a
+ * DataCloneError). A value met twice is one value in the copy, cycles
+ * included.
  *
  * Everything else is a DataCloneError: a Symbol, a function, a Proxy, a
  * SharedArrayBuffer (no page here is cross-origin isolated, so HTML refuses
@@ -96,20 +100,14 @@
 static JSClassID collector_slot;
 
 /* The engine's own classes, read off instances it makes at setup (the
- * same in every runtime, since the engine numbers its own classes). */
+ * same in every runtime, since the engine numbers its own classes).
+ * Bindings learn them on several threads (a worker's), so they are
+ * written once, under `s_classes_lock`, and read only by a binding that
+ * has taken the lock to learn them (learn_classes). */
 static JSClassID s_object, s_array, s_error, s_date, s_regexp, s_map, s_set, s_boolean, s_number, s_string,
     s_bigint, s_buffer, s_shared;
-
-/* The intrinsics the pair calls, taken before any page ran. */
-enum {
-    H_OBJECT, H_BOOLEAN_VALUE, H_NUMBER_VALUE, H_STRING_VALUE, H_BIGINT_VALUE, H_DATE_TIME,
-    H_REGEXP, H_REGEXP_SOURCE, H_FLAG_FIRST, H_FLAG_LAST = H_FLAG_FIRST + 7,
-    H_BUFFER, H_BUFFER_RESIZABLE, H_BUFFER_MAX, H_BUFFER_RESIZE,
-    H_MAP, H_MAP_SET, H_MAP_FOR_EACH, H_SET, H_SET_ADD, H_SET_FOR_EACH,
-    H_ERROR_FIRST, H_ERROR_LAST = H_ERROR_FIRST + 6, H_SHARED,
-    H_COUNT
-};
-_Static_assert(H_COUNT == D_CLONE_HELD, "internal.h's clone_held holds every intrinsic the pair calls");
+static bool s_classes_known;
+static os64_lock_t s_classes_lock = OS64_LOCK_INIT;
 
 /* RegExp's flags in the order its `flags` getter spells them, each read
  * through its own getter, which reads the compiled expression and runs no
@@ -119,69 +117,20 @@ static const char kFlagGetters[8][12] = {"hasIndices", "global", "ignoreCase", "
                                          "unicodeSets", "sticky"};
 static const char kFlagLetters[8] = {'d', 'g', 'i', 'm', 's', 'u', 'v', 'y'};
 /* The names an Error keeps (HTML's list); any other is "Error". */
-static const char *const kErrorNames[7] = {"Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError",
+static const char *const kErrorNames[D_CLONE_ERROR_NAMES] = {"Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError",
                                            "TypeError", "URIError"};
 
-/* ── The record ───────────────────────────────────────────────────────── */
-
-enum {
-    K_PRIMITIVE, K_REFERENCE, K_OBJECT, K_ARRAY, K_WRAPPER, K_DATE, K_REGEXP, K_BUFFER, K_VIEW, K_MAP, K_SET,
-    K_ERROR, K_BLOB, K_EXCEPTION, K_IMAGE_DATA
-};
-
-/* What a buffer, a blob, an exception or an error carries besides its
- * item, and what a transfer slot holds. Engine memory, the record's. */
-typedef struct {
-    uint8_t *bytes;
-    size_t length;
-    int64_t max;               /* a resizable buffer's maximum, else -1 */
-    char *type, *name;         /* a blob's type and a File's name; an exception's name */
-    char *message;             /* an exception's message */
-    int64_t modified;          /* a File's lastModified */
-    bool file;
-    JSValue stack;             /* an error's own stack, a string, or undefined */
-    /* A transfer slot's MessagePort: the port sent, held from the write
-     * until the record is freed, and the port the read made for it, held
-     * from the read until then; JS_UNDEFINED in a buffer's slot. `sent`
-     * from this record's d_clone_detach until its d_clone_land: while it
-     * is set the port's partner and waiting messages are this record's to
-     * hand over or give up; before it is set (the post refused before it
-     * shipped) and once it is cleared (landed) they are not. */
-    JSValue port, arrived;
-    bool sent;
-} DData;
-
-/* One value of the record, in the order the walk wrote them: a container's
- * children follow it. `key` is the property it is the value of, when its
- * parent is an object or an array. */
-typedef struct {
-    JSValue value;             /* a primitive; a wrapper's primitive; a Date's time; a RegExp's source; an
-                                * error's message (undefined for none) */
-    JSAtom key;
-    uint8_t kind;
-    uint8_t sub;               /* a view's kind (d_view_kind); an error's name; a RegExp's flags */
-    uint32_t id;               /* the object's number; a reference's target */
-    uint64_t count;            /* an object's or array's properties; a map's or set's entries; an error's
-                                * cause (1) or none (0); a view's byte offset; ImageData's width */
-    uint64_t size;             /* an array's length; a view's length; ImageData's height */
-    DData *data;
-} DItem;
-
-struct DClone {
-    DItem *items;
-    size_t count, cap;
-    /* Objects numbered: the transfer list first, then each object as the
-     * walk first meets it. */
-    uint32_t objects;
-    DData *transfers;
-    size_t transfer_count;
-    size_t ports;              /* how many transfer slots hold a port */
-};
+/* ── The record (clone.h) ─────────────────────────────────────────────── */
 
 static void data_free(JSRuntime *rt, DData *data)
 {
     if (data == NULL) return;
-    js_free_rt(rt, data->bytes);
+    /* What the engine owns of a key is wiped: the key itself when it is
+     * collected (subtle.c), and here the copy in a record nothing read, or
+     * one that failed half made. A transport's copy is not: the pack, the
+     * pipe it goes down and the buffer it is read into (DEBTS.md). */
+    if (data->crypto.type != D_KEY_NONE) d_crypto_key_wipe(rt, data->bytes, data->length);
+    else js_free_rt(rt, data->bytes);
     js_free_rt(rt, data->type);
     js_free_rt(rt, data->name);
     js_free_rt(rt, data->message);
@@ -222,6 +171,11 @@ JSValueConst d_clone_port(const DClone *clone, size_t slot)
 {
     return slot < d_clone_port_slots(clone) && clone->transfers[slot].sent ? clone->transfers[slot].port
                                                                             : JS_UNDEFINED;
+}
+
+void d_clone_unsend(DClone *clone, size_t slot)
+{
+    if (slot < d_clone_port_slots(clone)) clone->transfers[slot].sent = false;
 }
 
 void d_clone_mark(JSRuntime *rt, const DClone *clone, JS_MarkFunc *mark)
@@ -275,12 +229,17 @@ static int learn_classes(os64_dom_t *dom, JSContext *ctx)
     bool failed = false;
     for (int i = 0; i < 13; i++) failed |= JS_IsException(made[i]);
     if (!failed) {
-        s_object = class_of(made[0]); s_array = class_of(made[1]); s_error = class_of(made[2]);
-        s_date = class_of(made[3]); s_regexp = class_of(made[4]); s_map = class_of(made[5]);
-        s_set = class_of(made[6]); s_boolean = class_of(made[7]); s_number = class_of(made[8]);
-        s_string = class_of(made[9]); s_bigint = class_of(made[10]); s_buffer = class_of(made[11]);
-        /* No SharedArrayBuffer: no object can have its class. */
-        s_shared = JS_IsObject(made[12]) ? class_of(made[12]) : 0;
+        os64_lock_acquire(&s_classes_lock);
+        if (!s_classes_known) {
+            s_object = class_of(made[0]); s_array = class_of(made[1]); s_error = class_of(made[2]);
+            s_date = class_of(made[3]); s_regexp = class_of(made[4]); s_map = class_of(made[5]);
+            s_set = class_of(made[6]); s_boolean = class_of(made[7]); s_number = class_of(made[8]);
+            s_string = class_of(made[9]); s_bigint = class_of(made[10]); s_buffer = class_of(made[11]);
+            /* No SharedArrayBuffer: no object can have its class. */
+            s_shared = JS_IsObject(made[12]) ? class_of(made[12]) : 0;
+            s_classes_known = true;
+        }
+        os64_lock_release(&s_classes_lock);
         dom->clone_classes = true;
     }
     for (int i = 0; i < 13; i++) JS_FreeValue(ctx, made[i]);
@@ -328,7 +287,7 @@ int d_clone_setup(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         take_from(dom, ctx, global, "Boolean", -1, "valueOf", H_BOOLEAN_VALUE, false) < 0 ||
         take_from(dom, ctx, global, "Number", -1, "valueOf", H_NUMBER_VALUE, false) < 0 ||
         take_from(dom, ctx, global, "String", -1, "valueOf", H_STRING_VALUE, false) < 0 ||
-        take_from(dom, ctx, global, "BigInt", -1, "valueOf", H_BIGINT_VALUE, false) < 0 ||
+        take_from(dom, ctx, global, "BigInt", H_BIGINT, "valueOf", H_BIGINT_VALUE, false) < 0 ||
         take_from(dom, ctx, global, "Date", -1, "getTime", H_DATE_TIME, false) < 0 ||
         take_from(dom, ctx, global, "RegExp", H_REGEXP, "source", H_REGEXP_SOURCE, true) < 0 ||
         take_from(dom, ctx, global, "ArrayBuffer", H_BUFFER, "resizable", H_BUFFER_RESIZABLE, true) < 0 ||
@@ -341,7 +300,7 @@ int d_clone_setup(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         return -1;
     for (int i = 0; i < 8; i++)
         if (take_from(dom, ctx, global, "RegExp", -1, kFlagGetters[i], H_FLAG_FIRST + i, true) < 0) return -1;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < D_CLONE_ERROR_NAMES; i++) {
         JSValue constructor = JS_GetPropertyStr(ctx, global, kErrorNames[i]);
         if (JS_IsException(constructor)) return -1;
         int result = take_value(dom, ctx, constructor, "prototype", H_ERROR_FIRST + i);
@@ -648,7 +607,7 @@ static int write_error(DWriter *w, JSAtom key, JSValueConst value)
     if (JS_IsString(name)) {
         const char *text = JS_ToCString(ctx, name);
         if (text == NULL) { JS_FreeValue(ctx, name); return -1; }
-        for (uint8_t i = 0; i < 7; i++)
+        for (uint8_t i = 0; i < D_CLONE_ERROR_NAMES; i++)
             if (os64_streq(text, kErrorNames[i])) name_index = i;
         JS_FreeCString(ctx, text);
     }
@@ -778,6 +737,26 @@ static int write_blob(DWriter *w, JSAtom key, JSValueConst value, const uint8_t 
     return number(w, value, index);
 }
 
+/* A CryptoKey's item (Web Cryptography's serialization steps for one): its
+ * type, extractability, algorithm, usages and material, off its own slots,
+ * so what a page wrote on the objects `algorithm` and `usages` answer, or on
+ * the key, is not in the copy. A key that cannot be exported is copied like
+ * any other: the copy cannot be either. */
+static int write_crypto_key(DWriter *w, JSAtom key, JSValueConst value, const DKeyShape *shape,
+                            const uint8_t *material, size_t length)
+{
+    DItem *item = item_new(w, key, K_CRYPTO_KEY);
+    DData *data = item != NULL ? data_new(w, item) : NULL;
+    if (data == NULL) return -1;
+    size_t index = w->out->count - 1;
+    data->crypto = *shape;
+    data->bytes = js_malloc(w->ctx, length != 0 ? length : 1);
+    if (data->bytes == NULL) return -1;
+    if (length != 0) os64_memcpy(data->bytes, material, length);
+    data->length = length;
+    return number(w, value, index);
+}
+
 /* A RegExp's item: its source and flags, read through the getters taken
  * before any page ran. -1 with an exception pending. */
 static int write_regexp(DWriter *w, JSAtom key, JSValueConst value, size_t index)
@@ -883,7 +862,10 @@ static int write_value(DWriter *w, JSAtom key, JSValueConst value)
         return written < 0 ? -1 : number(w, value, index);
     }
     if (d_blob_get(value, &bytes, &length, &type)) return write_blob(w, key, value, bytes, length, type);
-    if (d_dom_exception_fields(value, &type, &message)) {
+    DKeyShape shape;
+    if (d_crypto_key_get(value, &shape, &bytes, &length)) return write_crypto_key(w, key, value, &shape, bytes, length);
+    /* An interface that inherits DOMException is not serializable for it. */
+    if (d_dom_exception_reason(value) == NULL && d_dom_exception_fields(value, &type, &message)) {
         DItem *item = item_new(w, key, K_EXCEPTION);
         DData *data = item != NULL ? data_new(w, item) : NULL;
         if (data == NULL) return -1;
@@ -1138,9 +1120,6 @@ static int deliver(DReader *r, JSAtom key, JSValue value)
     return result;
 }
 
-/* A typed array kind's element size, by JSTypedArrayEnum. */
-static const uint8_t kElementBytes[12] = {1, 1, 1, 2, 2, 4, 4, 8, 8, 2, 4, 8};
-
 /* A view made over the buffer its fill holds: the engine's typed array
  * kind, or the DataView constructor taken before any page ran.
  *
@@ -1291,6 +1270,15 @@ static JSValue item_make(DReader *r, DItem *item, bool *container)
         return d_file_new(dom, ctx, &bytes, name, data->modified);
     }
     case K_EXCEPTION: return d_dom_exception_new(dom, ctx, item->data->name, item->data->message);
+    case K_CRYPTO_KEY: {
+        /* CryptoKey is [SecureContext], and HTML's StructuredDeserialize
+         * refuses an interface the reader's realm does not expose: a
+         * message's receiver gets messageerror for it. */
+        if (dom->subtle == NULL) return d_error(ctx, "DataCloneError", "A CryptoKey is read only in a secure context");
+        uint8_t *material = item->data->bytes;
+        item->data->bytes = NULL;
+        return d_crypto_key_new(ctx, &item->data->crypto, material, item->data->length);
+    }
     default: return JS_ThrowTypeError(ctx, "A clone's record is not one");
     }
 }
@@ -1394,7 +1382,7 @@ int d_clone_transfer(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *ar
     *count = 0;
     int init = d_dictionary(ctx, argc, argv, at);
     if (init <= 0) return init;
-    JSValue transfer = JS_GetPropertyStr(ctx, argv[at], "transfer");
+    JSValue transfer = d_dictionary_get(ctx, argv[at], "transfer");
     if (JS_IsException(transfer)) return -1;
     if (JS_IsUndefined(transfer)) return 0;
     int result = d_sequence(dom, ctx, transfer, D_SEQUENCE_MAX, list, count);
@@ -1419,14 +1407,32 @@ static JSValue clone_method(JSContext *ctx, JSValueConst self, int argc, JSValue
     os64_dom_t *dom = d_member_callback(ctx, self, &magic, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (argc < 1) return JS_ThrowTypeError(ctx, "structuredClone needs a value");
+    /* A window no longer eligible for activity (d_activity_eligible: here,
+     * its realm retired, its frame removed or navigated away from) answers
+     * another realm's code undefined before reading anything, as Chrome
+     * 159 answers the page calling a removed frame's kept window
+     * (kit chrome_f36_recv.txt, `sc` and `scplain`): nothing is copied,
+     * nothing is detached, and a port in the transfer list stays its
+     * sender's, where it would otherwise land on a window that never
+     * delivers. The window's own realm still clones, and so does a call
+     * with no script's settings behind it: its Streams tee a body with this
+     * function (streams.js `cloneChunk`) in reactions that carry none, and
+     * a Response the frame made is read after it went. */
+    JSContext *caller = JS_GetNativeCallerContext(dom->engine);
+    if (!d_activity_eligible(dom) && caller != NULL && caller != dom->own_context) return JS_UNDEFINED;
     JSValue *transfer;
     size_t count;
     if (d_clone_transfer(dom, ctx, argc, argv, 1, &transfer, &count) < 0) {
         d_sequence_free(ctx, transfer, count);
         return JS_EXCEPTION;
     }
-    DClone *clone = d_clone_write(dom, ctx, argv[0], transfer, count);
-    JSValue copy = clone != NULL ? d_clone_read(dom, ctx, clone) : JS_EXCEPTION;
+    /* The copy is made in the receiver window's realm (HTML's "this's
+     * relevant realm"; d_receiver_realm), the window d_member_callback
+     * answered, whichever window's function was called; so is the
+     * DataCloneError a refused value throws, as Chrome 159 makes it. */
+    JSContext *made = d_receiver_realm(dom, ctx);
+    DClone *clone = d_clone_write(dom, made, argv[0], transfer, count);
+    JSValue copy = clone != NULL ? d_clone_read(dom, made, clone) : JS_EXCEPTION;
     /* The transfer list is detached, and its ports shipped, only when the
      * copy was made whole; then each port's state moves to its copy. */
     if (!JS_IsException(copy)) {
@@ -1454,5 +1460,5 @@ void d_clone_detach(JSContext *ctx, DClone *clone, const JSValue *transfer, size
 int d_clone_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     if (d_clone_setup(dom, ctx, global) < 0) return -1;
-    return d_method_named(dom, ctx, global, "structuredClone", clone_method, 1, 0);
+    return d_method(dom, ctx, global, "structuredClone", clone_method, 1, 0);
 }

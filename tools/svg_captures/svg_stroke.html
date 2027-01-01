@@ -1,0 +1,61 @@
+<!DOCTYPE html><meta charset=utf-8><title>F37: isPointInStroke over grids</title>
+<!-- Builder F37, SVG 3d: each shape's stroke asked over a grid of points off any edge, as rows of hex bits,
+     with the attributes the shape was made of, so another stroker can be asked the same. Served by svgt_cap.sh. -->
+<body><script>
+var NS='http://www.w3.org/2000/svg', out=[], who=new URLSearchParams(location.search).get('c')||'x';
+var root=document.createElementNS(NS,'svg'); root.setAttribute('width',400); root.setAttribute('height',300); document.body.append(root);
+// id, d, width, cap, join, miterlimit, dasharray, dashoffset, the grid's box
+var S=[
+ ['miter','M20 20 H80 V80',10,'butt','miter',4,'',0,[0,0,100,100]],
+ ['bevel','M20 20 H80 V80',10,'butt','bevel',4,'',0,[0,0,100,100]],
+ ['round','M20 20 H80 V80',10,'round','round',4,'',0,[0,0,100,100]],
+ ['square','M20 20 L80 50',14,'square','miter',4,'',0,[0,0,100,100]],
+ ['sharp4','M10 50 L90 50 L10 60',8,'butt','miter',4,'',0,[0,30,130,80]],
+ ['sharp20','M10 50 L90 50 L10 60',8,'butt','miter',20,'',0,[0,30,200,80]],
+ ['closed','M20 20 H80 V80 Z',12,'butt','miter',4,'',0,[0,0,110,110]],
+ ['cubic','M10 80 C10 0 90 0 90 80',10,'butt','miter',4,'',0,[0,0,100,100]],
+ ['loop','M10 80 C120 0 -20 0 90 80',10,'round','round',4,'',0,[0,0,100,100]],
+ ['cusp','M10 80 C90 0 10 0 90 80',10,'butt','miter',4,'',0,[0,0,100,100]],
+ ['fat','M30 60 Q50 10 70 60',50,'butt','miter',4,'',0,[0,-30,100,100]],
+ ['tight','M45 80 C45 20 55 20 55 80',30,'butt','miter',4,'',0,[0,0,100,100]],
+ ['arc','M10 50 A40 25 30 1 1 60 80',9,'square','miter',4,'',0,[-10,-10,110,110]],
+ ['disc','M50 50 m-30 0 a30 30 0 1 0 60 0 a30 30 0 1 0 -60 0 Z',7,'butt','miter',4,'',0,[0,0,100,100]],
+ ['dash','M10 80 C10 0 90 0 90 80',10,'butt','miter',4,'12 7',0,[0,0,100,100]],
+ ['dashoff','M10 80 C10 0 90 0 90 80',10,'round','round',4,'12 14 3',5,[0,0,100,100]],
+ ['dashneg','M20 20 H80 V80 Z',8,'butt','miter',4,'20 11',-6,[0,0,100,100]],
+ ['dashdot','M10 50 H90',10,'round','miter',4,'0 15',0,[0,30,100,70]],
+ ['dashsq','M10 10 L90 90',8,'square','miter',4,'0 20',0,[0,0,100,100]],
+ ['subs','M10 20 H90 M10 50 H90 M50 10 V90',8,'butt','miter',4,'',0,[0,0,100,100]],
+ ['dotr','M50 50 h0',30,'round','miter',4,'',0,[20,20,80,80]],
+ ['dots','M50 50 h0',30,'square','miter',4,'',0,[20,20,80,80]],
+ ['dotb','M50 50 h0',30,'butt','miter',4,'',0,[20,20,80,80]],
+ ['dotz','M50 50 Z',30,'round','miter',4,'',0,[20,20,80,80]],
+ ['back','M10 50 H90 H30',10,'butt','miter',4,'',0,[0,30,110,70]],
+ ['backr','M10 50 H90 H30',10,'butt','round',4,'',0,[0,30,110,70]],
+ ['fine','M10 10 L12 90',0.5,'butt','miter',4,'',0,[9,0,13,100]],
+ ['tiny','M0.01 0.01 C0.01 0 0.09 0 0.09 0.08',0.01,'butt','miter',4,'',0,[0,-0.01,0.1,0.1]],
+ ['big','M1000 1000 H80000 V80000',9000,'butt','miter',4,'',0,[0,0,100000,100000]],
+ ['far','M1000000 1000000 h100 v100',10,'butt','miter',4,'',0,[999980,999980,1000120,1000120]]
+];
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+var NX=64, NY=48;
+window.addEventListener('DOMContentLoaded',function(){setTimeout(run,300)});
+function run(){
+S.forEach(function(s){
+  var p=document.createElementNS(NS,'path');
+  p.setAttribute('d',s[1]); p.setAttribute('stroke-width',s[2]); p.setAttribute('stroke-linecap',s[3]); p.setAttribute('stroke-linejoin',s[4]);
+  p.setAttribute('stroke-miterlimit',s[5]); if(s[6]) p.setAttribute('stroke-dasharray',s[6]); p.setAttribute('stroke-dashoffset',s[7]);
+  p.setAttribute('fill','none'); p.setAttribute('stroke','black'); root.append(p);
+  var b=s[8], rows=[];
+  for(var j=0;j<NY;j++){ var h='',v=0;
+    for(var i=0;i<NX;i++){ var q=root.createSVGPoint();
+      q.x=b[0]+(b[2]-b[0])*(i+0.4371)/NX; q.y=b[1]+(b[3]-b[1])*(j+0.5613)/NY;
+      v=v*2+(p.isPointInStroke(q)?1:0); if(i%4===3){h+=v.toString(16);v=0} }
+    rows.push(h); }
+  out.push(['shape',s[0],s[1],s[2],s[3],s[4],s[5],s[6]||'none',s[7],b.join(' ')].join('|'));
+  rows.forEach(function(r){out.push('row|'+s[0]+'|'+r)});
+});
+out.push('END|'+out.length);
+var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n');
+}
+</script>

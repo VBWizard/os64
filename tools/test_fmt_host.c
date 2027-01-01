@@ -113,6 +113,12 @@ int main(void)
     CHECK_FMT("%-*s|%6lu", 20, "hello.txt", (unsigned long)70);
     CHECK_FMT("%.*s|", 3, "abcdefghij");
     CHECK_FMT("%.*s|", -3, "abcdefghij");   // negative .* = as if omitted (std)
+    {
+        // Precision bounds the read: bytes with no NUL after them (std).
+        static const char unterminated[3] = {'a', 'b', 'c'};
+        CHECK_FMT("%.*s|", 3, unterminated);
+        CHECK_FMT("%.2s|", unterminated);
+    }
     CHECK_FMT("%.5d|", 42);           // int precision = min digits, zero-filled
     CHECK_FMT("%8.5d|", 42);
     CHECK_FMT("%-8.5d|", -42);

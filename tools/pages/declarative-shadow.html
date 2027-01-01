@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Declarative shadow roots: setHTMLUnsafe and getHTML</title>
+<!-- Read by eye (MEMBERS.md § The HTML family, as built), and loaded whole
+     by the scripts host (tools/test_yonder_scripts_host.c, the page's case).
+     Pass: box 1 has a green border and reads "drawn from the shadow root",
+     with "light child" on yellow inside it (the host's own child, slotted);
+     box 2 shows only "light child" in plain text, its template kept inert;
+     box 5 has two green-bordered boxes. Every row under the boxes ends in
+     "pass". A document's own <template shadowrootmode> has a page of its
+     own, declarative-shadow-document.html. -->
+<style>
+body { margin: 16px; font: 18px/1.4 sans-serif; background: #f4f4f4; }
+.case { margin: 0 0 12px; padding: 8px; background: white; border: 2px solid #888; }
+.case > b { display: block; font-size: 15px; color: #555; }
+#rows div { font: 16px/1.5 monospace; }
+</style>
+<div class="case"><b>1. setHTMLUnsafe: a template with shadowrootmode becomes the host's root</b><div id="one"></div></div>
+<div class="case"><b>2. innerHTML: the same markup keeps the template</b><div id="two"></div></div>
+<div class="case"><b>5. appendHTMLUnsafe: a second host beside the first</b><div id="five"></div></div>
+<div id="rows">
+<div id="r1">1. running</div>
+<div id="r2">2. running</div>
+<div id="r3">3. running</div>
+<div id="r4">4. running</div>
+<div id="r5">5. running</div>
+</div>
+<script>
+const root = '<template shadowrootmode="open" shadowrootserializable>' +
+    '<div style="border:4px solid green;padding:8px">drawn from the shadow root: ' +
+    '<span style="background:#ff0"><slot></slot></span></div></template>';
+const markup = '<div>' + root + 'light child</div>';
+function row(n, what, facts, pass) {
+    document.getElementById('r' + n).textContent = n + '. ' + what + ': ' + facts + ' - ' + (pass ? 'pass' : 'FAIL');
+}
+function at(id) { return document.getElementById(id); }
+
+at('one').setHTMLUnsafe(markup);
+const host = at('one').firstChild, sr = host.shadowRoot;
+const slotted = sr && sr.querySelector('slot').assignedNodes().length === 1;
+row(1, 'setHTMLUnsafe', 'open root ' + !!(sr && sr.mode === 'open') + ', light child slotted ' + slotted,
+    sr && sr.mode === 'open' && slotted);
+
+at('two').innerHTML = markup;
+const plain = at('two').firstChild;
+const kept = plain.shadowRoot === null && plain.firstChild.localName === 'template';
+row(2, 'innerHTML', 'no root, template kept ' + kept, kept);
+
+const written = at('one').getHTML({serializableShadowRoots: true});
+const again = document.createElement('div');
+again.setHTMLUnsafe(written);
+const same = again.getHTML({serializableShadowRoots: true}) === written && written.includes('shadowrootmode="open"');
+row(3, 'getHTML', 'round trip through setHTMLUnsafe equal ' + same, same);
+
+window.ran = false;
+const quiet = document.createElement('div');
+quiet.setHTMLUnsafe('<div><template shadowrootmode="open"><script>window.ran = true<\/script></template></div>');
+document.body.appendChild(quiet);
+row(4, 'scripts', 'a script inside a root ran ' + window.ran, window.ran === false);
+
+at('five').setHTMLUnsafe(markup);
+at('five').appendHTMLUnsafe(markup);
+const hosts = Array.from(at('five').children).filter(e => e.shadowRoot !== null).length;
+row(5, 'appendHTMLUnsafe', 'hosts with roots ' + hosts, hosts === 2);
+</script>

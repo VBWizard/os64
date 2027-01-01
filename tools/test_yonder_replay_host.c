@@ -78,7 +78,8 @@
  *     answered (RP_NOT_REPRODUCED);
  *   - THE CLOCK. A turn with nothing to do moves the window's milliseconds
  *     on by a tick (10 ms), until the page is quiet (nothing arriving,
- *     nothing out that will be answered, no timer set) or the virtual
+ *     nothing out that will be answered, no timer set, no frame its
+ *     scripts asked for: rp_quiet) or the virtual
  *     budget is spent (60 s, --seconds; the record says it, and the diff
  *     compares no two replays given different budgets), so a page's timers
  *     fire as they would on the glass. The microsecond clock also moves 1 ms each time
@@ -109,16 +110,23 @@
  *
  * --self-test is the proof (run by tools/test_yonder_replay_host.sh): the
  * fixture pages the scripted-page host's fixtures serve
- * (tools/yonder_loop_fixture, tools/yonder_script_fixture, tools/pages) and
- * hand-made ones are loaded with keep_pages on, as a person browsing would,
- * in a child of their own, their sub-resources served by the runner; what
- * yonder kept is written out to WORK-DIR/kept beside the records it wrote,
- * replayed into WORK-DIR/out by the path above, and each replayed record
- * must be the page's own (rp_same: both were read in this harness, which
- * answers no picture or font either way). Each replays complete, except a
- * page that went elsewhere by itself where it was kept: its replay goes as
+ * (tools/yonder_loop_fixture, tools/yonder_script_fixture, tools/pages, but
+ * for a page that draws what its process decides) and hand-made ones are
+ * loaded with keep_pages on, as a person browsing would, in a child of
+ * their own, their sub-resources served by the runner; what yonder kept is
+ * written out to WORK-DIR/kept beside the records it wrote, replayed into
+ * WORK-DIR/out by the path above, and each replayed record must be the
+ * page's own (rp_same: both were read in this harness, which answers no
+ * picture or font either way). Each replays complete, except a page that
+ * went elsewhere by itself where it was kept: its replay goes as
  * far as going, there, and is incomplete for that alone, and those are
- * counted apart (rp_went_as_kept). Then copies of one, and pages
+ * counted apart (rp_went_as_kept); and a page whose window asked for a
+ * window, which is kept in WORK-DIR/windows instead and replayed from
+ * there, each unjudged for it (rp_windows_why); and a page that never
+ * arrived, waiting on a module this harness does not fetch, whose record
+ * alone is written, to WORK-DIR/modules, and is not a kept page
+ * (rp_module_asked). The pages with workers are replayed again with slow
+ * ones (rp_slow_worker_cases). Then copies of one, and pages
  * written here, are replayed as corpora that must not pass silently
  * (rp_corpus_cases), each refusal checked by the reason its one rule
  * gives; tools/test_yonder_replay_mutants.py breaks each rule in turn and
@@ -139,6 +147,10 @@
 #include <time.h>
 #include "test_yonder_replay_fs.h"
 
+/* Whether a fetch job streams its body through a pipe (rp_refused): read
+ * above the door below, whose poison holds the field's name too. */
+static bool rp_job_streams(const yonder_fetch_job_t *f) { return f->pipe!=NULL; }
+
 /* THE DOOR HELD BY THE COMPILER: from here on, every host file function
  * this unit could reach is poisoned, so a file this runner touches goes
  * through test_yonder_replay_fs.h, whose faults are answers. That is the
@@ -157,6 +169,9 @@
 /* How far the clocks move: a tick when the loop has nothing to do, and the
  * microsecond clock at each read. */
 #define RP_TICK_MS 10
+/* A display's period at 60 Hz, as host_frame's answer states it, to the
+ * millisecond below: no two of the window's frames are answered closer. */
+#define RP_FRAME_MS 16
 #define RP_MICROS_STEP 1000
 /* Turns in a row that each asked to come straight back: past this the page
  * is said to ring itself for ever, and is left. */
@@ -233,6 +248,20 @@ enum { F_STATUS, F_FINAL, F_BODY, F_TYPE, F_CHARSET, F_ENCRYPTED, F_TLS, F_SCRIP
 static const char *const kFacts[F_N]={"status","final address","body","content-type","charset","encrypted",
     "TLS","scripts","laid out at","kept","bytes","kept lines","modern","zoom","appearance","motion",
     "script seconds","animate","agent","cookies","clock","tz"};
+/* A REPLAY IS ONE WINDOW ALONE (REPLAY.md § 5; WINDOW_OPEN.md § 8, A replay):
+ * it is opened by no window, starts none, answers no question, and the
+ * `popups` setting that decided what a page's ask came to is not among its
+ * inputs. What a kept record's `windows` block (WINDOW_OPEN.md § 8) says
+ * of its window, by its lines (rp_windows_of): NONE, no block; QUIET, a
+ * block whose every count of a window asked for, refused, opened or found
+ * (kWindowCounts) is there and 0; ASKED, one of them is more; UNREAD, one
+ * of them is not there, its line gone or the count gone from its line;
+ * OPENED, the window was opened by another; each
+ * saying more than those before it, and the most any line says stands. A
+ * record of any but NONE and QUIET is unjudged (rp_windows_why). The
+ * block counts since the window's link table was made, so a page whose
+ * window asked before it came reads as asking too. */
+typedef enum { RP_WINDOWS_NONE, RP_WINDOWS_QUIET, RP_WINDOWS_UNREAD, RP_WINDOWS_ASKED, RP_WINDOWS_OPENED } RpWindows;
 /* A page file as yonder writes it (diag.c): a kept page's, or the one the
  * window writes in a replay. Its VERSION (REPLAY.md § 3) is 2 when it says
  * any of the inputs version 2 added (`agent:`, `cookies:`, `clock:`,
@@ -246,6 +275,7 @@ typedef struct {
     const char *unjudged;   /* why the record says it cannot be judged; NULL when it does not */
     char *said;             /* what its `REPLAY unjudged:` line says, which `unjudged` may point at */
     bool ended;             /* its last line is YONDER_DIAG_END */
+    RpWindows windows;      /* the most its `windows` block's lines say */
 } RpRecord;
 /* Why a record that says it lost lines is unjudged; --measure (rp_measure)
  * replays such a page anyway, to measure yonder on it: its replay is then
@@ -626,6 +656,69 @@ static RpLine rp_classify(const char *line, size_t len, bool index) {
     return l;
 }
 
+/* THE WINDOWS BLOCK'S COUNTS OF WINDOWS ASKED FOR (diag_windows, yonder.c):
+ * each by the plain fact it is on and the words before it. An ask counts
+ * one wherever it went (opened, found, unlinked, put to the person,
+ * refused), and so does a link or form aimed at a window read in place,
+ * which only `popups = off` reads so. */
+static const struct { const char *key, *words; } kWindowCounts[]={
+    {"windows","opened"},{"windows","found"},{"windows","unlinked"},
+    {"questions","asked"},{"questions","off"},{"questions","a question up"},{"questions","after a No"},
+    {"questions","the limit"},{"questions","aimed at a window, read in place"},
+    {"windows refused","popups off"},{"windows refused","at the limit"},{"windows refused","long name"},
+    {"windows refused","javascript"},{"windows refused","no memory"},{"windows refused","spawn failed"}};
+/* The count `words` stand before in a block line's value (`v`, `n`
+ * bytes): `<words> <count>` at the value's start or after `, `, `; ` or
+ * `: `, the count ending the value or ending at `,`, `;` or `:`, read by
+ * rp_decimal. False when the value holds no such count. */
+static bool rp_window_count(const char *v, size_t n, const char *words, uint32_t *count) {
+    size_t w=strlen(words);
+    for(const char *at=v; (at=rp_find(at,n-(size_t)(at-v),words,w))!=NULL; at++) {
+        bool led=at==v || (at-v>=2 && (at[-2]==',' || at[-2]==';' || at[-2]==':') && at[-1]==' ');
+        const char *d=at+w+1, *end=v+n;
+        if(!led || at+w>=end || at[w]!=' ') continue;
+        size_t digits=rp_digit_run(d,end);
+        if(digits>0 && (d+digits==end || d[digits]==',' || d[digits]==';' || d[digits]==':') &&
+           rp_decimal(d,digits,count)) return true;
+    }
+    return false;
+}
+/* What one plain fact of a record says of its window (RpWindows): a
+ * `windows` line beginning `opened by` (a script's window, or one another
+ * version of yonder opened) is OPENED; a line of kWindowCounts holding
+ * every count it should is QUIET when each is 0 and ASKED when one is not,
+ * and UNREAD when one is not there; any other fact says nothing. */
+static RpWindows rp_windows_of(const char *key, size_t klen, const char *v, size_t n) {
+    if(rp_is(key,klen,"windows") && rp_starts(v,n,"opened by ")) return RP_WINDOWS_OPENED;
+    RpWindows said=RP_WINDOWS_NONE;
+    for(size_t i=0;i<sizeof(kWindowCounts)/sizeof(kWindowCounts[0]);i++) {
+        if(!rp_is(key,klen,kWindowCounts[i].key)) continue;
+        uint32_t count=0;
+        RpWindows one=!rp_window_count(v,n,kWindowCounts[i].words,&count) ? RP_WINDOWS_UNREAD :
+                      count!=0 ? RP_WINDOWS_ASKED : RP_WINDOWS_QUIET;
+        if(one>said) said=one;
+    }
+    return said;
+}
+/* Which of the block's count-bearing lines a plain fact is, as a bit: a
+ * block is whole when its record holds each (RP_WINDOWS_LINES), and one
+ * that holds some and not the rest does not count what its window asked
+ * for (rp_record_read). 0 for any other fact. */
+enum { RP_WINDOWS_LINES=7 };
+static unsigned rp_windows_line(const char *key, size_t klen) {
+    return rp_is(key,klen,"windows") ? 1u : rp_is(key,klen,"questions") ? 2u :
+           rp_is(key,klen,"windows refused") ? 4u : 0u;
+}
+/* Why a record's window makes it a page no replay can judge, or NULL. */
+static const char kWindowAsked[]="its window asked for a window, and a replay is one window alone";
+static const char kWindowUnread[]="its `windows` block does not count what its window asked for, "
+                                  "and a replay is one window alone";
+static const char kWindowOpened[]="it is a window another opened, and a replay is one window alone";
+static const char *rp_windows_why(RpWindows w) {
+    return w==RP_WINDOWS_OPENED ? kWindowOpened : w==RP_WINDOWS_ASKED ? kWindowAsked :
+           w==RP_WINDOWS_UNREAD ? kWindowUnread : NULL;
+}
+
 /* A KEPT PAGE'S RECORD READ WHOLE, every line a kind of the grammar
  * (rp_classify), by the rules tools/yonder_records.py reads a record yonder
  * wrote by: NULL with `r` filled, or why it is not a whole record (`r`
@@ -644,7 +737,7 @@ static const char *rp_record_read(const char *text, size_t size, RpRecord *r) {
     if(size<9 || memcmp(text,"address: ",9)!=0) return "it is not a page file: its first line is not `address: `";
     if(!rp_utf8((const unsigned char *)text,size)) return "it is not a page file: it is not UTF-8";
     uint32_t want_missing=0, want_failed=0;
-    unsigned line_no=0;
+    unsigned line_no=0, block_lines=0;
     const char *why=NULL;
     static char said[160];
     for(size_t at=0; at<size && why==NULL; line_no++) {
@@ -694,7 +787,13 @@ static const char *rp_record_read(const char *text, size_t size, RpRecord *r) {
                 } else r->facts[i]=rp_unescape(l.b,l.blen,true);
             }
         } else if(!strcmp(l.kind,"fact")) {
-            /* A plain fact may repeat: no reader parses one. */
+            /* A plain fact may repeat, and no reader parses one as a head
+             * fact; the windows block's are looked into for what they say
+             * of the window (rp_windows_of), the most any line says
+             * standing. */
+            RpWindows w=rp_windows_of(l.a,l.alen,l.b,l.blen);
+            if(w>r->windows) r->windows=w;
+            block_lines|=rp_windows_line(l.a,l.alen);
         } else if(!strcmp(l.kind,"REFUSED")) {
             snprintf(said,sizeof(said),"it is not a whole page file: %s",l.why);
             why=said;
@@ -705,6 +804,9 @@ static const char *rp_record_read(const char *text, size_t size, RpRecord *r) {
         }
     }
     if(why==NULL && line_no<2) why="it is not a whole page file: its second line is not a verdict";
+    /* A block with one of its count-bearing lines gone counts no more
+     * than one with a count gone from a line. */
+    if(block_lines!=0 && block_lines!=RP_WINDOWS_LINES && r->windows<RP_WINDOWS_UNREAD) r->windows=RP_WINDOWS_UNREAD;
     static char counts[160];
     if(why==NULL && (r->missing!=want_missing || r->failed!=want_failed)) {
         snprintf(counts,sizeof(counts),"it is not a whole page file: its verdict counts %u MISSING and %u FAILED "
@@ -915,10 +1017,14 @@ static void rp_unfinished_add(const char *why) {
     rp_unfinished=true;
 }
 
+/* The run asked for a module script, a fetch no run answers (REPLAY.md
+ * § 4): a page whose module imports a file waits on it and never arrives. */
+static bool rp_module_asked;
 static os64_work_id_t rp_submit(const os64_work_t *work) {
     if(rp_njobs==rp_capjobs) { rp_capjobs=rp_capjobs ? rp_capjobs*2 : 64; rp_jobs=realloc(rp_jobs,rp_capjobs*sizeof(*rp_jobs)); }
     RpJob *j=&rp_jobs[rp_njobs];
     *j=(RpJob){++rp_ids,*work,*(const uint32_t *)work->job,false};
+    if(j->kind==YONDER_JOB_FETCH && ((const yonder_fetch_job_t *)work->job)->module) rp_module_asked=true;
     if(j->kind==YONDER_JOB_TRIP && rp_trip_expected) {
         rp_trip_expected=false;
     } else if(j->kind==YONDER_JOB_TRIP) {
@@ -940,14 +1046,26 @@ static bool rp_cancel(os64_work_id_t id) {
     }
     return false;
 }
+/* A worker's synchronous request: a worker's fetch job with no pipe, as an
+ * asynchronous one always streams through one. Its thread waits on the
+ * answer, and nothing in a replay ends that wait but the answer, so it is
+ * refused at once, as the page's own synchronous request is: run through
+ * the same fake network, which has no answer for it (REPLAY.md § 3). */
+static bool rp_refused(const RpJob *j) {
+    if(j->kind!=YONDER_JOB_FETCH) return false;
+    const yonder_fetch_job_t *f=j->work.job;
+    return f->worker!=0 && !rp_job_streams(f);
+}
 /* The kinds the replay answers; pictures and fonts it never does, nor a
- * media element's fetch, which its own loader makes outside the pool. */
+ * media element's fetch, which its own loader makes outside the pool, nor
+ * any request a script makes but a worker's synchronous one (rp_refused). */
 static bool rp_answers(const RpJob *j) {
-    return !j->unknown && (j->kind==YONDER_JOB_TRIP || j->kind==YONDER_JOB_SCRIPT || j->kind==YONDER_JOB_SHEET);
+    return !j->unknown && (j->kind==YONDER_JOB_TRIP || j->kind==YONDER_JOB_SCRIPT || j->kind==YONDER_JOB_SHEET ||
+                           rp_refused(j));
 }
 
-/* A script's product as script_job.c makes it: the source as text, or a
- * fetch that failed. */
+/* A script's product as script_job.c makes it: the source as text, muted
+ * by its final address as the job judges it, or a fetch that failed. */
 static void *rp_script_product(const yonder_script_job_t *job, RpKnown known, const RpAnswer *a) {
     yonder_script_t *got=os64_calloc(1,sizeof(*got));
     os64_strcopy(got->url,sizeof(got->url),job->url);
@@ -955,6 +1073,7 @@ static void *rp_script_product(const yonder_script_job_t *job, RpKnown known, co
         got->ok=true; got->length=a->len;
         got->source=os64_malloc(a->len+1); memcpy(got->source,a->bytes,a->len); got->source[a->len]='\0';
         os64_strcopy(got->url,sizeof(got->url),a->final);
+        got->muted=yonder_script_muted(job,got->url);
     }
     return got;
 }
@@ -963,7 +1082,8 @@ static void *rp_script_product(const yonder_script_job_t *job, RpKnown known, co
  * keeps its pages; for a preload, fetched, usable (a preload's line says
  * `came` only when its response was CSS) and carrying its bytes, unparsed;
  * or a fetch that failed, which for a preload is also one that came but was
- * not CSS (REPLAY.md § 8). */
+ * not CSS (REPLAY.md § 8). The kept index has no reason for a failure, so
+ * the product says where it failed (§ 5). */
 static void *rp_sheet_product(const yonder_sheet_job_t *job, RpKnown known, const RpAnswer *a) {
     yonder_sheet_t *got=os64_calloc(1,sizeof(*got));
     os64_strcopy(got->url,sizeof(got->url),job->url);
@@ -981,20 +1101,27 @@ static void *rp_sheet_product(const yonder_sheet_job_t *job, RpKnown known, cons
             got->kept=os64_malloc(a->len ? a->len : 1); memcpy(got->kept,a->bytes,a->len); got->kept_len=a->len;
         }
     }
+    if(!got->ok) os64_strcopy(got->why,sizeof(got->why),known==RP_CAME ? "it would not parse" : "it failed where the page was kept");
     return got;
 }
-/* The address a script's or a sheet's job carries. */
+/* The address a script's, a sheet's or a request's job carries. */
 static const char *rp_job_url(const RpJob *j) {
+    if(j->kind==YONDER_JOB_FETCH) return ((const yonder_fetch_job_t *)j->work.job)->url;
     return j->kind==YONDER_JOB_SCRIPT ? ((const yonder_script_job_t *)j->work.job)->url
                                       : ((const yonder_sheet_job_t *)j->work.job)->url;
 }
-/* The identity a script's or a sheet's job carries, which the kept index
- * records beside its address: a script's token, a sheet's
- * yonder_diag_sheet_identity, as the keeper writes it. */
+/* The identity of a script's or a sheet's job, which the kept index records
+ * beside its address: a script's token, a sheet's
+ * yonder_diag_sheet_identity, as the keeper writes it: a preload's place in
+ * its map, a stylesheet's in the table that waits for it now (0 when none
+ * does, whose answer goes nowhere). */
 static uint32_t rp_job_id(const RpJob *j) {
     if(j->kind==YONDER_JOB_SCRIPT) return ((const yonder_script_job_t *)j->work.job)->token;
     const yonder_sheet_job_t *s=j->work.job;
-    return yonder_diag_sheet_identity(s->index,s->preload);
+    if(s->preload) return yonder_diag_sheet_identity(s->index,true);
+    Page *owner=NULL;
+    const Sheet *sh=sheet_of_work(j->id,&owner);
+    return yonder_diag_sheet_identity(sh!=NULL ? sh->at : 0,false);
 }
 static bool rp_names(const RpEntry *e, const RpJob *j) { return rp_entry_is(e,j->kind,rp_job_url(j),rp_job_id(j)); }
 /* THE KEPT ORDER, when the answers come from a kept index (NULL when they
@@ -1004,11 +1131,20 @@ static bool rp_names(const RpEntry *e, const RpJob *j) { return rp_entry_is(e,j-
  * order they ran there whatever order the replay submitted them in. */
 static RpIndex *rp_order;
 
+/* A script whose bytes its job carries, a blob: entry's or a data: URL's
+ * (a worker's may be either): the script job reads them and fetches
+ * nothing, so the replay answers it from what it carries (rp_fed_script)
+ * and its kept line is no network's answer: it takes no turn in the kept
+ * order and is never owed one. A blob: address is a fresh one each time
+ * the page makes it, so it could not be named again in any case. */
+static bool rp_carried(uint32_t kind, const char *url) {
+    return kind==YONDER_JOB_SCRIPT && (!strncmp(url,"blob:",5) || !strncmp(url,"data:",5));
+}
 /* The first index line no job has taken: the next the kept order hands
  * over. NULL when every line is taken. */
 static const RpEntry *rp_next_line(void) {
     for(size_t i=0;rp_order!=NULL && i<rp_order->n;i++)
-        if(rp_order->e[i].used==0) return &rp_order->e[i];
+        if(rp_order->e[i].used==0 && !rp_carried(rp_order->e[i].kind,rp_order->e[i].url)) return &rp_order->e[i];
     return NULL;
 }
 /* Whether a line for this job is still to come in the kept order. */
@@ -1018,17 +1154,39 @@ static bool rp_line_left(const RpJob *j) {
             return true;
     return false;
 }
-/* A sheet's job that carries its input: a stylesheet fed a preload's
- * retained response (style_preload.inc), which fetches nothing, so no kept
- * line is its. */
+/* A job that carries its input, which fetches nothing, so no kept line is
+ * its: a stylesheet fed a preload's retained response
+ * (style_preload.inc), and a carried script (rp_carried). */
 static bool rp_fed(const RpJob *j) {
+    if(j->kind==YONDER_JOB_SCRIPT) return rp_carried(j->kind,rp_job_url(j));
     return j->kind==YONDER_JOB_SHEET && ((const yonder_sheet_job_t *)j->work.job)->input_present;
 }
-/* Whether job `j` may be answered now: a navigation's and a fed sheet's at
- * once; a script's or a sheet's when it is the job the kept order's next
- * line names, or has no line left at all (which makes it incomplete). */
+/* A carried script's product as script_job.c makes it from what it carries
+ * (rp_carried): the blob entry's bytes, or the data: URL's body, read as
+ * text under the charset its type names. */
+static void *rp_fed_script(const yonder_script_job_t *job) {
+    yonder_script_t *got=os64_calloc(1,sizeof(*got));
+    os64_strcopy(got->url,sizeof(got->url),job->url);
+    size_t len=0;
+    uint8_t *body=NULL; char type[WAY_MIME_SERIALIZED_MAX];
+    if(job->blob!=NULL) {
+        len=os64_dom_blob_length(job->blob);
+        if(len<=SCRIPT_SOURCE_MAX)
+            got->source=yonder_script_decode_typed(os64_dom_blob_bytes(job->blob),len,os64_dom_blob_type(job->blob),
+                                                   job->fallback,&got->length);
+    } else if(yonder_fetch_data_url(job->url,SCRIPT_SOURCE_MAX,&body,&len,type,sizeof(type))) {
+        got->source=yonder_script_decode_typed(body,len,type,job->fallback,&got->length);
+    }
+    got->ok=got->source!=NULL;
+    os64_free(body);
+    return got;
+}
+/* Whether job `j` may be answered now: a navigation's, a fed sheet's, a
+ * carried script's and a refused request's at once; a script's or a
+ * sheet's when it is the job the kept order's next line names, or has no
+ * line left at all (which makes it incomplete). */
 static bool rp_turn_of(const RpJob *j) {
-    if(j->kind==YONDER_JOB_TRIP || rp_fed(j) || rp_order==NULL) return true;
+    if(j->kind==YONDER_JOB_TRIP || rp_fed(j) || rp_refused(j) || rp_order==NULL) return true;
     const RpEntry *head=rp_next_line();
     if(head!=NULL && rp_names(head,j)) return true;
     return !rp_line_left(j);
@@ -1051,7 +1209,11 @@ static void rp_answer(void) {
         if(i==rp_njobs) return;
         RpJob *j=&rp_jobs[i];
         void *product=NULL;
-        if(rp_fed(j)) {
+        if(rp_refused(j)) {
+            (void)j->work.run(j->work.job,NULL,NULL,&product);
+        } else if(rp_fed(j) && j->kind==YONDER_JOB_SCRIPT) {
+            product=rp_fed_script(j->work.job);
+        } else if(rp_fed(j)) {
             (void)yonder_sheet_run(j->work.job,NULL,NULL,&product);
         } else if(j->kind!=YONDER_JOB_TRIP) {
             const char *url=rp_job_url(j);
@@ -1086,7 +1248,7 @@ static void rp_left_over(void) {
     for(size_t i=0;i<rp_njobs;i++) {
         RpJob *j=&rp_jobs[i];
         if(!rp_answers(j) || j->kind==YONDER_JOB_TRIP) continue;
-        const char *kind=j->kind==YONDER_JOB_SCRIPT ? "script" : "sheet";
+        const char *kind=j->kind==YONDER_JOB_SCRIPT ? "script" : j->kind==YONDER_JOB_SHEET ? "sheet" : "request";
         j->unknown=true;
         if(!rp_turn_of(j)) rp_incomplete_add(kind,rp_job_url(j));
         else if(!rp_navigated) {
@@ -1096,7 +1258,7 @@ static void rp_left_over(void) {
         }
     }
     for(size_t i=0;rp_order!=NULL && i<rp_order->n;i++)
-        if(rp_order->e[i].used==0) {
+        if(rp_order->e[i].used==0 && !rp_carried(rp_order->e[i].kind,rp_order->e[i].url)) {
             char head[64];
             snprintf(head,sizeof(head),"never asked for %s",rp_order->e[i].kind==YONDER_JOB_SCRIPT ? "script" : "sheet");
             rp_incomplete_add(head,rp_order->e[i].url);
@@ -1140,8 +1302,8 @@ typedef struct {
     bool keep;                      /* keep_pages, as a person browsing has it */
     uint64_t budget_ms;
 } RpLoad;
-typedef enum { RP_QUIET, RP_SPENT, RP_BUSY, RP_NAVIGATED } RpEnd;
-typedef struct { RpEnd end; bool arrived; unsigned harness_failures; size_t live_after; } RpRan;
+typedef enum { RP_QUIET, RP_SPENT, RP_BUSY, RP_NAVIGATED, RP_WORKER } RpEnd;
+typedef struct { RpEnd end; bool arrived, module_asked; unsigned harness_failures; size_t live_after; } RpRan;
 
 /* The inputs the harness would give a page that names none: its agent,
  * the cookies its fake jar hands a script, its clock, and its own zone.
@@ -1173,30 +1335,99 @@ static void rp_apply_inputs(const RpLoad *load) {
     } else setenv("TZ",load->tz,1);
 }
 
-static bool rp_quiet(void) {
+/* Quiet: nothing streaming, coming or answerable, no timer, and no frame
+ * the page's scripts asked for (animation_asked), held back or not: a
+ * frame asked for by a turn's last script, or one the pacing held back,
+ * is answered in a later turn. The CSS motion and the resize step the
+ * replay never runs (REPLAY.md § 3) are not asked, so a page with a CSS
+ * animation and nothing else to do is still quiet; one whose scripts ask
+ * for every next frame runs until the budget is spent. `rest`: whether the
+ * page's workers are at rest with nothing owed (YONDER_WORKERS_AT_REST). */
+static bool rp_quiet(bool rest) {
     if(g.stream.active || g.coming.active || rp_answerable()) return false;
-    return !yonder_scripts_alive(g.page.scripts) || yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX;
+    if(!rest) return false;
+    return !yonder_scripts_alive(g.page.scripts) ||
+           (yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX && animation_asked()==YONDER_NEVER);
+}
+/* The page's dedicated workers, waited for until none runs: each is at
+ * rest or waits on the window (yonder_workers_state). They run on threads
+ * of their own, against the replay's clocks, whose reads on a worker's
+ * thread never move the window's (s_worker_reads_move is off here; a
+ * worker's microseconds are its own, s_link_thread_us). A turn taken while
+ * one runs finds whatever its thread happened to send by then, and every
+ * turn reads the window's clock, so how fast the host ran the worker would
+ * be in the record. The wait is the host's time and no part of the page's:
+ * it takes no turn and reads no clock. False when RP_WORKER_NAPS of the
+ * host's milliseconds pass first, which the replay says by name: a worker
+ * that never comes to rest has no place in a record two runs compare.
+ * `rest`, when it is asked for, is whether they settled with nothing owed.
+ * The state they settled in is the answer to give, never one asked again
+ * later: a parked thread wakes now and then on the host's clock to look at
+ * its timers, and shows as running for that instant.
+ * With none running, the queued tasks' numbers move on a turn
+ * (s_task_turn): what two workers send at once is in the order their
+ * threads were made, and all of it is before what is queued after this. */
+#define RP_WORKER_NAPS 30000
+static bool rp_workers_settle(bool *rest) {
+    for(unsigned naps=0;;naps++) {
+        yonder_workers_state_t at=yonder_workers_state(s_workers,__atomic_load_n(&now_ms,__ATOMIC_RELAXED));
+        if(rest!=NULL) *rest=at==YONDER_WORKERS_AT_REST;
+        if(at!=YONDER_WORKERS_RUNNING) __atomic_add_fetch(&s_task_turn,1,__ATOMIC_RELEASE);
+        if(at!=YONDER_WORKERS_RUNNING) return true;
+        if(naps>=RP_WORKER_NAPS) return false;
+        link_nap();
+    }
 }
 /* The loop turned as main turns it when nobody touches the page (no input
- * is dispatched: REPLAY.md § 5), the clock moved a tick at a time when
- * a turn finds nothing to do, until the page is quiet, the budget is
- * spent, it asks for the next turn for ever, or it starts a navigation of
- * its own. A navigation to a file takes no job (open_local reads it at
- * once), so it shows as a load the replay did not start: the record
- * sequence (`next`, where it stood after the page's own load) moved. */
+ * is dispatched: REPLAY.md § 5), each stage of a turn once the page's
+ * workers have settled (rp_workers_settle), and the clock moved a tick at a
+ * time when a turn leaves nothing to do, until the page is quiet, the
+ * budget is spent, it asks for the next turn for ever, a worker never comes
+ * to rest, or it starts a navigation of its own. A navigation to a file
+ * takes no job (open_local reads it at once), so it shows as a load the
+ * replay did not start: the record sequence (`next`, where it stood after
+ * the page's own load) moved. */
 static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
-    uint64_t waited=0; unsigned busy=0;
+    uint64_t waited=0, framed=0; unsigned busy=0; bool any_frame=false;
     for(;;) {
+        if(!rp_workers_settle(NULL)) return RP_WORKER;
         rp_answer();
-        /* The display's frame, answered at once at the window's time in a
-         * turn that finds frame work due, and closed when the turn is done
-         * (REPLAY.md § 3, the window's frames). */
-        if(frame_work_due()<=yonder_now_ms()) host_frame();
-        bool more=stream_turn();
+        if(!rp_workers_settle(NULL)) return RP_WORKER;
+        /* The display's frame, answered at the window's time in a turn
+         * that finds frame work due, and closed when the turn is done
+         * (REPLAY.md § 3, the window's frames). A display gives one frame a
+         * period, so the next is answered only once the clock has moved
+         * RP_FRAME_MS past the last; the clock moves a tick at a time in an
+         * idle turn, so a page asking for every next frame is answered
+         * every second tick, 20 ms apart, until the budget is spent
+         * (rp_quiet), instead of asking for the next turn for ever. */
+        if(frame_work_due()<=yonder_now_ms() && (!any_frame || yonder_now_ms()-framed>=RP_FRAME_MS)) {
+            host_frame();
+            framed=yonder_now_ms(); any_frame=true;
+        }
+        /* Each stage once the workers the last one woke have settled, so
+         * how fast they ran does not decide which of a turn's stages finds
+         * what they sent. One that never settles ends the replay when the
+         * turn is done. */
+        workers_turn();
+        bool settled=rp_workers_settle(NULL), more=stream_turn(), rest=false;
+        settled=settled && rp_workers_settle(NULL);
         more=coming_turn() || more;
+        settled=settled && rp_workers_settle(NULL);
         more=script_turn() || more;
+        sheets_settle();
+        settled=settled && rp_workers_settle(NULL);
         more=bodies_turn() || more;
         frame_close();
+        settled=settled && rp_workers_settle(&rest);
+        if(!settled) return RP_WORKER;
+        /* The window paints at the end of every turn and then says so
+         * (motion_painted), which is what clears the frame's painting
+         * marks: left set, raf_painting keeps the next display frame from
+         * being asked for, and a page's requestAnimationFrame callback
+         * runs once and never again. The replay draws no pixels, but the
+         * turn ends as the window's does. */
+        motion_painted();
         pictures_settle();
         if(g.coming.active && yonder_now_ms()>=g.coming.due) { coming_show(); more=true; }
         if(!rp_navigated && s_diag.next!=next) {
@@ -1205,13 +1436,18 @@ static RpEnd rp_settle(uint64_t budget_ms, uint32_t next) {
         }
         if(rp_navigated)
             return RP_NAVIGATED;
-        if(more) {
+        /* A turn with more to do is followed by another before the clock
+         * moves, and so is one that leaves the page's scripts a task to
+         * run, as the window's sleep would end at once: a worker's answer
+         * to what the turn sent it, or a message behind a record of the
+         * worker's that is no task, which a take stops at. */
+        if(more || (g.scripts_on && g.page.scripts!=NULL && scripts_owed(g.page.scripts))) {
             if(++busy>=RP_BUSY_MAX) return RP_BUSY;
             continue;
         }
-        busy=0;
-        if(rp_quiet()) return RP_QUIET;
+        if(rp_quiet(rest)) return RP_QUIET;
         if(waited>=budget_ms) return RP_SPENT;
+        busy=0;
         now_ms+=RP_TICK_MS; clock_us+=RP_TICK_MS*1000; waited+=RP_TICK_MS;
     }
 }
@@ -1224,7 +1460,7 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     unsigned failed=failures;
     rp_lookup=lookup; rp_lookup_ctx=ctx; rp_order=order;
     rp_said.n=0; rp_incomplete=0; rp_unfinished=false;
-    rp_trip_expected=!load->local; rp_navigated=false;
+    rp_trip_expected=!load->local; rp_navigated=false; rp_module_asked=false;
     /* A text context of the page's own: what one page's glyphs left in its
      * caches is neither a later page's to find nor held against it. */
     os64_text_options_t options={.memory={.alloc=probe_alloc,.free=probe_free},
@@ -1232,7 +1468,11 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     check(os64_text_create(&options,&probe_text)==OS64_FONT_OK,"replay: a text context");
     check(os64_text_font_bitmap(probe_text,&probe_font)==OS64_FONT_OK,"replay: its bitmap face");
     stream_window();
+    workers_begin();
     pool_submit_hook=rp_submit; pool_cancel_hook=rp_cancel;
+    /* A request that outlives its page is taken and never answered, as any
+     * a script makes: the lane's wire stays held. */
+    ol_begin();
     g.scripts_on=load->scripts; g.script_ms=(uint64_t)load->script_seconds*1000;
     /* The heap and the document ceilings yonder runs a page with by
      * default: a record does not say which a page had (DEBTS.md). */
@@ -1244,6 +1484,12 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     g.modern=load->modern; g.zoom=load->zoom; s_dark=load->dark; s_reduce_motion=load->reduce;
     s_animations=!load->still;
     rp_apply_inputs(load);
+    /* The counter's rate is found at a process's first layout, a read of
+     * the clock (page_layout_least), so it is found before the page's clock
+     * starts: a page read by a process that has read others would otherwise
+     * be a read short of the same page in one of its own. */
+    if(s_counter_per_ms==0) (void)counter_per_ms();
+    fake_entropy_state=FAKE_ENTROPY_SEED;
     layout();
     g.root.bounds.w+=load->width-g.view.bounds.w;
     g.root.bounds.h+=load->height-g.view.bounds.h;
@@ -1273,11 +1519,14 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
         check(false,"replay self-test: a harness check made to fail, to prove its page is unjudged");
     rp_left_over();
     ran.arrived=page_doc(&g.page)!=NULL;
+    ran.module_asked=rp_module_asked;
     /* ONLY A PAGE REPLAYED TO A VERDICT IS JUDGED (yonder_corpus_diff.py):
      * what stopped short says why, on the record itself, so its lines are
      * never read as the page's. A page that went elsewhere has said so. */
     if(ran.end==RP_BUSY)
         rp_unfinished_add("it asked for the next turn for ever");
+    else if(ran.end==RP_WORKER)
+        rp_unfinished_add("a worker never came to rest");
     else if(ran.end!=RP_NAVIGATED && !ran.arrived) {
         char why[96];
         snprintf(why,sizeof(why),"%s when the replay's %lu s were spent",
@@ -1286,20 +1535,47 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
                  (unsigned long)(load->budget_ms/1000));
         rp_unfinished_add(why);
     }
-    /* Leaving, in yonder's own order as it closes: the pool first, which
-     * lets go of what it still holds, then the pages, which write their
-     * records, the session history the page's own entries are in, and
+    /* Leaving, in yonder's own order as it closes: the workers told to go,
+     * the pool, which lets go of what it still holds, the workers' threads
+     * joined, then the pages, a window's question
+     * the page asked going with its host, which write their records, the
+     * session history the page's own entries are in, the links' end, and
      * after the departure write, which reads their counts, the canvases'
      * kept draws. */
     clock_step=0;
+    yonder_workers_leave_begin(s_workers);
     rp_release_all();
     pool_submit_hook=NULL; pool_cancel_hook=NULL; pool_open=false; g.pool=NULL; rp_order=NULL;
+    yonder_workers_free(s_workers); s_workers=NULL;
     if(g.stream.active) stream_drop();
     inputs_drop();
+    window_host_going(g.page.scripts);
     yonder_scripts_free(g.page.scripts); g.page.scripts=NULL;
     forms_drop();
     page_clear(&g.page); page_clear(&g.coming.page);
     way_history_clear(&g.way);
+    windows_leave();
+    ol_end();
+    /* The link table is the window's, made at the page's first ask for a
+     * window, and yonder's process ending is what lets it go; a run ends a
+     * window and not its process, so it goes here, with what the window
+     * counts beside it, and the next page the process loads starts in a
+     * window that never asked. A replay answers no question, so no window
+     * was started and no link holds a thread; one that did would be read
+     * freed under it, and is a check that fails instead. */
+    if(s_links!=NULL) {
+        links_counts_t c; links_counts(s_links,&c);
+        bool idle=c.live==0;
+        for(uint32_t i=0;i<LINKS_SLOTS && idle;i++) {
+            links_info_t info; links_info(s_links,i,&info);
+            idle=info.state==LINKS_FREE;
+        }
+        check(idle,"replay: no window the page asked for is left linked when it is left");
+        if(idle) links_free(s_links);
+        s_links=NULL;
+        memset(s_mirrors,0,sizeof(s_mirrors)); s_document_sent[0]='\0'; s_document_serial=0;
+    }
+    s_aimed_in_place=0; s_coop_switches=0;
     yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
     /* The list of canvases a paint acknowledges unseen is the process's,
      * kept between paints, and yonder's process ending is what lets it go;
@@ -1728,6 +2004,9 @@ static int rp_replay_page(const char *kept, const char *out, const char *name, u
         snprintf(why,sizeof(why),"it was kept %s",r.facts[F_KEPT]);
         unjudged=why; goto judge;
     }
+    /* A REPLAY IS ONE WINDOW ALONE (RpWindows): a page whose window asked
+     * for another, or was opened by one, is never compared. */
+    if((unjudged=rp_windows_why(r.windows))!=NULL) goto judge;
     path=rp_cat(base,".html","");
     got=rp_fs_read(path,&bytes,&len,&fault);
     free(path);
@@ -1938,7 +2217,7 @@ static bool rp_one_process(const char *kept, const char *out, const char *name, 
         if(rp_dirty_page!=NULL && !strcmp(name,rp_dirty_page)) {
             /* What a page could leave behind: the console's buffer full,
              * and the allocator set to fail at its next ask. */
-            output_len=sizeof(output); fail_at=attempts+1;
+            output_len=sizeof(output); cut_arm(&engine_cut,attempts+1);
         }
         /* A status naming a state the record does not say. */
         if(rp_lie_page!=NULL && !strcmp(name,rp_lie_page)) code=RP_CHILD_BASE+RP_UNFINISHED;
@@ -2360,10 +2639,15 @@ static bool rp_same(const char *name, const char *a, const char *b, const char *
         if(going!=NULL && *y && yl==gl && !memcmp(y,going,gl)) { going=NULL; y+=yl+(ye?1:0); continue; }
         bool stages=xl>14 && yl>14 && !strncmp(x,"paint stages: ",14) && !strncmp(y,"paint stages: ",14);
         bool heap=xl>13 && yl>13 && !strncmp(x,"script heap: ",13) && !strncmp(y,"script heap: ",13);
+        /* A worker's line is its thread's measure (WORKERS.md § The record),
+         * which no two runs of a thread share; its address is compared. */
+        const char *xr=xl>7 && !strncmp(x,"worker ",7) ? rp_find(x,xl,": ran ",6) : NULL;
+        const char *yr=yl>7 && !strncmp(y,"worker ",7) ? rp_find(y,yl,": ran ",6) : NULL;
+        bool worker=xr!=NULL && yr!=NULL && xr-x==yr-y && !memcmp(x,y,(size_t)(xr-x));
         bool census=(xl>6 && yl>6 && !strncmp(x,"memory",6) && !strncmp(y,"memory",6)) ||
                     (xl>8 && yl>8 && !strncmp(x,"census: ",8) && !strncmp(y,"census: ",8));
         bool paint=xl>7 && yl>7 && !strncmp(x,"paint: ",7) && !strncmp(y,"paint: ",7) && rp_paint_same(x,xl,y,yl);
-        if(!stages && !heap && !census && !paint && (xl!=yl || memcmp(x,y,xl))) {
+        if(!stages && !heap && !census && !paint && !worker && (xl!=yl || memcmp(x,y,xl))) {
             if(same) printf("  %s: the replay's record differs from the page's own\n",name);
             printf("    kept:   %.*s\n    replay: %.*s\n",(int)xl,x,(int)yl,y);
             same=false;
@@ -2466,9 +2750,33 @@ typedef enum { RP_COPY, RP_DROP_SCRIPT_LINE, RP_BAD_NUMBER, RP_NO_MEMORY, RP_FUL
                RP_SWAP_NUMBERS, RP_BIG_LINES, RP_JUNK_BYTES, RP_V1, RP_V3, RP_EMPTY_INDEX, RP_NO_VERSION,
                RP_CR, RP_INDEX_CONTROL, RP_SECOND_ADDRESS, RP_LEADING_ZERO, RP_NOT_UTF8, RP_PAST_END,
                RP_SECOND_VERDICT, RP_PLACEHOLDER, RP_FEWER_LINES, RP_ESCAPED_NOT_UTF8, RP_SECOND_KEPT,
-               RP_SECOND_VERSION } RpEdit;
+               RP_SECOND_VERSION, RP_BLOCK_QUIET, RP_BLOCK_ASKED, RP_BLOCK_UNREAD, RP_BLOCK_SHORT,
+               RP_BLOCK_OPENED } RpEdit;
 /* The fact RP_DROP_FACT takes out of the record. */
 static const char *rp_drop_fact;
+/* A WINDOWS BLOCK as diag_windows (yonder.c) writes one, put in a record
+ * for each RP_BLOCK_ edit: every count 0 (QUIET); one question asked
+ * and withdrawn (ASKED); the refusals' line without its last count
+ * (UNREAD); the block without its refusals' line (SHORT, which is UNREAD
+ * too); and a window a script opened, which counts nothing (OPENED).
+ * Each differs from QUIET on one line, so one rule alone can tell it. */
+#define RP_WINDOWS_ROLE(role) "windows: " role ", popups ask, live 0 of 8; opened 0, found 0, unlinked 0; " \
+    "policy switches 0, severed by policy 0; another version 0\n"
+#define RP_WINDOWS_ASKS(asked, withdrawn) "questions: asked " asked ": yes 0, no 0, withdrawn " withdrawn "; refused: " \
+    "off 0, a question up 0, after a No 0, the limit 0; aimed at a window, read in place 0\n" \
+    "windows jar: first load held: end 0, link ended 0, late 0, superseded 0; removals forgotten 0\n"
+#define RP_WINDOWS_REFUSED "windows refused: popups off 0, at the limit 0, long name 0, javascript 0, no memory 0"
+static const char *rp_windows_block(RpEdit edit) {
+    switch(edit) {
+    case RP_BLOCK_QUIET: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("0","0") RP_WINDOWS_REFUSED ", spawn failed 0\n";
+    case RP_BLOCK_ASKED: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("1","1") RP_WINDOWS_REFUSED ", spawn failed 0\n";
+    case RP_BLOCK_UNREAD: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("0","0") RP_WINDOWS_REFUSED "\n";
+    case RP_BLOCK_SHORT: return RP_WINDOWS_ROLE("an opener") RP_WINDOWS_ASKS("0","0");
+    case RP_BLOCK_OPENED: return RP_WINDOWS_ROLE("opened by a script") RP_WINDOWS_ASKS("0","0") RP_WINDOWS_REFUSED
+                                   ", spawn failed 0\n";
+    default: return NULL;
+    }
+}
 
 /* The kept page `name` copied from `kept` into `dir`, with `edit` made to
  * it. The problems found. */
@@ -2538,6 +2846,17 @@ static unsigned rp_copy_page(const char *kept, const char *name, const char *dir
                 if(len>=4 && !strcmp(text+len-4,YONDER_DIAG_END "\n")) len-=4;
                 text=realloc(text,len+strlen(add)+5); memcpy(text+len,add,strlen(add)); len+=strlen(add);
                 memcpy(text+len,YONDER_DIAG_END "\n",5); len+=4;
+            }
+            if(!strcmp(kFiles[f],".txt") && rp_windows_block(edit)!=NULL) {
+                /* Before its `end`, where yonder writes the block among
+                 * the plain facts. */
+                const char *add=rp_windows_block(edit);
+                if(len<4 || strcmp(text+len-4,YONDER_DIAG_END "\n")) { printf("  %s: the record has no end\n",dir); bad++; }
+                else {
+                    len-=4;
+                    text=realloc(text,len+strlen(add)+5); memcpy(text+len,add,strlen(add)); len+=strlen(add);
+                    memcpy(text+len,YONDER_DIAG_END "\n",5); len+=4;
+                }
             }
             if(!strcmp(kFiles[f],".txt") && edit==RP_CUT) {
                 /* Cut short just before its `end`, as a quota would cut it,
@@ -2752,7 +3071,10 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
      * index's version line again after its lines, a plain fact
      * whose bytes are not UTF-8, a line past `end`, a second verdict, the
      * claim's placeholder never replaced, a `kept lines` one short of its
-     * index, and an agent escaped to a byte that is no part of UTF-8: none
+     * index, an agent escaped to a byte that is no part of UTF-8, and a
+     * windows block counting a question asked, one missing a count, one
+     * missing a line of counts, and one of a window a script opened
+     * (rp_windows_block): none
      * is judged, each says why on a record of its own, and
      * each makes the answer 2. */
     static const struct { const char *dir; RpEdit edit; const char *why; } kRefused[]={
@@ -2784,7 +3106,11 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
         {"/secondverdict",RP_SECOND_VERDICT,"it is not a whole page file: a second verdict line"},
         {"/placeholder",RP_PLACEHOLDER,"its name was claimed and its record never written"},
         {"/fewerlines",RP_FEWER_LINES,"its record says its index holds 2 lines, and it holds 3"},
-        {"/escapednotutf8",RP_ESCAPED_NOT_UTF8,"it is not a whole page file: a field that escapes to bytes that are not UTF-8"}};
+        {"/escapednotutf8",RP_ESCAPED_NOT_UTF8,"it is not a whole page file: a field that escapes to bytes that are not UTF-8"},
+        {"/windowasked",RP_BLOCK_ASKED,kWindowAsked},
+        {"/windowunread",RP_BLOCK_UNREAD,kWindowUnread},
+        {"/windowshort",RP_BLOCK_SHORT,kWindowUnread},
+        {"/windowopened",RP_BLOCK_OPENED,kWindowOpened}};
     for(size_t i=0;i<sizeof(kRefused)/sizeof(kRefused[0]);i++) {
         dir=rp_cat(work,kRefused[i].dir,"");
         bad+=rp_copy_page(kept,name,dir,kRefused[i].edit);
@@ -2830,6 +3156,19 @@ static unsigned rp_corpus_cases(const char *work, const char *kept, const char *
         }
         free(record); free(dir);
     }
+
+    /* A WINDOWS BLOCK THAT COUNTS NOTHING (RpWindows) says its window asked
+     * for none: the page is judged as one with no block is. Its replay
+     * writes no block, and nothing compares a kept record's plain facts
+     * with its replay's (REPLAY.md § 5). */
+    dir=rp_cat(work,"/windowquiet","");
+    bad+=rp_copy_page(kept,name,dir,RP_BLOCK_QUIET);
+    rc=rp_replay_copy(dir,name,60000,&t,&record);
+    if(rc!=0 || t.states[RP_UNJUDGED]!=0 || t.states[RP_VERDICT]!=1 || record==NULL ||
+       strstr(record,"\nREPLAY state: verdict\n")==NULL) {
+        printf("  a record whose windows block counts nothing was not judged (%d)\n",rc); bad++;
+    }
+    free(record); free(dir);
 
     /* No time to finish: every page that did not arrive says so on its
      * record, and none is clean. */
@@ -3570,10 +3909,49 @@ static unsigned rp_paint_cases(void) {
     return bad;
 }
 
+/* A WORKER SLOW TO WAKE LEAVES THE RECORD AS IT WAS (rp_settle): each kept
+ * page that started a worker, replayed again with every thread that waited
+ * for a ring slow to go on, comes to the page's own record. A worker is
+ * otherwise nearly always done before the window looks, and a turn that did
+ * not wait for it would differ once in many runs. The problems found; no
+ * page having a worker is one. The wait is longer than a turn takes, so a
+ * window that does not wait has gone on without the worker. */
+#define RP_SLOW_WAKE_MS 50
+static unsigned rp_slow_worker_cases(const char *work, const char *kept) {
+    unsigned bad=0, pages=0;
+    char **records=NULL; size_t n=0;
+    RpFault fault;
+    char *slow=rp_cat(work,"/slow-workers","");
+    if(rp_fs_list(kept,".txt",&records,&n,&fault)!=RP_FS_OK) bad++;
+    for(size_t i=0;i<n;i++) {
+        char *k=rp_cat(kept,"/",records[i]), *text=rp_file(k,NULL);
+        if(text!=NULL && strstr(text,"\nworkers: ")!=NULL) {
+            RpTally t={0};
+            pages++;
+            s_link_slow_wake_ms=RP_SLOW_WAKE_MS;
+            (void)rp_replay_dir(kept,slow,60000,records[i],&t);
+            s_link_slow_wake_ms=0;
+            char *b=rp_cat(slow,"/",records[i]), *y=rp_file(b,NULL), *going=rp_going(y);
+            if(y==NULL || !rp_same(records[i],text,y,going)) {
+                printf("  %s: replayed with slow workers, it came to another record\n",records[i]);
+                bad++;
+            }
+            free(going); free(y); free(b);
+        }
+        free(text); free(k);
+    }
+    rp_fs_names_free(records,n);
+    free(slow);
+    if(pages==0) { printf("  no kept page started a worker\n"); bad++; }
+    return bad;
+}
+
 static int rp_self_test(const char *work) {
-    char kept[4096], out[4096];
+    char kept[4096], out[4096], apart_dir[4096], waiting_dir[4096];
     snprintf(kept,sizeof(kept),"%s/kept",work); snprintf(out,sizeof(out),"%s/out",work);
-    if(!rp_put_dir(kept) || !rp_put_dir(out)) {
+    snprintf(apart_dir,sizeof(apart_dir),"%s/windows",work);
+    snprintf(waiting_dir,sizeof(waiting_dir),"%s/modules",work);
+    if(!rp_put_dir(kept) || !rp_put_dir(out) || !rp_put_dir(apart_dir) || !rp_put_dir(waiting_dir)) {
         fprintf(stderr,"replay self-test: cannot make %s\n",kept); return 2;
     }
     /* The hand-made pages: a sheet that imports another, a label it is read
@@ -3581,7 +3959,8 @@ static int rp_self_test(const char *work) {
      * measures; a text body with a byte order mark; a file's page with a
      * script beside it; an error page; a page whose script's fetch failed,
      * with a module and a global it lacks; a page too deep to read to its
-     * end; and a picture asked for by itself. */
+     * end; a picture asked for by itself; and pages that animate with no
+     * timer. */
     static const RpServed kServed[]={
         /* Its selector matches the page's windows-1252 class only when read
          * as the UTF-8 its response says it is. */
@@ -3598,6 +3977,20 @@ static int rp_self_test(const char *work) {
         {"file:///pages/f.js","document.title='from the file'; setTimeout(function(){ document.body.className='later' },250)",
          NULL,NULL},
         {"http://fixture.test/M%49SSING/MISSING/s.js","document.body.className='came'",NULL,NULL},
+        /* A dedicated worker's script, kept as a page's script is and so
+         * answered again in the replay (WORKERS.md § The binding). */
+        {"http://fixture.test/w.js","onmessage=function(e){postMessage('worker:'+e.data)}",NULL,NULL},
+        /* A worker's importScripts, kept under the worker's token as its
+         * own script is: one of its origin's, and one of another origin's
+         * whose throw is muted to a NetworkError. */
+        {"http://fixture.test/wi.js","var r=[];importScripts('wl.js');r.push(self.lib);"
+         "try{importScripts('http://other.fixture.test/wt.js')}catch(e){r.push(e.name)}postMessage(r.join(' '))",NULL,NULL},
+        {"http://fixture.test/wl.js","self.lib='from lib'",NULL,NULL},
+        /* A worker's synchronous request, which the replay refuses at once:
+         * it answers the page with the error's name. */
+        {"http://fixture.test/ws.js","var x=new XMLHttpRequest();x.open('GET','nothing.txt',false);"
+         "try{x.send();postMessage('sent '+x.status)}catch(e){postMessage(e.name)}",NULL,NULL},
+        {"http://other.fixture.test/wt.js","throw new Error('boom')",NULL,NULL},
         {NULL,NULL,NULL,NULL}};
     static char deep[16384];
     size_t at=(size_t)snprintf(deep,sizeof(deep),"<p id=t>deep</p>");
@@ -3609,6 +4002,48 @@ static int rp_self_test(const char *work) {
          "<p id=out class=caf\xE9>caf\xE9</p><script src=m.js></script><canvas></canvas>",
          rp_head(200,"OK","text/html","windows-1252","https://fixture.test/final",true,WAY_BODY_HTML),
          "sheetUnread charsetLost","field-sizing m.js:",0,false,false,false},
+        {"a dedicated worker, its script kept and answered again","http://fixture.test/worker",
+         "<!doctype html><p id=out></p><script>var w=new Worker('w.js');"
+         "w.onmessage=function(e){if(e.data!='worker:ping')workerUnheard();document.getElementById('out').textContent=e.data};"
+         "w.postMessage('ping')</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker",false,WAY_BODY_HTML),
+         "workerUnheard FAILED","workers: 1 started",0,false,false,false},
+        {"a worker's imported scripts, kept and answered again","http://fixture.test/worker-import",
+         "<!doctype html><p id=out></p><script>var w=new Worker('wi.js');"
+         "w.onmessage=function(e){if(e.data!='from lib NetworkError')importUnheard();"
+         "document.getElementById('out').textContent=e.data}</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker-import",false,WAY_BODY_HTML),
+         "importUnheard FAILED","workers: 1 started",0,false,false,false},
+        /* A worker's script that carries its bytes, labelled windows-1252:
+         * the replay reads it under its label as the live job does. */
+        {"a carried worker script in windows-1252","http://fixture.test/worker-1252",
+         "<!doctype html><p id=out></p><script>"
+         "var w=new Worker('data:text/javascript;charset=windows-1252,postMessage(%22caf%E9%80%22)');"
+         "w.onmessage=function(e){if(e.data!='caf\\u00e9\\u20ac')workerUndecoded();"
+         "document.getElementById('out').textContent=e.data}</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker-1252",false,WAY_BODY_HTML),
+         "workerUndecoded FAILED","workers: 1 started",0,false,false,false},
+        /* Two workers sending three messages each from one tick, each
+         * working between its sends: the page takes them in the order the
+         * workers were made, each worker's in its own order, whichever
+         * thread the host ran first. A turn taken while they run would
+         * take a message before its worker's next was sent. */
+        {"two workers' messages from one tick, in a fixed order","http://fixture.test/workers-two",
+         "<!doctype html><p id=out></p><script>var s='',n=0;"
+         "function heard(e){s+=e.data;if(++n==6){document.getElementById('out').textContent=s;if(s!='AAABBB')orderLost(s)}}"
+         "var a=new Worker('data:text/javascript,for(var i=0;i<3;i++){for(var k=0;k<1e6;k++);postMessage(%22A%22)}');a.onmessage=heard;"
+         "var b=new Worker('data:text/javascript,for(var i=0;i<3;i++){for(var k=0;k<1e6;k++);postMessage(%22B%22)}');b.onmessage=heard</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/workers-two",false,WAY_BODY_HTML),
+         "orderLost FAILED","workers: 2 started",0,false,false,false},
+        /* A worker's synchronous request is refused at once, as the page's
+         * own is: never waited out to the worker's budget. */
+        {"a worker's synchronous request, refused at once","http://fixture.test/worker-sync",
+         "<!doctype html><p id=out></p><script>var w=new Worker('ws.js');"
+         "w.onmessage=function(e){if(e.data!='NetworkError')syncUnrefused();"
+         "document.getElementById('out').textContent=e.data}</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker-sync",false,WAY_BODY_HTML),
+         "syncUnrefused","\nverdict: 1 FAILED\nworkers: 1 started\nFAILED request: GET http://fixture.test/nothing.txt (worker)",
+         0,false,false,false},
         {"a text body","http://fixture.test/notes.txt","\xEF\xBB\xBFplain <b>text</b> caf\xC3\xA9\n",
          rp_head(200,"OK","text/plain","","http://fixture.test/notes.txt",false,WAY_BODY_TEXT),NULL,"body:",0,false,false,false},
         {"a file's page, its script, and a timer that fires after it is shown","file:///pages/f.html",
@@ -3679,6 +4114,35 @@ static int rp_self_test(const char *work) {
          rp_head(200,"OK","text/html","","http://fixture.test/other",false,WAY_BODY_HTML),
          NULL,"agent_other_agent_2 cookie_kept_yes clock_1600000000123 zone_120 dark_111 motion_122 wide_720 high_280 "
          "animate_704",0,false,false,true},
+        /* Animation frames on pages with no timer, each frame's work naming
+         * a global it looks for: a frame asked for from a frame's callback
+         * is answered in a later turn, and a page that asks for every next
+         * frame is answered until the budget is spent (rp_quiet), its
+         * 2500th frame 50 s in. */
+        {"a frame asked for from a frame, with no timer","http://fixture.test/raf-twice",
+         "<!doctype html><p>twice</p><script>function say(x){try{eval(x)}catch(e){}}"
+         "requestAnimationFrame(function(){say('rafOnceRan');requestAnimationFrame(function(){say('rafTwiceRan')})})"
+         "</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/raf-twice",false,WAY_BODY_HTML),
+         NULL,"rafOnceRan rafTwiceRan",0,false,false,false},
+        {"a page that animates for ever, with no timer","http://fixture.test/raf-loop",
+         "<!doctype html><p>loop</p><script>function say(x){try{eval(x)}catch(e){}}"
+         "var n=0;function f(){n++;if(n==1)say('loopFirst');if(n==2)say('loopSecond');if(n==2500)say('loopLong');"
+         "requestAnimationFrame(f)}requestAnimationFrame(f)</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/raf-loop",false,WAY_BODY_HTML),
+         NULL,"loopFirst loopSecond loopLong",0,false,false,false},
+        /* A worker that leaves two rejections behind each message it sends
+         * back, on a page with no timer. The first is an error event of the
+         * page's and the second a note for its record, which is no task and
+         * stands ahead of the second message: the turn that takes it runs
+         * nothing, and the message is one more turn's (rp_settle). */
+        {"a worker's message behind its note, with no timer","http://fixture.test/worker-notes",
+         "<!doctype html><p>notes</p><script>function say(x){try{eval(x)}catch(e){}}"
+         "var w=new Worker(URL.createObjectURL(new Blob([\"onmessage=function(e){postMessage(e.data);"
+         "Promise.reject('left');Promise.reject('also left')}\"])));w.onmessage=function(e){say('heard_'+e.data)};"
+         "w.postMessage('one');w.postMessage('two')</script>",
+         rp_head(200,"OK","text/html","","http://fixture.test/worker-notes",false,WAY_BODY_HTML),
+         NULL,"heard_one heard_two",0,false,false,false},
     };
     const char *dirs[]={"tools/yonder_loop_fixture","tools/yonder_script_fixture","tools/pages"};
     unsigned pages=0, bad=0;
@@ -3706,6 +4170,9 @@ static int rp_self_test(const char *work) {
             }
             size_t count=set<3 ? nfiles : sizeof(hand)/sizeof(hand[0]);
             for(size_t i=0;i<count;i++) {
+                /* It draws its heap's live readings, which are another
+                 * process's in a replay (REPLAY.md § 3). */
+                if(set<3 && !strcmp(files[i],"performance-memory.html")) continue;
                 char address[512], *file=NULL; size_t len=0;
                 RpLoad load={0};
                 RpSite site={set<3 ? dirs[set] : NULL,kServed};
@@ -3734,6 +4201,12 @@ static int rp_self_test(const char *work) {
                 rp_harness_inputs(&load);
                 if(set==3 && hand[i].other) rp_other_inputs(&load);
                 fake_reset(); snprintf(fake_dirs[nfake_dirs++],256,"/tmp/kept");
+                /* The console's capture emptied, as a new yonder's own
+                 * output starts: it is the harness's, of a fixed size, and
+                 * a capture the pages before had filled would refuse this
+                 * page's console.log, which no replay of it (a process of
+                 * its own) would. */
+                output_len=0;
                 size_t live_before=live;
                 RpRan ran=rp_run(&load,rp_site_lookup,&site,NULL);
                 pages++;
@@ -3747,7 +4220,21 @@ static int rp_self_test(const char *work) {
                     rp_add(&went,name,strlen(name)); rp_add(&went,"\t",1);
                     rp_add(&went,rp_first[RP_INCOMPLETE]+11,strlen(rp_first[RP_INCOMPLETE]+11)); rp_add(&went,"\n",1);
                 }
-                if(record==NULL || !rp_copy_kept(kept) || ran.harness_failures!=0 || ran.live_after!=live_before) {
+                /* A page whose window asked for a window, or was opened by
+                 * one, is written out apart (rp_windows_why), and so is one
+                 * that never arrived waiting on a module, which this run
+                 * fetches no more than a replay does (rp_module_asked), so
+                 * yonder kept nothing of it but its record: every page in
+                 * `kept` is one a replay judges, which the shell's later
+                 * passes over it require. */
+                const char *apart=NULL;
+                RpRecord read;
+                if(record!=NULL && rp_record_read(record,wlen,&read)==NULL) {
+                    apart=rp_windows_why(read.windows);
+                    rp_record_free(&read);
+                }
+                const char *to=apart!=NULL ? apart_dir : !ran.arrived && ran.module_asked ? waiting_dir : kept;
+                if(record==NULL || !rp_copy_kept(to) || ran.harness_failures!=0 || ran.live_after!=live_before) {
                     printf("  %s (%s): %s\n",address,set<3 ? files[i] : hand[i].what,
                         record==NULL ? "no record" : ran.harness_failures ? "harness checks failed" :
                         ran.live_after!=live_before ? "did not let go of what it held" : "not written out");
@@ -3817,7 +4304,55 @@ static int rp_self_test(const char *work) {
     unsigned gone=0;
     char **records=NULL; size_t nrecords=0;
     RpFault fault;
-    if(rp_fs_list(kept,".txt",&records,&nrecords,&fault)!=RP_FS_OK || nrecords!=pages) bad++;
+    /* The pages kept apart for their window, replayed as a corpus of their
+     * own: each is unjudged, by the reason its kept record gives, and none
+     * is replayed. A fixture asks for a window as it loads, so there is at
+     * least one, and a keeper that stopped keeping it apart is a case that
+     * fails. */
+    unsigned apart=0;
+    {
+        RpTally w={0};
+        char *apart_out=rp_cat(work,"/windows-out","");
+        int wrc=rp_replay_dir(apart_dir,apart_out,60000,NULL,&w);
+        if(rp_fs_list(apart_dir,".txt",&records,&nrecords,&fault)!=RP_FS_OK) bad++;
+        for(size_t i=0;i<nrecords;i++) {
+            size_t alen=0;
+            char *a=rp_cat(apart_dir,"/",records[i]), *b=rp_cat(apart_out,"/",records[i]);
+            char *x=rp_file(a,&alen), *y=rp_file(b,NULL);
+            const char *why=NULL;
+            RpRecord read;
+            if(x!=NULL && rp_record_read(x,alen,&read)==NULL) { why=rp_windows_why(read.windows); rp_record_free(&read); }
+            char state[256];
+            snprintf(state,sizeof(state),"\nREPLAY state: unjudged %s\nend\n",why!=NULL ? why : "");
+            if(why==NULL || y==NULL || strstr(y,state)==NULL) {
+                printf("  %s: kept apart for its window, and its replay is not unjudged for it\n",records[i]);
+                bad++;
+            }
+            free(x); free(y); free(a); free(b);
+        }
+        apart=(unsigned)nrecords;
+        if(wrc!=2 || apart==0 || w.states[RP_UNJUDGED]!=apart || rp_replayed(&w)!=0) {
+            printf("  the pages kept apart for their window: %u, answering %d, %u unjudged and %u replayed\n",
+                   apart,wrc,w.states[RP_UNJUDGED],rp_replayed(&w));
+            bad++;
+        }
+        rp_fs_names_free(records,nrecords); records=NULL; nrecords=0;
+        free(apart_out);
+    }
+    /* The pages that never arrived, waiting on a module: yonder kept no
+     * page, so nothing is there to replay, and a record that says `kept:`
+     * is a page that should have been replayed. */
+    unsigned waiting=0;
+    if(rp_fs_list(waiting_dir,".txt",&records,&nrecords,&fault)!=RP_FS_OK) bad++;
+    for(size_t i=0;i<nrecords;i++) {
+        char *a=rp_cat(waiting_dir,"/",records[i]), *x=rp_file(a,NULL);
+        if(x==NULL || strstr(x,"\nkept: ")!=NULL) { printf("  %s: kept, and kept apart as never arriving\n",records[i]); bad++; }
+        free(x); free(a);
+    }
+    waiting=(unsigned)nrecords;
+    rp_fs_names_free(records,nrecords); records=NULL; nrecords=0;
+    if(rp_fs_list(kept,".txt",&records,&nrecords,&fault)!=RP_FS_OK || nrecords+apart+waiting!=pages) bad++;
+    unsigned judged=(unsigned)nrecords;
     for(size_t i=0;i<nrecords;i++) {
         size_t alen=0, blen=0;
         char *a=rp_cat(kept,"/",records[i]), *b=rp_cat(out,"/",records[i]);
@@ -3830,7 +4365,8 @@ static int rp_self_test(const char *work) {
     }
     rp_fs_names_free(records,nrecords);
     free(text);
-    if(rc!=0 || rp_replayed(&t)!=pages || t.states[RP_INCOMPLETE]!=gone || t.states[RP_UNFINISHED]!=0) bad++;
+    if(rc!=0 || rp_replayed(&t)!=judged || t.states[RP_INCOMPLETE]!=gone || t.states[RP_UNFINISHED]!=0) bad++;
+    bad+=rp_slow_worker_cases(work,kept);
     bad+=rp_corpus_cases(work,kept,first_hand,other_hand);
     bad+=rp_grammar_vectors();
     bad+=rp_window_cases();
@@ -3838,8 +4374,9 @@ static int rp_self_test(const char *work) {
     bad+=rp_paint_cases();
     bad+=rp_went_cases();
     bad+=rp_faults;
-    printf("replay self-test: %u pages kept and replayed, %u of them going elsewhere by themselves as kept, %u problems\n",
-           pages,gone,bad);
+    printf("replay self-test: %u pages loaded: %u kept and replayed, %u of them going elsewhere by themselves as kept; "
+           "%u unjudged for their window; %u never kept as they wait on a module; %u problems\n",
+           pages,judged,gone,apart,waiting,bad);
     return bad!=0;
 }
 

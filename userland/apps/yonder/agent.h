@@ -8,7 +8,7 @@
 // other is typed.
 //
 // A PRESET IS A WHOLE IDENTITY: the string, and the lines that browser
-// sends beside it on every request (its client hints, its
+// sends beside it, on the requests it sends them on (its client hints, its
 // Accept-Language, its Priority for each kind of request), because a site
 // that is told "Chrome" and hears none of Chrome's other headers is right
 // not to believe it. A typed agent claims nothing beyond itself. What
@@ -43,8 +43,13 @@ bool yonder_agent_valid(const char *agent);
 // The preset `agent` is, or NULL for one that was typed.
 const char *yonder_agent_name(const char *agent);
 
-// `agent` as yonder spells it today: a preset's string from an earlier
-// yonder (a saved default) becomes that preset's current one, its lines
+// What a person's text means as an agent: a preset's name, spelled exactly
+// as the Settings window spells it, is that preset's string; any other text
+// is an agent typed out, and comes back as it is.
+const char *yonder_agent_named(const char *text);
+
+// A saved default as yonder spells it today: a preset's name, or its string
+// from an earlier yonder, becomes that preset's current string, its lines
 // with it; anything else comes back as it is.
 const char *yonder_agent_current(const char *agent);
 

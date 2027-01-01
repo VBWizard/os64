@@ -1,10 +1,22 @@
 /* Real Location members with host-selected origins deliberately unrelated to URL. */
 #include "../userland/libdom/binding_authority.h"
 
+/* Mode 5's host: a classic script a verb connects runs, as yonder runs
+ * one (scripts.c). */
+static os64_dom_script_answer_t authority_script_run(void *opaque, const os64_html_node_t *script)
+{
+    (void)opaque;
+    (void)script;
+    return OS64_DOM_SCRIPT_RUN;
+}
+
 static bool authority_bindings_open(CeFixture *f, int policy, unsigned mode)
 {
     *f=(CeFixture){0};
     os64_js_config_t config=fixture_config();config.limits.memory_bytes=64u<<20;
+    /* Mode 5's pages chain more promises in one turn than the other modes'
+     * cases do (test_dom_tt.inc, `handed`). */
+    if(mode==5)config.limits.jobs_per_turn=10000;
     os64_js_outcome_t out;
     if(os64_js_create_with_teardown(&config,policy,OS64_JS_ABI_ID,&ce_runtime,&out)!=OS64_JS_OK)return false;
     os64_dom_cluster_limits_t limits={64u<<20,16u<<20,8u<<20,256u<<20,128u<<20};
@@ -23,7 +35,15 @@ static bool authority_bindings_open(CeFixture *f, int policy, unsigned mode)
         ce_contexts[i]=os64_js_realm_context(ce_realms[i],OS64_JS_ABI_ID,&out);
         DomFixture source=fixture_configured(0,0,&config);os64_js_destroy(source.runtime);
         os64_dom_options_t options=p2b_options("https://authority-b.test/document");
-        options.shadow_trees = mode == 3;
+        /* Mode 5: shadow trees and DOM Range on, and a host that runs the
+         * scripts a verb connects, as yonder's pages have them (the
+         * Trusted Types replay, test_dom_tt.inc). */
+        options.shadow_trees = mode == 3 || mode == 5;
+        options.ranges = mode == 5;
+        if (mode == 5) options.script_connected = authority_script_run;
+        /* Mode 4: the same-origin child C made without the Modern Web's
+         * objects, beside members made with them. */
+        if (mode == 4 && i == 2) options.modern = false;
         os64_dom_admission_t a=mode==2&&i==4
             ?os64_dom_create_in_realm(f->cluster,ce_realms[i],source.document,source.state,&options,&out)
             :d_create_in_realm_with_origin(f->cluster,ce_realms[i],source.document,source.state,&options,&origins[i],&out);
@@ -101,9 +121,81 @@ static void authority_admission_cases(void)
     }
 }
 
+/* THE RECEIVER'S TRIPWIRE (core.c receiver_caller_admitted). A script holds
+ * another window's History only through a read of that window that was
+ * itself checked, so no caller of another origin reaches a member with it;
+ * the test forges that state by handing each realm's own history and
+ * Storage across raw. A member of another window then refuses with the
+ * TypeError of a receiver it does not take, and changes nothing; a caller of the
+ * receiver's origin, tuple or opaque, is answered; a call with no caller
+ * settings is refused. A window's own member on its own object asks no
+ * such question (the tripwire is the cross-window path's), so every call
+ * here is of the calling realm's own member. */
+static void authority_receiver_cases(void)
+{
+    CeFixture f;
+    if(!authority_open(&f,OS64_JS_TEARDOWN_FATAL,0)){check(false,"authority receiver: fixture");ce_close(&f);return;}
+    for(unsigned i=0;i<5;i++)
+        realm_script(ce_realms[i],
+            "globalThis.hist=history;globalThis.push=History.prototype.pushState;"
+            "globalThis.histLen=Object.getOwnPropertyDescriptor(History.prototype,'length').get;",
+            "authority receiver: each realm saves its own history");
+    // An opaque origin has no storage (HTML § 12.2.2), so the Storage case
+    // uses the three realms of tuple origins: B's is another origin's, C's A's.
+    for(unsigned i=0;i<3;i++)
+        realm_script(ce_realms[i],"globalThis.ss=sessionStorage;globalThis.getItem=Storage.prototype.getItem;",
+            "authority receiver: a tuple origin's realm saves its Storage");
+    realm_script(ce_realms[0],
+        "let e;try{getItem.call(B.ss,'k')}catch(x){e=x}assert(e&&e.name==='TypeError','another origin\\'s Storage');"
+        "assert(getItem.call(C.ss,'k')===null,'the same origin\\'s');",
+        "authority receiver: a Storage member takes the tripwire too");
+    realm_script(ce_realms[0],
+        "function refused(f){let e;try{f()}catch(x){e=x}assert(e&&e.name==='TypeError')}"
+        "refused(()=>push.call(B.hist,{b:1},''));refused(()=>histLen.call(B.hist));"
+        "refused(()=>push.call(D.hist,{d:1},''));"
+        "push.call(C.hist,{c:1},'');assert(C.hist.state.c===1&&C.hist.state instanceof C.Object);"
+        "assert(histLen.call(C.hist)===1);",
+        "authority receiver: another origin's history refuses, the same origin's is answered");
+    realm_script(ce_realms[1],"assert(history.state===null)","authority receiver: the refused call changed nothing");
+    realm_script(ce_realms[3],"push.call(E.hist,{e:1},'');assert(E.hist.state.e===1);",
+        "authority receiver: one opaque origin's history is answered");
+    /* A raw native call has no caller settings, whatever the receiver. */
+    JSContext *ctx=ce_contexts[0];
+    JSValue global=JS_GetGlobalObject(ctx),c=JS_GetPropertyStr(ctx,global,"C");
+    JSValue hist=JS_GetPropertyStr(ctx,c,"hist"),push=JS_GetPropertyStr(ctx,global,"push");
+    JSValue args[2]={JS_NewObject(ctx),JS_NewString(ctx,"")};
+    JSValue result=JS_Call(ctx,push,hist,2,args);
+    JS_FreeValue(ctx,args[0]);JS_FreeValue(ctx,args[1]);
+    check(JS_IsException(result),"authority receiver: no caller settings refuse");
+    if(JS_IsException(result)){JSValue e=JS_GetException(ctx);JS_FreeValue(ctx,e);}
+    JS_FreeValue(ctx,result);JS_FreeValue(ctx,push);JS_FreeValue(ctx,hist);JS_FreeValue(ctx,c);JS_FreeValue(ctx,global);
+    realm_script(ce_realms[2],"assert(history.state.c===1)","authority receiver: the raw call changed nothing");
+    /* A retired caller is asked the origin question (core.c
+     * receiver_caller_admitted): A's code, its realm retired, calling A's
+     * own members on its same-origin sibling's History, Storage and
+     * Performance is
+     * answered, as Chrome 159 answers a removed or navigated-away frame's
+     * code (kit chrome_f36_xrecv.txt, `rt_xr removed xhlen t`, `rt_xn
+     * navigated xls B`); another origin's stays refused. */
+    realm_script(ce_realms[0],
+        "retireA();"
+        "assert(histLen.call(C.hist)===1,'a retired caller\\'s own History member on the same origin\\'s');"
+        "assert(getItem.call(C.ss,'k')===null,'and its Storage member');"
+        "assert(typeof Performance.prototype.now.call(C.performance)==='number','and its Performance member');"
+        "{let e;try{histLen.call(B.hist)}catch(x){e=x}assert(e&&e.name==='TypeError','another origin\\'s refuses');}",
+        "authority receiver: a retired caller is answered at its own origin");
+    /* A retired caller of an opaque origin (a removed sandboxed frame's
+     * code) keeps it: a tuple origin's History refuses it. */
+    realm_script(ce_realms[3],
+        "retireD();{let e;try{histLen.call(C.hist)}catch(x){e=x}assert(e&&e.name==='TypeError','a tuple origin\\'s refuses');}",
+        "authority receiver: a retired opaque caller is refused another origin's");
+    ce_close(&f);
+}
+
 static void dom_binding_authority_cases(void)
 {
     authority_admission_cases();
+    authority_receiver_cases();
     uint64_t serial=UINT64_MAX;way_origin_t token={.id=81};
     check(!d_next_opaque_origin(&serial,&token)&&serial==UINT64_MAX&&token.id==81,
           "authority: issuer exhaustion preserves counter and output");
@@ -153,10 +245,18 @@ static void dom_binding_authority_cases(void)
         check(JS_IsException(result),"authority: missing host settings refuse before member read");
         if(JS_IsException(result)){JSValue e=JS_GetException(ce_contexts[2]);JS_FreeValue(ce_contexts[2],e);}
         JS_FreeValue(ce_contexts[2],result);JS_FreeValue(ce_contexts[2],getter);JS_FreeValue(ce_contexts[2],loc);JS_FreeValue(ce_contexts[2],global);
-        realm_script(ce_realms[0],"retireC();denied(()=>Reflect.apply(C.getHref,C.loc,[]))",
-            "authority: retained member refuses departed target");
-        realm_script(ce_realms[0],"retireA();denied(()=>Reflect.apply(B.replace,B.loc,['https://destination.test/']))",
-            "authority: retired caller cannot use a cross-origin-exempt method");
+        /* A retired window's Location reads its document's address, as a
+         * removed frame's does in Chrome 159 (kit chrome_f36.txt, `k_a act
+         * removed same after href`). */
+        realm_script(ce_realms[0],"retireC();assert(typeof Reflect.apply(C.getHref,C.loc,[])==='string')",
+            "authority: retained member reads a departed target's address");
+        /* A retired caller's navigation is taken and dropped: Chrome 159's
+         * removed and navigated-away frames' code is told nothing and
+         * navigates nothing (kit chrome_f36_retired.txt, `rt_a removed
+         * lochash B`). */
+        realm_script(ce_realms[0],"retireA();assert(Reflect.apply(B.replace,B.loc,['https://destination.test/'])===undefined)",
+            "authority: retired caller's cross-origin-exempt method answers nothing");
+        check(!os64_dom_take_navigation(f.bindings[1],&ask),"authority: and asks no navigation");
         ce_close(&f);
     }
 }

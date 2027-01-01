@@ -255,8 +255,10 @@ static Page *gesture_end(void)
 // focus_follow moves it with the window events, focus_quiet with none when
 // there are no page scripts. A frame that goes gives it to the document
 // round it with no event, at its mark (input_going) and again at its free
-// (input_scrub).
-static Page *s_focus_page, *s_focus_want;
+// (input_scrub). s_focus_press is the document a press off any widget
+// moves the focus in (focus_press): that press's own steps let go of the
+// element it leaves, inside that document, so focus_follow does not.
+static Page *s_focus_page, *s_focus_want, *s_focus_press;
 
 // The focused document as input and script see it: s_focus_page, unless it
 // or a frame round it is gone for input, going or its element out of its
@@ -279,8 +281,9 @@ static void input_queue_in(Page *p, InputKind kind, const os64_html_node_t *node
 // node. No frame element hears focus or blur, and no document either: what
 // tools/pages/frames-focus-capture.html records in other browsers, Chrome's
 // order where they differ. Queued, so they run after the input that moved
-// the focus (inputs_run); with no page scripts the focus moves and nobody
-// is told.
+// the focus (inputs_run), or at the next turn for a task's move outside a
+// window event (script_turn); with no page scripts the focus moves and
+// nobody is told.
 static void focus_page_move(Page *to)
 {
     Page *from = focus_page();
@@ -293,23 +296,82 @@ static void focus_page_move(Page *to)
     input_queue_in(to, IN_WFOCUS, NULL, NULL, 0, 0, NULL, 0);
 }
 
+// The document of the page the window is bringing in, NULL while it brings
+// in none: the newest that has one, the stream's (once its parse has a
+// document, and from the parse's finish until stream_drop clears the
+// stream, the span in which the finish makes its bindings), then the
+// one whose DOMContentLoaded runs (g.finishing), then the one waiting for
+// its sheets (g.coming). HTML makes a navigation's document the window's
+// own as it commits, before its parse, so this is the window's top-level
+// document and the page on screen is the one leaving (CHROME_LIKE.md § 5,
+// CL.27).
+static const os64_html_document_t *arriving_doc(void)
+{
+    if (g.stream.active && g.stream.parser != NULL)
+        return os64_html_parser_document(g.stream.parser);
+    if (g.stream.active && g.stream.finished != NULL)
+        return g.stream.finished;
+    if (g.finishing.page != NULL)
+        return page_doc(g.finishing.page);
+    if (g.coming.active)
+        return page_doc(&g.coming.page);
+    return NULL;
+}
+
+// Whether the page has the system's focus at all: the GUI window holds it
+// and the keyboard is the page's, not the window's own controls
+// (focus_is_page). hasFocus() and the word a binding is given are both
+// judged by it, so a script reads one answer whichever it asks.
+static bool focus_is_page(void);
+static bool focus_window_word(void)
+{
+    return !g.ui.window_blurred && focus_is_page();
+}
+
+// The window's word for the document `opaque` as its binding is born
+// (scripts.h window_word), before it takes the keyboard's element
+// (keyboard_at): what focus_state_sync tells the document of the tree on
+// screen the focus is in, and the arriving page's document, which is the
+// window's own as it commits (arriving_doc) and so is told the word at
+// once. A binding born without the window's focus lights no :focus and
+// sends no focus events until the word comes (os64_dom_window_focus).
+static bool script_window_word(void *opaque)
+{
+    if (!focus_window_word())
+        return false;
+    const os64_html_document_t *arriving = arriving_doc();
+    if (arriving != NULL && arriving == opaque)
+        return true;
+    Page *fp = focus_page();
+    return fp != NULL && page_doc(fp) == opaque;
+}
+
 // document.activeElement's and hasFocus()'s answer for the document
-// `opaque` (script_focus): a document on the focus chain, the focused one
-// or one of its frames' ancestors, has the focus, and its active element
-// is the focused control (g.focus_node, of whichever document g.focus_doc
-// names) or, above the focused document, the frame element the focus is
-// inside.
-// Any other document has neither.
+// `opaque` (script_focus). A page arriving has the focus, its active
+// element its body, since the window's controls are the page on screen's
+// until it is shown; no document of the page on screen has it, nor any
+// frame's of the arriving page. With none arriving, a
+// document on the focus chain, the focused one or one of its frames'
+// ancestors, has the focus. Above the focused document, the active element
+// is the frame element the focus is inside; a document's own focused
+// element is its binding's (os64_dom_focused), which libdom reads first.
+// Any other document has neither. While the window's word is that the page
+// is without the focus (focus_window_word) no document has it, and the
+// active element stands (Chrome's j01: hasFocus() false, activeElement
+// unchanged; and false while the address field holds the keyboard, as
+// Chrome answers with its address bar focused).
 static bool focus_chain_answer(const void *opaque, const os64_html_node_t **focused)
 {
     *focused = NULL;
+    bool window = focus_window_word();
+    const os64_html_document_t *arriving = arriving_doc();
+    if (arriving != NULL)
+        return window && arriving == opaque;
     for (const Page *p = focus_page(), *below = NULL; p != NULL; below = p, p = p->parent)
         if (page_doc(p) == opaque) {
             if (below != NULL)
                 *focused = below->frame;
-            else if (g.focus_node != NULL && g.focus_doc == opaque)
-                *focused = g.focus_node;
-            return true;
+            return window;
         }
     return false;
 }
@@ -405,9 +467,10 @@ static void input_release(const Input *in);
 // hover chain (the hit's memo too) forgets its level and the levels under
 // it, which name its frames; a gesture in it ends (gesture_end), the rest
 // of the gesture draining as a page replaced under it drains
-// (s_pointer_draining); its classic press and queued inputs are let go;
-// its controls' widgets go (forms_scrub), and the focused control, when it
-// is one of its document's, is let go with no event. A FREED frame that
+// (s_pointer_draining); its classic press and queued inputs are let go, and
+// its record of :hover and :active (pointer_states_scrub); its controls'
+// widgets go (forms_scrub), and the focused control, when it is one of its
+// document's, is let go with no event. A FREED frame that
 // holds the focus gives it to its parent's document with no event (HTML's
 // focus fixup fires none); one whose document only changes keeps it.
 // Nothing stale is left owed: the next document has a binding of its own
@@ -418,6 +481,7 @@ static void input_scrub(Page *c, bool freed)
         os64_html_release(g.focus_doc, g.focus_node);
         g.focus_node = NULL;
     }
+    commit_forget(page_doc(c));
     forms_scrub(c, false);
     for (int32_t k = 1; k < s_nhover; k++)
         if (s_hover[k].page == c) {
@@ -437,12 +501,14 @@ static void input_scrub(Page *c, bool freed)
             g.inputs[i].page = NULL;
             g.inputs[i].node = g.inputs[i].related = NULL;
         }
+    activating_let_go(page_doc(c));
     if (freed && s_focus_want == c)
         s_focus_want = c->parent;
     if (freed && s_focus_page == c)
         s_focus_page = c->parent == &g.page ? NULL : c->parent;
     c->frame_handlers_scanned = false;
     c->frame_pointer_stale = false;
+    pointer_states_scrub(c);
 }
 
 // The press types: a press of a button, its release and the click it makes.
@@ -502,21 +568,24 @@ static os64_dom_handler_mask_t frame_handler_types(Page *c)
     return c->frame_handlers;
 }
 
-// The frame host a person's input in `c` runs through: its own while it
-// serves, else, for an input of the types `names` (a press's, a key's or a
-// control's input's, none for anything else), one admitted now when its document's handler
-// attributes name one of them, as its first script would admit it
+// The frame host that hears a person's input in `c`, or its document's move
+// to a fragment: its own while it serves, else, for events of the types
+// `names` (0 to admit nothing), one admitted now when its document's
+// handler attributes name one of them, as its first script would admit it
 // (frame_join: its parent first, the window cap and a refusal on the
-// record). NULL when nothing in it can hear the input, and for a frame gone
-// for input (page_gone_for_input), whose host may serve while a frame round
-// it is the one going. A frame still parsing is admitted by its parse, not
-// by input.
+// record). NULL when nothing in it can hear them: a document that runs
+// no scripts of its own (frame_runs_own_scripts: scripts off, or a sandbox
+// refusing them) admits nothing, whatever its attributes name; and NULL for
+// a frame gone for input (page_gone_for_input), whose host may serve while
+// a frame round it is the one going. A frame still parsing is admitted by
+// its parse, not by input.
 static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
 {
     if (page_gone_for_input(c))
         return NULL;
     if (c->frame_host == NULL) {
-        if (names == 0 || !c->scripting || c->load != NULL || c->frame_refused || c->frame_windowless ||
+        if (names == 0 || !frame_runs_own_scripts(c, c->sandbox) || c->load != NULL || c->frame_refused ||
+            c->frame_windowless ||
             page_doc(c) == NULL || (frame_handler_types(c) & names) == 0)
             return NULL;
         (void)frame_join(c);
@@ -530,11 +599,15 @@ static yonder_frame_t *frame_door(Page *c, os64_dom_handler_mask_t names)
 // `touched_us`), whether or not it has a host, and a host made for that
 // document later is born with it (frame_join), so the order of this and
 // an admission the same input makes does not matter; a commit of another
-// document ends it (frame_commit), as a new Window has had no activation.
+// document in a new window ends it (frame_commit), as a new Window has had
+// no activation, and one in the window kept keeps it (frame_commit_kept).
 // The host of each ancestor's document that has one is noted as activated
-// now; `c`'s own is noted by the dispatch its input goes through
-// (yonder_frame_pointer_fire, yonder_frame_input_fire), and the root's
-// Page by page_touch_note.
+// now: `c`'s own is noted by the dispatch its input goes through
+// (yonder_frame_pointer_fire, yonder_frame_input_fire), which also
+// notifies the windows of `c`'s origin (scripts.c activation_notify),
+// and the root's Page by page_touch_note. The ancestors are marked one by
+// one rather than notified: a notification there would carry a
+// cross-origin frame's press to the top's same-origin frames.
 static void frames_touch(Page *c)
 {
     int64_t now = (int64_t)yonder_now_us();
@@ -543,26 +616,28 @@ static void frames_touch(Page *c)
         p->touched_us = now;
         yonder_scripts_activate(page_host(p->parent));
     }
+    // A frame with no serving host hears no event, so no door notifies for
+    // it: its same-origin windows are notified here. One whose host is
+    // admitted by this input is notified twice, which marks nothing more.
+    if (c->frame_host == NULL || !yonder_frame_serves(c->frame_host)) {
+        way_origin_t origin;
+        page_origin(c, &origin);
+        yonder_scripts_activation_notify_origin(page_host(page_root(c)), &origin);
+    }
 }
 
 // A click nobody cancelled in frame `c` at `node`, on a link, a control
 // that sends its form or a stand-in (a frame element with no Page, whose
-// click in the root opens its source): the frame's own navigation,
-// which needs a frame to navigate by address (IFRAME_TRACKER.csv, F.10.3;
-// DEBTS.md). The window's address and the frame's stay where they are, and
-// the root's record says what was clicked. A submit control's click goes
-// through the frame's door (form_send_as), which records it only when the
-// model would send its form. `bound`: the frame's binding has run the
-// click's activation first (its validation, which it reported, a submit
-// control's `submit`, which the page may cancel, and a navigation its
-// context refuses), so the door says no refusal of its own; the record's
-// line names the click, since nothing here sees whether a listener
-// cancelled the submit. The frame's model is brought up to its document
-// first (frame_model): this may run inside the click's own task, whose
-// listeners may have changed the document.
-static void form_send_as(Page *p, int32_t control, os64_page_activation_t how, NavKind kind, way_initiator_t by,
-                         bool validated, bool quiet);
-static void frame_click_record(Page *c, const os64_html_node_t *node, bool bound)
+// click in the root opens its source, and which is recorded here:
+// DEBTS.md). A link is followed (frame_link_followed) and a form sent
+// (form_send) from the frame's own document. `bound`: the frame's binding
+// has run the click's activation first, which followed the link or sent the
+// form itself (script_follow), so what is left is a button in no form,
+// which the binding has nothing to report of: whether that is said is the
+// door's to decide (form_refusal_say). The frame's model is brought up to
+// its document first (frame_model): this may run inside the click's own
+// task, whose listeners may have changed the document.
+static void frame_click_default(Page *c, const os64_html_node_t *node, bool bound)
 {
     if (node->kind == OS64_HTML_ELEMENT && node->ns == OS64_HTML_NS_HTML &&
         (node->tag == OS64_HTML_TAG_IFRAME || node->tag == OS64_HTML_TAG_FRAME)) {
@@ -573,42 +648,42 @@ static void frame_click_record(Page *c, const os64_html_node_t *node, bool bound
     const os64_page_t *model = frame_model(c) ? page_model(c) : NULL;
     const os64_html_document_t *doc = page_doc(c);
     for (const os64_html_node_t *n = node; n != NULL && model != NULL; n = os64_html_flat_parent(doc, n)) {
-        if (os64_page_link_for(model, n) >= 0) {
-            yonder_diag_missing(frames_diag(c), "frame", "link in a frame", 1);
+        int32_t link = os64_page_link_for(model, n);
+        if (link >= 0) {
+            if (bound)
+                return;
+            os64_page_link_ask_t *ask = page_link_read(c, os64_page_link(model, link)->node);
+            frame_link_followed(c, link_aimed(c, ask), ask, NULL, true);
+            os64_page_link_ask_free(ask);
             return;
         }
         int32_t at = os64_page_control_for(model, n);
         const os64_page_control_t *control = os64_page_control(model, at);
         if (control != NULL) {
-            if ((control->submits || control->input == OS64_PAGE_INPUT_IMAGE) && !control->disabled)
-                form_send_as(c, at, OS64_PAGE_ACTIVATE_CONTROL, NAV_GO, WAY_BY_PERSON, false, bound);
+            if ((control->submits || control->input == OS64_PAGE_INPUT_IMAGE) && !control->disabled &&
+                !(bound && control->form >= 0))
+                form_send(c, at, OS64_PAGE_ACTIVATE_CONTROL);
             return;
         }
     }
 }
 
-// A form of frame `c`'s the model would send (form_send_as), by `how`,
-// Enter in a field or its submit control: nothing is sent, since a frame's
-// navigation is not built (IFRAME_TRACKER.csv, F.10.3), and the root's
-// record says how it was asked, once, its count rising with each ask.
-static void frame_form_record(Page *c, os64_page_activation_t how)
+// Whether frame Page `p`, its Page identity `identity`, its commit count
+// `commits` and its document `doc` taken before a dispatch, still stands
+// for the input after it: the same Page, showing the same document, and not
+// gone for input (page_gone_for_input). A task's listeners may mark a frame
+// going (an iframe removed or re-inserted) or have it navigate, so what
+// follows a frame's dispatch reads its Page, model, widgets and nodes only
+// after asking this, and finds its control again by node, as the root's
+// default actions find theirs after a dispatch. The commit count
+// (Page.frame_commits) is what tells a document committed in the same arena
+// (a frame keeping its window for its next document, frame_commit_kept);
+// the arena pointer tells the rest. The Page's serial would not do: it is
+// its sheet table's too, and moves when a listener's restyle restages it.
+// The identity is compared before `p` is read, so a Page freed meanwhile is
+// never read.
+static bool frame_input_still(const Page *p, uint64_t identity, uint64_t commits, const os64_html_document_t *doc)
 {
-    yonder_diag_missing(frames_diag(c), "frame",
-                        how == OS64_PAGE_ACTIVATE_IMPLICIT ? "form sent by Enter in a frame's field"
-                                                           : "submit control clicked in a frame",
-                        1);
-}
-
-// Whether frame Page `p`, its Page identity `identity` and its document
-// `doc` taken before a dispatch, still stands for the input after it: the
-// same Page, showing the same document, and not gone for input
-// (page_gone_for_input). A task's listeners may mark a frame going (an
-// iframe removed or re-inserted) or have it navigate, so what follows a
-// frame's dispatch reads its Page, model, widgets and nodes only after
-// asking this, and finds its control again by node, as the root's default
-// actions find theirs after a dispatch. The identity is compared before
-// `p` is read, so a Page freed meanwhile is never read.
-static bool frame_input_still(const Page *p, uint64_t identity, const os64_html_document_t *doc)
-{
-    return page_of_identity(identity) == p && page_doc(p) == doc && !page_gone_for_input(p);
+    return page_of_identity(identity) == p && p->frame_commits == commits && page_doc(p) == doc &&
+           !page_gone_for_input(p);
 }

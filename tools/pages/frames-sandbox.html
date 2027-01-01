@@ -1,0 +1,150 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - sandbox</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}.note{color:#7a6f5c}
+h2{font-size:21px;margin:18px 0 6px}
+iframe{width:400px;height:90px;border:2px solid #b9ae98;margin:0 12px 12px 0;vertical-align:top}
+iframe.enter{width:560px;height:100px}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / SANDBOX</p>
+<h1>A sandboxed frame</h1>
+<h2>Part 1: nothing to press</h2>
+<p>The first two frames below show the same child page. The first is sandboxed
+with <code>allow-same-origin</code> alone: its script may not run, so it
+says <i>script did not run</i> and shows its <code>noscript</code>, and
+this page may still read it. The second is sandboxed with
+<code>allow-scripts</code> alone: its script runs and says so, but it has
+no origin of its own (<code>null</code>), so reading its storage throws
+<code>SecurityError</code> and this page may not read it. This page then
+asks the second frame to navigate this page, which its sandbox refuses
+(no <code>allow-top-navigation</code>), so this page stays where it is.
+With <code>frames = on</code> and <code>scripts = on</code> in
+<code>yonder.conf</code> every line should read <code>pass</code>, as it
+does in other browsers. Opened as a local file, the first frame is another
+origin than this page (each local file is an origin of its own), so this
+page may not read it: its first two lines begin with dashes and say they
+are not checked, the title counts only the lines that were (4/4 before
+your presses), and the first frame's own text says what it did.
+Each line goes to the console too.</p>
+<h2>Part 2: press Send in the green frames</h2>
+<p>The two green frames are for you: press <b>Send</b> in each. The
+first has <code>allow-scripts</code> without <code>allow-forms</code>, so
+your press submits nothing and its form hears no submit event; the second
+has <code>allow-forms</code> too, so your press fires submit (which the
+frame cancels, so nothing navigates). Each press adds a line below.</p>
+<!-- The form frames tell themselves apart by their names. -->
+<iframe id="a" sandbox="allow-same-origin" src="frames-sandbox-child.html"></iframe>
+<iframe id="b" sandbox="allow-scripts" src="frames-sandbox-child.html"></iframe>
+<iframe id="c" name="c" sandbox="allow-scripts" src="frames-sandbox-form.html"></iframe>
+<iframe id="d" name="d" sandbox="allow-scripts allow-forms" src="frames-sandbox-form.html"></iframe>
+<h2>Part 3: press Enter in the blue frame</h2>
+<p>Its sandbox lets scripts run and forms submit nothing.</p>
+<ol>
+<li>Click in field <b>A</b> and press <b>Enter</b>. The words beside the
+button should change to <i>pressed 1 time</i>. Press Enter again: <i>pressed
+2 times</i>.</li>
+<li>Click in field <b>B</b>, type a word and press <b>Enter</b>. The word
+should disappear from the field, and the words beside the button should say
+<i>emptied</i>.</li>
+</ol>
+<p>Each adds a <code>pass</code> line below, once. It is <b>wrong</b> if
+nothing happens when you press Enter, or if the blue frame goes to another
+page.</p>
+<iframe id="e" class="enter" sandbox="allow-scripts" src="frames-sandbox-enter.html"></iframe>
+<h2>What was seen</h2>
+<ol id="out"></ol>
+<script>
+var results = [], heard = {}, done = false;
+var start = location.href, local = location.protocol === 'file:';
+function line(what, ok) { results.push([what, ok]); }
+function finish() {
+    if (done) return;
+    done = true;
+    var a = document.getElementById('a');
+    if (local) {
+        // A local file is an origin of its own, so the first frame's file
+        // is another origin than this one and its document is not ours to
+        // read: these two are the frame's own text to read, not lines.
+        line('not checked from a local file: this page may not read its first frame; the frame\'s own text above ' +
+             'says what it did ("script did not run" means it ran none)', null);
+        line('not checked from a local file: nor whether it shows its noscript ("noscript shown: scripts are off ' +
+             'here" in the frame means it does)', null);
+    } else {
+        var ran;
+        try { ran = a.contentDocument.getElementById('ran').textContent; } catch (e) { ran = e.name; }
+        line('the frame without allow-scripts runs no script (it reads: ' + ran + ')', ran === 'script did not run');
+        var ns;
+        try { ns = a.contentDocument.querySelector('noscript p') !== null; } catch (e) { ns = false; }
+        line('and shows its noscript as markup', ns);
+    }
+    var h = heard.hello;
+    line('the frame with allow-scripts runs its script, its origin null' + (h ? ' (it said ' + h.origin + ')' : ' (it said nothing)'),
+         !!h && h.origin === 'null');
+    line('its localStorage throws SecurityError' + (h ? ' (it said ' + h.storage + ')' : ''), !!h && h.storage === 'SecurityError');
+    var read;
+    try { read = document.getElementById('b').contentDocument === null ? 'null' : 'read'; } catch (e) { read = e.name; }
+    try { read = read === 'read' ? String(document.getElementById('b').contentWindow.document.URL) : read; } catch (e) { read = e.name; }
+    line('this page cannot read it (' + read + ')', read === 'null' || read === 'SecurityError');
+    var t = heard.top;
+    line('its navigation of this page is refused' + (t ? ' (' + t.result + ')' : ' (no answer)') + ', and this page stays',
+         !!t && t.result === 'SecurityError' && location.href === start);
+    for (var i = 0; i < results.length; i++) show(results[i]);
+    console.log('RESULT ' + document.title);
+    for (var k = 0; k < presses.length; k++) (presses[k].who === 'enter' ? enter : press)(presses[k]);
+}
+// A line is pass (true), FAIL (false) or not checked (null), which the
+// title's count leaves out: the title bar has room for the count alone.
+function show(r) {
+    var item = document.createElement('li');
+    item.className = r[1] === null ? 'note' : r[1] ? 'pass' : 'fail';
+    item.textContent = (r[1] === null ? '----  ' : r[1] ? 'pass  ' : 'FAIL  ') + r[0];
+    document.getElementById('out').appendChild(item);
+    shown.push(r);
+    var checked = shown.filter(function (s) { return s[1] !== null; });
+    document.title = 'frames sandbox ' + checked.filter(function (s) { return s[1]; }).length + '/' + checked.length;
+    console.log(item.textContent);
+}
+// A person's press on Send in frame c or d, as a line of its own.
+var presses = [], shown = [];
+function press(p) {
+    if (!done) { presses.push(p); return; }
+    if (p.frame === 'c')
+        show(['your press on Send without allow-forms submits nothing (' + (p.submitted ? 'submit fired' : 'no submit') + ')',
+              !p.submitted]);
+    else if (p.frame === 'd')
+        show(['your press on Send with allow-forms fires submit (' + (p.submitted ? 'submit fired' : 'no submit') + ')',
+              p.submitted]);
+}
+// A person's Enter in the blue frame: the first in each field is a line,
+// and so is any that went wrong. A press of the mouse is not.
+var entered = {};
+function enter(p) {
+    if (!done) { presses.push(p); return; }
+    if (!p.keyed || (entered[p.form] && p.ok)) return;
+    entered[p.form] = true;
+    show([p.form === 'A' ? 'your Enter in field A pressed its button'
+          : 'your Enter in field B ' + (p.ok ? 'emptied' : 'did not empty') + ' the field', p.ok]);
+}
+addEventListener('message', function (e) {
+    if (!e.data || typeof e.data.who !== 'string') return;
+    if (e.data.who === 'press') { press(e.data); return; }
+    if (e.data.who === 'enter') { enter(e.data); return; }
+    // The blue frame's forms lead to the child that says hello.
+    if (e.data.who === 'hello' && e.source === document.getElementById('e').contentWindow) {
+        show(['your Enter took the blue frame to another page', false]);
+        return;
+    }
+    heard[e.data.who] = e.data;
+    if (e.data.who === 'hello')
+        e.source.postMessage({who: 'top', go: start.split('#')[0] + '#moved'}, '*');
+    if (e.data.who === 'top')
+        setTimeout(finish, 300);
+});
+// Whatever answers by then: a frame that never speaks is a FAIL line.
+setTimeout(finish, 4000);
+</script>

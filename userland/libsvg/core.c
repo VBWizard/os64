@@ -37,6 +37,29 @@ bool svg_spend(Context *c, uint64_t amount)
     c->stats.last_work += amount;
     return true;
 }
+Status svg_engine_status(const Context *c, os64_geometry_status_t result)
+{
+    if (c->why != SVG_OK)
+        return c->why;
+    switch (result) {
+    case OS64_GEOMETRY_OK:
+        return SVG_OK;
+    case OS64_GEOMETRY_LIMIT:
+        return SVG_LIMIT;
+    case OS64_GEOMETRY_NO_MEMORY:
+        return SVG_NO_MEMORY;
+    case OS64_GEOMETRY_CANCELLED:
+        return SVG_CANCELLED;
+    case OS64_GEOMETRY_UNSUPPORTED:
+        return SVG_UNSUPPORTED;
+    default:
+        return SVG_ENGINE_ERROR;
+    }
+}
+bool svg_engine_cancelled(void *context)
+{
+    return !svg_spend(context, 1);
+}
 Status svg_enter(Context *c)
 {
     if (!c)
@@ -139,7 +162,7 @@ Status svg_destroy(Context *c)
     if (!c)
         return SVG_BAD_ARGUMENT;
     if (c->busy || c->stats.paths || c->stats.geometries || c->stats.scenes ||
-        c->stats.raster_keys || c->stats.raster_caches)
+        c->stats.raster_keys || c->stats.raster_caches || c->stats.measures)
         return SVG_BUSY;
     c->busy = true;
     svg_free(c, c);

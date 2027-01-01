@@ -339,6 +339,8 @@ typedef struct {
     const char *url, *fragment, *body, *type;
     os64_page_reason_t reason;
     bool check_reason, want_anchor, check_anchor;
+    // The text of the anchor's first child, when it matters which one.
+    const char *anchor_text;
     // Family J's two facts, checked together when asked for, because a case
     // that cares about one of them cares about both.
     bool check_facts, downgrade, leaves;
@@ -350,6 +352,11 @@ static const char *verdict_name(os64_page_verdict_t v)
            : v == OS64_PAGE_FRAGMENT ? "FRAGMENT"
            : v == OS64_PAGE_NOTHING  ? "NOTHING"
                                      : "REFUSED";
+}
+
+static bool text_same(const char *a, const char *b)
+{
+    return a == NULL || b == NULL ? a == b : strcmp(a, b) == 0;
 }
 
 static void run(PCase c)
@@ -408,10 +415,50 @@ static void run(PCase c)
              request.content_type != NULL ? request.content_type : "(none)", c.type);
     if (c.check_anchor && (request.anchor != NULL) != c.want_anchor)
         fail(c.name, "anchor %s", request.anchor != NULL ? "found" : "not found");
+    if (c.anchor_text != NULL &&
+        (request.anchor == NULL || request.anchor->first_child == NULL ||
+         request.anchor->first_child->text == NULL || strcmp(request.anchor->first_child->text, c.anchor_text) != 0))
+        fail(c.name, "anchor is not the one reading |%s|", c.anchor_text);
     if (c.check_facts && request.downgrade != c.downgrade)
         fail(c.name, "downgrade %d, want %d", (int)request.downgrade, (int)c.downgrade);
     if (c.check_facts && request.leaves_machine != c.leaves)
         fail(c.name, "leaves_machine %d, want %d", (int)request.leaves_machine, (int)c.leaves);
+    // A link read at its click answers what the model's row does.
+    const os64_page_link_t *row = c.link ? os64_page_link(page, index) : NULL;
+    if (row != NULL) {
+        const char *address = c.document != NULL ? c.document : kPage;
+        os64_page_link_ask_t *ask = os64_page_link_ask(doc, address, address, row->node);
+        os64_page_request_t read;
+        os64_page_verdict_t same = os64_page_activate_link_ask(page, ask, &read);
+        os64_page_link_ask_free(ask);
+        if (same != got || read.reason != request.reason || !text_same(read.url, request.url) ||
+            !text_same(read.fragment, request.fragment) || read.anchor != request.anchor ||
+            read.downgrade != request.downgrade || read.leaves_machine != request.leaves_machine)
+            fail(c.name, "read at its click: %s |%s| %s", verdict_name(same),
+                 read.url != NULL ? read.url : "(none)", os64_page_reason_name(read.reason));
+        os64_page_request_free(&read);
+    }
+    // And a form read at its submission what the model's activation does.
+    // (A multipart body's boundary is new each time: its length is not.)
+    if (!c.link && !c.refresh) {
+        const char *address = c.document != NULL ? c.document : kPage;
+        os64_page_form_ask_t *ask = os64_page_form_read(page, what, false, address);
+        const os64_page_control_t *failed = os64_page_control(page, request.control);
+        if (ask == NULL)
+            fail(c.name, "not read at its submission");
+        else if (ask->verdict != got || ask->request.reason != request.reason ||
+                 !text_same(ask->request.url, request.url) || !text_same(ask->request.fragment, request.fragment) ||
+                 ask->request.method != request.method || ask->request.enctype != request.enctype ||
+                 ask->request.body_len != request.body_len || ask->request.downgrade != request.downgrade ||
+                 (ask->request.body == NULL) != (request.body == NULL) ||
+                 (request.body != NULL && request.enctype != OS64_PAGE_ENCTYPE_MULTIPART &&
+                  memcmp(ask->request.body, request.body, request.body_len) != 0) ||
+                 ask->request.leaves_machine != request.leaves_machine || ask->request.control != -1 ||
+                 ask->invalid != (failed != NULL ? failed->node : NULL))
+            fail(c.name, "read at its submission: %s |%s| %s", verdict_name(ask->verdict),
+                 ask->request.url != NULL ? ask->request.url : "(none)", os64_page_reason_name(ask->request.reason));
+        os64_page_form_ask_free(ask);
+    }
     os64_page_request_free(&request);
     os64_page_free(page);
     os64_html_document_free(doc);
@@ -632,6 +679,247 @@ static void base_url_cases(void)
     }
 }
 
+// What an element is aimed at (os64_page_target), and a link's record of it.
+static void target_cases(void)
+{
+    static const struct { const char *own, *base, *want; } kCases[] = {
+        {NULL, NULL, NULL},       {"t", NULL, "t"},        {"t", "v", "t"},           {NULL, "v", "v"},
+        {"", NULL, ""},           {"", "v", "v"},          {"", "", ""},              {NULL, "", ""},
+        {"_self", "v", "_self"},  {" ", "v", " "},         {"a\nb", NULL, "a\nb"},    {"a<b", NULL, "a<b"},
+        {"a\n<b", NULL, "_blank"}, {"<\t", "v", "_blank"}, {"<\r", NULL, "_blank"},   {"", "<\n", "_blank"},
+        {"a\f<b", NULL, "a\f<b"},
+    };
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        checks++;
+        const char *got = os64_page_target(kCases[i].own, kCases[i].base);
+        if (!text_same(got, kCases[i].want))
+            fail("target", "case %zu: |%s|", i, got != NULL ? got : "(none)");
+    }
+    static const char *const kAt = "https://a.test/dir/page";
+    static const struct { const char *html, *want; } kLinks[] = {
+        {"<a id=l href=to>x</a>", NULL},
+        {"<a id=l href=to target=t>x</a>", "t"},
+        {"<base target=v><a id=l href=to>x</a>", "v"},
+        {"<base target=v><a id=l href=to target=''>x</a>", "v"},
+        {"<base target=v><base target=w><a id=l href=to target=t>x</a>", "t"},
+        {"<a id=l href=to target='a\n<b'>x</a>", "_blank"},
+    };
+    for (size_t i = 0; i < sizeof(kLinks) / sizeof(kLinks[0]); i++) {
+        checks++;
+        os64_html_document_t *doc = parse(kLinks[i].html, "utf-8");
+        const os64_html_node_t *link = doc != NULL ? rebuild_id(doc, "l") : NULL;
+        os64_page_link_ask_t *ask = link != NULL ? os64_page_link_ask(doc, kAt, kAt, link) : NULL;
+        if (ask == NULL || !text_same(ask->target, kLinks[i].want))
+            fail("target", "link %zu: |%s|", i, ask != NULL && ask->target != NULL ? ask->target : "(none)");
+        os64_page_link_ask_free(ask);
+        os64_html_document_free(doc);
+    }
+}
+
+// A link's `referrerpolicy` is read as written, NULL without one: what it
+// means is the reader's (way_policy_written).
+static void link_policy_word_cases(void)
+{
+    static const char *const kAt = "https://a.test/dir/page";
+    static const struct { const char *html, *want; } kLinks[] = {
+        {"<a id=l href=to>x</a>", NULL},
+        {"<a id=l href=to referrerpolicy=origin>x</a>", "origin"},
+        {"<a id=l href=to referrerpolicy=' Origin'>x</a>", " Origin"},
+        {"<a id=l href=to referrerpolicy>x</a>", ""},
+        {"<map><area id=l href=to referrerpolicy=no-referrer></map>", "no-referrer"},
+    };
+    for (size_t i = 0; i < sizeof(kLinks) / sizeof(kLinks[0]); i++) {
+        checks++;
+        os64_html_document_t *doc = parse(kLinks[i].html, "utf-8");
+        const os64_html_node_t *link = doc != NULL ? rebuild_id(doc, "l") : NULL;
+        os64_page_link_ask_t *ask = link != NULL ? os64_page_link_ask(doc, kAt, kAt, link) : NULL;
+        if (ask == NULL || !text_same(ask->referrerpolicy, kLinks[i].want))
+            fail("referrerpolicy", "link %zu: |%s|", i,
+                 ask != NULL && ask->referrerpolicy != NULL ? ask->referrerpolicy : "(none)");
+        os64_page_link_ask_free(ask);
+        os64_html_document_free(doc);
+    }
+}
+
+// A link read at its click (os64_page_link_ask) and followed after the page
+// has moved on: the place it names is looked for in the page as it then is.
+static void link_ask_cases(void)
+{
+    static const char *const kAt = "https://a.test/dir/page";
+    static const struct { const char *name; bool gone; const char *then; } kCases[] = {
+        {"its place there", false, "https://a.test/dir/page"},
+        {"its place taken out", true, "https://a.test/dir/page"},
+        {"the page's address changed", false, "https://a.test/other"}};
+    for (size_t i = 0; i < sizeof(kCases) / sizeof(kCases[0]); i++) {
+        checks++;
+        os64_html_document_t *doc = parse("<a id=l href=#here>x</a><p id=here>y</p>", "utf-8");
+        os64_page_t *page = doc != NULL ? os64_page_build(doc, kAt, NULL, NULL) : NULL;
+        if (page == NULL) {
+            fail("link ask", "no page");
+            os64_html_document_free(doc);
+            return;
+        }
+        // About a blank document, whose references another address resolves.
+        os64_page_link_ask_t *ask = os64_page_link_ask(doc, kAt, "about:blank", os64_page_link(page, 0)->node);
+        if (ask == NULL || ask->same_document || !text_same(ask->href.url, kAt))
+            fail("link ask", "a place in the page a blank one takes its base from is not in the blank one");
+        os64_page_link_ask_free(ask);
+        ask = os64_page_link_ask(doc, kAt, kAt, os64_page_link(page, 0)->node);
+        os64_html_node_t *link = (os64_html_node_t *)os64_page_link(page, 0)->node;
+        os64_html_node_t *place = link->next;
+        os64_html_remove(doc, link);
+        if (kCases[i].gone)
+            os64_html_remove(doc, place);
+        os64_page_request_t request;
+        checks++;
+        if (os64_page_activate_link_ask(page, ask, &request) != OS64_PAGE_REFUSED ||
+            request.reason != OS64_PAGE_REASON_STALE)
+            fail("link ask", "a model behind its tree followed one");
+        os64_page_request_free(&request);
+        os64_page_free(page);
+        page = os64_page_build(doc, kCases[i].then, NULL, NULL);
+        os64_page_verdict_t got = os64_page_activate_link_ask(page, ask, &request);
+        bool right = kCases[i].gone ? got == OS64_PAGE_NOTHING && request.reason == OS64_PAGE_REASON_NO_ANCHOR &&
+                                          request.anchor == NULL
+                                    : got == OS64_PAGE_FRAGMENT && request.anchor == place;
+        if (!right || !text_same(request.fragment, "here"))
+            fail("link ask", "%s: %s, anchor %p", kCases[i].name, verdict_name(got), (const void *)request.anchor);
+        os64_page_request_free(&request);
+        checks++;
+        if (os64_page_activate_link_ask(page, NULL, &request) != OS64_PAGE_REFUSED ||
+            request.reason != OS64_PAGE_REASON_NO_MEMORY)
+            fail("link ask", "one that could not be read is not said to be out of memory");
+        os64_page_request_free(&request);
+        os64_page_link_ask_free(ask);
+        os64_page_free(page);
+        os64_html_document_free(doc);
+    }
+}
+
+// A form read at its submission (os64_page_form_ask) over the document's
+// live state, and what the record is aimed with.
+static void form_ask_cases(void)
+{
+    static const char *const kAt = "https://a.test/dir/page";
+#define FORM_HTML(formtarget, target, base) base "<form id=f " target " rel='x noopener' action=to method=post>" \
+        "<input name=q value=one><button name=b value=1 " formtarget ">go</button></form>"
+    static const struct { const char *name, *html; bool button; const char *target; } kAim[] = {
+        {"the button's formtarget", FORM_HTML("formtarget=u", "target=t", "<base target=v>"), true, "u"},
+        {"an empty formtarget takes the base's", FORM_HTML("formtarget=''", "target=t", "<base target=v>"), true, "v"},
+        {"an empty formtarget and no base", FORM_HTML("formtarget=''", "target=t", ""), true, ""},
+        {"no button's, sending itself", FORM_HTML("formtarget=u", "target=t", "<base target=v>"), false, "t"},
+        {"the form's", FORM_HTML("", "target=t", "<base target=v>"), true, "t"},
+        {"an empty target takes the base's", FORM_HTML("", "target=''", "<base target=v>"), true, "v"},
+        {"an unclosed attribute's", FORM_HTML("", "target='a\n<b'", ""), true, "_blank"},
+        {"the base's", FORM_HTML("", "", "<base target=v>"), true, "v"},
+        {"none", FORM_HTML("", "", ""), true, NULL}};
+#undef FORM_HTML
+    for (size_t i = 0; i < sizeof(kAim) / sizeof(kAim[0]); i++) {
+        checks++;
+        os64_html_document_t *doc = parse(kAim[i].html, "utf-8");
+        os64_page_state_t *state = doc != NULL ? os64_page_state_create(doc, 0) : NULL;
+        const os64_html_node_t *form = doc != NULL ? rebuild_id(doc, "f") : NULL;
+        if (state == NULL || form == NULL) {
+            fail("form ask", "%s: no page", kAim[i].name);
+            continue;
+        }
+        const os64_html_node_t *field = form->first_child, *button = field->next;
+        os64_page_node_set_value(state, field, "typed", 5);
+        os64_page_form_ask_t *ask = os64_page_form_ask(doc, kAt, kAt, state, form, kAim[i].button ? button : NULL, false);
+        // What the page does to the form next moves nothing in the record.
+        os64_page_node_set_value(state, field, "later", 5);
+        os64_html_remove(doc, (os64_html_node_t *)form);
+        const char *body = kAim[i].button ? "q=typed&b=1" : "q=typed";
+        if (ask == NULL || ask->verdict != OS64_PAGE_NAVIGATE || !text_same(ask->target, kAim[i].target) ||
+            !text_same(ask->rel, "x noopener") || !text_same(ask->request.url, "https://a.test/dir/to") ||
+            ask->request.method != OS64_PAGE_METHOD_POST || ask->request.body_len != strlen(body) ||
+            memcmp(ask->request.body, body, strlen(body)) != 0 || ask->invalid != NULL)
+            fail("form ask", "%s: target |%s|, body |%.*s|", kAim[i].name,
+                 ask != NULL && ask->target != NULL ? ask->target : "(none)",
+                 ask != NULL ? (int)ask->request.body_len : 0, ask != NULL ? (const char *)ask->request.body : "");
+        os64_page_form_ask_free(ask);
+        os64_page_state_free(state);
+        os64_html_document_free(doc);
+    }
+    // A submit listener's hand on the button: Chrome 159's rows (kit
+    // frames-f3/named/chrome_nt_sub.txt).
+    static const struct { const char *name, *attr, *value; bool remove, move; const char *url; } kLater[] = {
+        {"plain", NULL, NULL, false, false, "https://a.test/t2?q=one&b=1"},
+        {"disabled", "disabled", "", false, false, "https://a.test/t2?q=one"},
+        {"removed", NULL, NULL, true, false, "https://a.test/t2?q=one"},
+        {"moved to another form", NULL, NULL, false, true, "https://a.test/t2?q=one"},
+        {"made a plain button", "type", "button", false, false, "https://a.test/t2?q=one"},
+        {"its formaction changed", "formaction", "/t3", false, false, "https://a.test/t3?q=one&b=1"},
+        {"renamed", "name", "c", false, false, "https://a.test/t2?q=one&c=1"}};
+    for (size_t i = 0; i < sizeof(kLater) / sizeof(kLater[0]); i++) {
+        checks++;
+        os64_html_document_t *doc = parse("<form id=f action=/t><input name=q value=one>"
+            "<button id=b name=b value=1 formaction=/t2 formtarget=U>go</button></form>"
+            "<form id=g action=/tg><input name=z value=2></form>", "utf-8");
+        os64_html_node_t *form = rebuild_id(doc, "f"), *button = rebuild_id(doc, "b");
+        os64_html_hold(doc, button);
+        if (kLater[i].attr != NULL)
+            os64_html_set_attr(doc, button, kLater[i].attr, kLater[i].value, strlen(kLater[i].value));
+        if (kLater[i].remove || kLater[i].move)
+            os64_html_remove(doc, button);
+        if (kLater[i].move)
+            os64_html_insert(doc, rebuild_id(doc, "g"), button, NULL);
+        os64_page_form_ask_t *ask = os64_page_form_ask(doc, kAt, kAt, NULL, form, button, true);
+        if (ask == NULL || ask->verdict != OS64_PAGE_NAVIGATE || !text_same(ask->request.url, kLater[i].url) ||
+            !text_same(ask->target, "U"))
+            fail("form ask", "the button %s: |%s|", kLater[i].name,
+                 ask != NULL && ask->request.url != NULL ? ask->request.url : "(none)");
+        os64_page_form_ask_free(ask);
+        os64_html_release(doc, button);
+        os64_html_document_free(doc);
+    }
+    // A document that inherits its base: a form with no action, or an empty
+    // one, is sent to the document's own address, one with an action against
+    // the base it inherited; and leaving that base's encrypted page counts.
+    static const struct { const char *name, *action, *address, *url; os64_page_reason_t reason; bool downgrade; } kOwn[] = {
+        {"no action, about:srcdoc", "", "about:srcdoc", NULL, OS64_PAGE_REASON_SCHEME, false},
+        {"an empty action, about:blank", "action=''", "about:blank", NULL, OS64_PAGE_REASON_SCHEME, false},
+        {"no action, an address of its own", "", "https://own.test/x#p", "https://own.test/x?q=one", 0, false},
+        {"an action, about:srcdoc", "action=to", "about:srcdoc", "https://a.test/dir/to?q=one", 0, false},
+        {"in the clear, about:srcdoc", "action=http://b.test/", "about:srcdoc", "http://b.test/?q=one", 0, true}};
+    for (size_t i = 0; i < sizeof(kOwn) / sizeof(kOwn[0]); i++) {
+        checks++;
+        char html[128];
+        snprintf(html, sizeof(html), "<form id=f %s><input name=q value=one></form>", kOwn[i].action);
+        os64_html_document_t *doc = parse(html, "utf-8");
+        os64_page_form_ask_t *ask = doc != NULL ? os64_page_form_ask(doc, kAt, kOwn[i].address, NULL,
+                                                                     rebuild_id(doc, "f"), NULL, false) : NULL;
+        if (ask == NULL || ask->verdict != (kOwn[i].url != NULL ? OS64_PAGE_NAVIGATE : OS64_PAGE_REFUSED) ||
+            ask->request.reason != kOwn[i].reason || !text_same(ask->request.url, kOwn[i].url) ||
+            ask->request.downgrade != kOwn[i].downgrade)
+            fail("form ask", "%s: |%s|", kOwn[i].name,
+                 ask != NULL && ask->request.url != NULL ? ask->request.url : "(none)");
+        os64_page_form_ask_free(ask);
+        os64_html_document_free(doc);
+    }
+    // The control that failed, unless the page's scripts judged it already;
+    // a form the document does not hold.
+    checks++;
+    os64_html_document_t *doc = parse("<form id=f><input><input id=r required name=r><button id=b></button></form>", "utf-8");
+    const os64_html_node_t *form = rebuild_id(doc, "f"), *button = rebuild_id(doc, "b");
+    os64_page_form_ask_t *ask = os64_page_form_ask(doc, kAt, kAt, NULL, form, button, false);
+    if (ask == NULL || ask->verdict != OS64_PAGE_NOTHING || ask->request.reason != OS64_PAGE_REASON_INVALID ||
+        ask->invalid != rebuild_id(doc, "r"))
+        fail("form ask", "the control that failed is not named");
+    os64_page_form_ask_free(ask);
+    ask = os64_page_form_ask(doc, kAt, kAt, NULL, form, button, true);
+    if (ask == NULL || ask->verdict != OS64_PAGE_NAVIGATE)
+        fail("form ask", "a submission the scripts validated was judged again");
+    os64_page_form_ask_free(ask);
+    ask = os64_page_form_ask(doc, kAt, kAt, NULL, button, NULL, false);
+    if (ask == NULL || ask->verdict != OS64_PAGE_NOTHING || ask->request.reason != OS64_PAGE_REASON_NO_FORM ||
+        ask->target != NULL || ask->rel != NULL)
+        fail("form ask", "a node that is no form was sent");
+    os64_page_form_ask_free(ask);
+    os64_page_form_ask_free(NULL);
+    os64_html_document_free(doc);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--rebuild-live-state-free") == 0) {
@@ -680,6 +968,10 @@ int main(int argc, char **argv)
         shadow_cases();
         sheets_walk_cases();
         base_url_cases();
+        target_cases();
+        link_policy_word_cases();
+        link_ask_cases();
+        form_ask_cases();
     }
     if (sweep)
         allocation_sweep();

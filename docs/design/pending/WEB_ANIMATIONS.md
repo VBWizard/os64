@@ -101,7 +101,10 @@ are yonder's.
   3.2's sibling for scripts): both forms, property-indexed and an
   array of keyframe objects; offsets (missing ones spaced evenly),
   `easing` per keyframe; property names from camelCase
-  (`backgroundColor`, `cssFloat`). A custom property (`--custom`) is
+  (`backgroundColor`, `cssFloat`), only those libgarb calls animatable
+  (`garb_prop_animatable_named`), so a non-animatable property's name
+  (`transition`, `animationName`, `willChange`) and `float` are never
+  read from the object, as in Chrome 159. A custom property (`--custom`) is
   not animated in A, and `composite` is checked but not kept: every
   effect replaces (§ 4). Both are DEBTS rows. Each value is parsed by libgarb as the declaration
   `name: value` would be (a value that does not parse drops that
@@ -185,11 +188,12 @@ included, as `CSSAnimation` objects carrying `animationName`, in
 composite order. libflow's timeline already keeps a record per running
 CSS animation (element, name, start, hold), so the object wraps that
 record, and its `pause()`/`play()`/`currentTime` write the record's
-hold and start as `animation-play-state` does. **CSS transitions are
-not built** (PILE3.md § Transitions, designed, waits), so there are no
-`CSSTransition` objects to return; the libraries that wait on
-`getAnimations()` then wait on nothing for a transition, which is what
-they do today with the function missing and `?.` in front of it.
+hold and start as `animation-play-state` does. CSS transitions arrived
+later, with their own design (TRANSITIONS.md): `getAnimations()` lists
+each relevant one (pending, or running short of its end, or running
+back) as a `CSSTransition` ahead of the CSS animations, made
+the same way over libflow's transition record (its § 7, A script's
+`CSSTransition`).
 
 **Between A and B**, `getAnimations()` returns script animations only.
 A library waiting on a CSS exit animation (a menu sliding away) then
@@ -265,9 +269,7 @@ the validation page's freeze-and-read values match Chrome's (§ 6).
 
 **Out of both:** scroll-driven timelines (`ScrollTimeline`,
 `ViewTimeline`, `animation-timeline`; 12 hosts), a DEBTS row of their
-own; `CSSTransition`'s instances, which arrive with transitions (the
-interface itself is there, since pages test `instanceof` against it);
-animations of a
+own; animations of a
 pseudo-element as a script sees them — its CSS ones run (slice C) and
 are left out of `getAnimations()` and the events, a DEBTS row, and
 `pseudoElement` in `animate()`'s options is NotSupportedError until

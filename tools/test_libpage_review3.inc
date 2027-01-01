@@ -5,29 +5,33 @@ static void review3_nul_fragments(void)
     for(size_t i=0;i<sizeof(fragments)/sizeof(fragments[0]);i++) {
         char html[300];
         snprintf(html,sizeof(html),"<p id=foo>Prefix</p><a href='#%s'>Go</a>",fragments[i]);
-        run((PCase){.steps="A14",.name="NUL fragment refuses prefix or top",.html=html,.link=true,
-            .verdict=OS64_PAGE_REFUSED,.check_reason=true,.reason=OS64_PAGE_REASON_BAD_ACTION});
+        // A fragment whose decoding holds U+0000 names nothing (no name
+        // holds one): never the name before it, never the top.
+        run((PCase){.steps="A14",.name="NUL fragment names neither prefix nor top",.html=html,.link=true,
+            .verdict=OS64_PAGE_NOTHING,.check_reason=true,.reason=OS64_PAGE_REASON_NO_ANCHOR});
+        // Elsewhere it is an address's fragment like any other, as spelled.
+        char spelled[16];
+        snprintf(spelled,sizeof(spelled),"%s",fragments[i]);
         snprintf(html,sizeof(html),"<form action='/next#%s'><button>Go</button>",fragments[i]);
-        run((PCase){.steps="A14",.name="NUL form fragment refuses",.html=html,
-            .verdict=OS64_PAGE_REFUSED,.check_reason=true,.reason=OS64_PAGE_REASON_BAD_ACTION});
+        run((PCase){.steps="A14",.name="NUL form fragment goes as spelled",.html=html,
+            .verdict=OS64_PAGE_NAVIGATE,.fragment=spelled});
         snprintf(html,sizeof(html),"<form action=/ok><button formaction='/next#%s'>Go</button>",fragments[i]);
-        run((PCase){.steps="A14",.name="NUL override fragment refuses",.html=html,
-            .verdict=OS64_PAGE_REFUSED,.check_reason=true,.reason=OS64_PAGE_REASON_BAD_ACTION});
-        // A frame is a link the model resolves, so it refuses the same way,
-        // and the renderer still draws it as a place to go.
+        run((PCase){.steps="A14",.name="NUL override fragment goes as spelled",.html=html,
+            .verdict=OS64_PAGE_NAVIGATE,.fragment=spelled});
+        // A frame is a link the model resolves, so it goes the same way.
         snprintf(html,sizeof(html),"<frameset><frame src='/next#%s'></frameset>",fragments[i]);
         os64_html_document_t *doc=parse(html,"utf-8");os64_page_t *page=os64_page_build(doc,kPage,NULL, NULL);
         wend_page_t *drawn=wend_render_html(doc,page,40,NULL,0);os64_page_request_t req;
-        state_expect("frame refuses NUL fragment",drawn && drawn->nspots==1 &&
-            os64_page_activate(page,(os64_page_what_t){OS64_PAGE_ACTIVATE_LINK,drawn->spots[0].link,0,0},&req)==OS64_PAGE_REFUSED &&
-            req.reason==OS64_PAGE_REASON_BAD_ACTION);
+        state_expect("frame takes a NUL fragment as spelled",drawn && drawn->nspots==1 &&
+            os64_page_activate(page,(os64_page_what_t){OS64_PAGE_ACTIVATE_LINK,drawn->spots[0].link,0,0},&req)==OS64_PAGE_NAVIGATE &&
+            req.has_fragment && req.fragment!=NULL && strcmp(req.fragment,spelled)==0);
         os64_page_request_free(&req);wend_page_free(drawn);os64_page_free(page);os64_html_document_free(doc);
         snprintf(html,sizeof(html),"<meta http-equiv=refresh content='0;url=#%s'><p id=foo>Prefix</p>",fragments[i]);
         run((PCase){.steps="A14,K1",.name="NUL refresh never chooses a prefix",.html=html,.refresh=true,
-            .verdict=OS64_PAGE_NOTHING,.check_reason=true,.reason=OS64_PAGE_REASON_NO_REFRESH});
+            .verdict=OS64_PAGE_NOTHING,.check_reason=true,.reason=OS64_PAGE_REASON_NO_ANCHOR});
     }
     run((PCase){.steps="A14",.name="literal percent-zero is decoded once",.html="<p id='%00'>Literal</p><a href='#%2500'>Go</a>",.link=true,
-        .verdict=OS64_PAGE_FRAGMENT,.check_anchor=true,.want_anchor=true,.fragment="%00"});
+        .verdict=OS64_PAGE_FRAGMENT,.check_anchor=true,.want_anchor=true,.fragment="%2500"});
 }
 
 static void review3_opaque_schemes(void)

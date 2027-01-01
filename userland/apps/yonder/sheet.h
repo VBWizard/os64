@@ -22,10 +22,18 @@
 // four sheets and a page's fetch fit the pool's budget at once.
 #define SHEET_RESERVE ((size_t)GARB_ARENA_MAX + 8 * (size_t)GARB_SHEET_MAX)
 
+// The longest reason a sheet's job gives (yonder_fetched_t.why's length).
+#define SHEET_WHY_MAX 256
+
 typedef struct {
     uint32_t kind;                  // YONDER_JOB_SHEET
-    uint64_t page;                  // stylesheet table serial, or stable preload account ID
-    int32_t index;                  // stylesheet or preload entry within that owner
+    // A preload's alone (`preload`): its map's stable account ID, and its
+    // entry there. A sheet table's entry knows its job by the job's work ID
+    // instead (sheet_of_work): a table that replaces another takes over the
+    // jobs still out, and a job belongs to the pool until it is reaped, so
+    // the window writes nothing in it.
+    uint64_t page;
+    int32_t index;
     const char *agent;              // the browser's, read-only for the run
     char url[OS64_FETCH_URL_MAX];
     // The document's encoding: what a sheet that names none of its own is
@@ -43,6 +51,7 @@ typedef struct {
     uint8_t *input;
     size_t input_len;
     char input_label[HTTP_CHARSET_MAX];
+    char input_why[SHEET_WHY_MAX];  // the preload's own `why`
     way_hooks_t hooks;              // the page's cookies, its Referer, who asks, the cache
     // The window keeps the page (keep_pages, diag.h): the product carries
     // what the sheet was parsed from.
@@ -50,6 +59,10 @@ typedef struct {
     // A blob: address's entry (BLOB_URLS.md), held: the fetch answers from
     // it, and yonder_sheet_release lets it go. NULL for any other address.
     struct os64_dom_blob *blob;
+    // What hears its requests for the record's messages (net_record.h);
+    // NULL for nothing. The job's own hold, which yonder_sheet_release lets
+    // go; the fetch the run makes borrows it.
+    struct yonder_net_tap *tap;
 } yonder_sheet_job_t;
 
 typedef struct {
@@ -65,6 +78,11 @@ typedef struct {
     uint8_t *kept;
     size_t kept_len;
     char label[HTTP_CHARSET_MAX];
+    // Why there is no CSS, for the page's record: "HTTP 404", "text/html,
+    // not CSS", "refused: ..." and the fetch's own reasons, "no such file,
+    // or it could not be read", what the parser could not do. A completed
+    // preload whose response is not usable has one too. "" otherwise.
+    char why[SHEET_WHY_MAX];
 } yonder_sheet_t;
 
 int64_t yonder_sheet_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);

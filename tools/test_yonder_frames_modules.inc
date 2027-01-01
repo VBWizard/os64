@@ -138,6 +138,67 @@ static void fmod_inline_case(void) {
     frames_load_drop();
 }
 
+/* import.meta.resolve of a frame's module, called by the parent: the frame's
+ * base and map, and the frame window's function and TypeError. */
+static void fmod_meta_resolve_case(void) {
+    fake_answer(NULL,"https://fixture.test/f/f.html",200,FMOD_HTML,
+                "<script type=importmap>{\"imports\":{\"engine\":\"/f/engine.js\"}}</script>"
+                "<script type=module>parent.meta=import.meta</script>");
+    frames_load_page("<p id=out>-</p><script type=importmap>{\"imports\":{\"engine\":\"/decoy.js\",\"mine\":\"/m.js\"}}</script>"
+                     "<iframe id=a src=f/f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fmod_settle();
+    check(frames_js("var w=document.getElementById('a').contentWindow,said;try{meta.resolve('mine')}catch(e){said=e}"
+                    "out.textContent=[meta.resolve('./x'),meta.resolve('engine'),said instanceof w.TypeError,"
+                    "said instanceof TypeError,Object.getPrototypeOf(meta.resolve)===w.Function.prototype].join()") &&
+          probe_text_is("out","https://fixture.test/f/x,https://fixture.test/f/engine.js,true,false,true"),
+          "frame modules: import.meta.resolve answers by the frame's base and map, in the frame's realm");
+    /* The function outlives the frame, and its map does not (DEBTS.md § ES
+     * modules): it throws, where other browsers still answer. */
+    check(frames_js("meta=meta.resolve;document.getElementById('a').remove()"),"frame modules: the frame is removed");
+    frames_scripts_settle();
+    check(frames_js("try{out.textContent=meta('./x')}catch(e){out.textContent=e.name+': '+e.message}") &&
+          probe_text_is("out","TypeError: cannot resolve module specifier './x'"),
+          "frame modules: import.meta.resolve kept from a removed frame is a TypeError");
+    frames_load_drop();
+}
+
+/* A frame with no src shows an about:blank of its parent's origin, whose
+ * fallback base is its creator's document base: a classic script's src, a
+ * module script's src, an inline module's import, an import() and an
+ * import map's addresses inserted there resolve against the parent's
+ * directory, never against about:blank. */
+static void fmod_blank_base_case(void) {
+    fake_answer(NULL,"https://fixture.test/dir/m.js",200,FMOD_JS,"document.getElementById('m').textContent='src module'");
+    fake_answer(NULL,"https://fixture.test/dir/k.js",200,FMOD_JS,"export const k='inline'");
+    fake_answer(NULL,"https://fixture.test/dir/dyn.js",200,FMOD_JS,"export const d='dynamic'");
+    fake_answer(NULL,"https://fixture.test/dir/mapped.js",200,FMOD_JS,"export const e='mapped'");
+    frames_load_page("<p id=out>-</p><iframe id=a></iframe><script>"
+                     "var d=document.getElementById('a').contentDocument;"
+                     "d.body.innerHTML='<p id=c>-</p><p id=m>-</p><p id=k>-</p><p id=y>-</p><p id=e>-</p>';"
+                     "function add(type,src,text){var s=d.createElement('script');if(type)s.type=type;"
+                     "if(src)s.src=src;if(text)s.text=text;d.body.appendChild(s)}"
+                     "add('importmap',null,'{\"imports\":{\"engine\":\"./mapped.js\"}}');"
+                     "add(null,'c.js');add('module','m.js');"
+                     "add('module',null,\"import {k} from './k.js';document.getElementById('k').textContent=k\");"
+                     "add(null,null,\"import('./dyn.js').then(function(m){document.getElementById('y').textContent=m.d})\");"
+                     "add('module',null,\"import {e} from 'engine';document.getElementById('e').textContent=e\");"
+                     "</script>","https://fixture.test/dir/page",true);
+    frames_scripts_settle();
+    check(script_land("https://fixture.test/dir/c.js","document.getElementById('c').textContent='classic'"),
+          "frame modules: a blank frame's classic script is fetched from its creator's directory");
+    frames_scripts_settle();
+    fmod_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && os64_streq(frames_text_in(a,"c"),"classic") && os64_streq(frames_text_in(a,"m"),"src module"),
+          "frame modules: a blank frame's script and module src resolve against its creator's base");
+    check(a!=NULL && os64_streq(frames_text_in(a,"k"),"inline") && os64_streq(frames_text_in(a,"y"),"dynamic"),
+          "frame modules: a blank frame's inline module import and its import() resolve against its creator's base");
+    check(a!=NULL && os64_streq(frames_text_in(a,"e"),"mapped") && fmod_sent("https://fixture.test/dir/mapped.js")==1,
+          "frame modules: a blank frame's import map resolves its addresses against its creator's base");
+    frames_load_drop();
+}
+
 /* Inline modules a frame's script connects wait, PENDING, until the
  * script is over: then one compiles and runs and one throws its
  * SyntaxError at the frame's window, and the map owes nothing after (the
@@ -277,6 +338,24 @@ static void fmod_import_map_case(void) {
     frames_load_drop();
 }
 
+/* An import map the script a frame's parse is stopped at connects is
+ * registered before the parse goes on, so the next script's import reads
+ * it. */
+static void fmod_connected_map_case(void) {
+    fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,
+                "<p id=x>-</p><script>var s=document.createElement('script');s.type='importmap';"
+                "s.textContent='{\"imports\":{\"engine\":\"/f/engine.js\"}}';document.body.append(s)</script>"
+                "<script>import('engine').then(function(m){x.textContent=m.e},function(e){x.textContent=e.name})</script>");
+    fake_answer(NULL,"https://fixture.test/f/engine.js",200,FMOD_JS,"export const e='real'");
+    frames_load_page("<p id=out>-</p><iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_scripts_settle();
+    fmod_settle();
+    Page *a=frames_of(&g.page,"a");
+    check(a!=NULL && a->load==NULL && os64_streq(frames_text_in(a,"x"),"real"),
+          "frame modules: an import map a frame's script connects is in force for the next script of its parse");
+    frames_load_drop();
+}
+
 /* A frame removed, or navigated, with its module's fetch out: the fetch is
  * cancelled, nothing of it runs, the parent's own module runs on, and the
  * navigated frame's next document fetches and runs its own. */
@@ -337,12 +416,13 @@ static void fmod_self_removal_case(void) {
     check(yonder_scripts_frames_left(NULL)==left,"frame modules: and the frame finishes before its root retires");
 }
 
-/* A frame module's top-level await across the frame's departure: once the
- * frame has gone, its await's continuation is a dead entry that never
- * runs, so its late throw surfaces nowhere, and the parent's own await
- * goes on. (The task that removes a frame still runs the frame's jobs its
- * own checkpoint makes ready: DEBTS.md, "A frame removed by a script runs
- * its jobs until that task ends".) */
+/* A frame module's top-level await across the frame's removal: the await
+ * resumes once the gate opens, as a removed frame's does in Chrome 159
+ * (frames-f3 kit chrome_f36_k4.txt, `gawait`; IFRAME.md § A retired
+ * realm), and writes to the parent it kept, a window of its origin. Its
+ * late throw surfaces nowhere the page can see: the parent's onerror hears
+ * nothing and the record has no FAILED line. The parent's own await goes
+ * on. */
 static void fmod_await_case(void) {
     fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,
                 "<script type=module>var p=parent;await p.gate;p.late='ran';throw Error('late')</script>");
@@ -357,18 +437,18 @@ static void fmod_await_case(void) {
           "frame modules: the frame awaiting goes, then the gate opens");
     frames_scripts_settle();
     check(probe_text_is("out","parent on"),"frame modules: the parent's top-level await goes on");
-    check(frames_js("out.textContent=String(window.late)+' ['+heard+']'") && probe_text_is("out","undefined []") &&
+    check(frames_js("out.textContent=String(window.late)+' ['+heard+']'") && probe_text_is("out","ran []") &&
           strstr(fmod_record(),"FAILED")==NULL,
-          "frame modules: the departed frame's await never resumes, and its throw surfaces nowhere");
+          "frame modules: the removed frame's await resumes, and its throw surfaces nowhere");
     frames_load_drop();
 }
 
-/* import() through a frame function kept past the frame's departure: the
- * call returns its promise, and nothing is asked for and the promise never
- * settles: the engine queues the load as a job of the function's realm,
- * the frame's, and a retired realm's jobs are dead entries. Other browsers
- * reject it with a TypeError (DEBTS.md, "An `import()` through a departed
- * frame's function never settles"). */
+/* import() through a frame function kept past the frame's removal: the
+ * call returns its promise, which rejects with a TypeError, and nothing is
+ * asked for, as Firefox 161 answers (captured 2026-12-08, F.7.20). The
+ * load is a promise job of the function's realm, which runs because the
+ * frame was removed (IFRAME.md § A retired realm), and libjs's module
+ * normaliser refuses a retired realm before the loader is asked. */
 static void fmod_after_departure_case(void) {
     fake_answer(NULL,"https://fixture.test/f.html",200,FMOD_HTML,"<script>function load(){return import('./dyn.js')}</script>");
     fake_answer(NULL,"https://fixture.test/dyn.js",200,FMOD_JS,"export default 1");
@@ -381,9 +461,9 @@ static void fmod_after_departure_case(void) {
                     "p.then(function(){out.textContent='loaded'},function(e){out.textContent=e.name+': '+e.message})}"
                     "catch(e){out.textContent='threw '+e.name+': '+e.message}") && (frames_scripts_settle(),true),
           "frame modules: the parent calls it");
-    check(probe_text_is("out","function") && !frames_requested("https://fixture.test/dyn.js") &&
-          strstr(fmod_record(),"FAILED")==NULL,
-          "frame modules: its import() asks for nothing, settles nothing for the parent, and fails nothing");
+    check(probe_text_is("out","TypeError: module realm is not active") &&
+          !frames_requested("https://fixture.test/dyn.js") && strstr(fmod_record(),"FAILED")==NULL,
+          "frame modules: its import() asks for nothing and rejects with a TypeError, and fails nothing");
     frames_load_drop();
 }
 
@@ -391,9 +471,9 @@ static void fmod_after_departure_case(void) {
  * script, its realm fresh, and the parent's code then runs in it (an
  * eval), so the frame's map must be its loader already: a module and a
  * classic script the parent puts in its document both run in the frame,
- * the classic one's import() through the frame's map (an absolute
- * address: DEBTS.md, "An about:blank frame's scripts resolve against
- * 'about:blank', not its creator's base"). An import() in the
+ * the classic one's import() through the frame's map (an absolute address
+ * here; a relative one resolves against the parent's base, which
+ * fmod_blank_base_case proves). An import() in the
  * code the parent hands the frame's eval is the PARENT's: an eval's code
  * keeps its caller's active script (ECMA-262 PerformEval), whose settings
  * HTML's HostLoadImportedModule takes. */
@@ -570,6 +650,14 @@ static void fmod_cap_lines_case(void) {
           strstr(r,"FAILED script https://fixture.test/page#inline-1: the page's modules are more than yonder keeps (1)\n")!=NULL &&
           fmod_no_line_for("/big/over-b.js"),
           "frame modules, caps: the four are one counted line, an element's has its element's line alone, an import's none");
+    /* The page still has no room, so asking again would change nothing. */
+    check(frames_js("heard=0;var b=document.createElement('script');b.type='module';b.src='/big/over-a.js';"
+                    "b.addEventListener('error',function(){heard++});document.body.appendChild(b);"
+                    "import('/big/over-b.js').then(function(){},function(){heard++})") &&
+          (frames_scripts_settle(),true) && (fmod_settle(),true) && (frames_scripts_settle(),true) &&
+          frames_js("out.textContent=heard") && probe_text_is("out","2") &&
+          fmod_sent("https://fixture.test/big/over-a.js")==1 && fmod_sent("https://fixture.test/big/over-b.js")==1,
+          "frame modules, caps: one named again fails again, and is not asked for again");
     frames_load_drop();
 done:
     free(s_cap_fill); free(s_cap_over); free(s_cap_grow);
@@ -784,10 +872,13 @@ static void frames_module_cases(void) {
     }
     fmod_request_case();
     fmod_inline_case();
+    fmod_meta_resolve_case();
+    fmod_blank_base_case();
     fmod_pending_case();
     fmod_instances_case();
     fmod_dynamic_case();
     fmod_import_map_case();
+    fmod_connected_map_case();
     fmod_departure_case();
     fmod_self_removal_case();
     fmod_await_case();

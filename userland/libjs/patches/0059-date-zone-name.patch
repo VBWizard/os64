@@ -1,0 +1,86 @@
+# Export JS_SetDateZoneNamer: a C function Date's local text asks for the
+# zone's name at an instant, written after the offset in parentheses as V8
+# writes it (CHROME_LIKE.md § 5, CL.14). The text calls no script for it and
+# allocates nothing beyond its own string. With none set the text is
+# QuickJS's.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -593,6 +593,7 @@
+     JSValue array_ctor;
+     JSValue regexp_ctor;
+     JSRegExpLegacy regexp_legacy;
++    JSDateZoneNamer *date_zone_namer; /* os64: names the local zone in Date's text, or NULL */
+     JSValue promise_ctor;
+     JSValue error_ctor; /* os64: the realm's own Error, whose stackTraceLimit the v8 dialect reads */
+     JSValue internal_error_ctor; /* os64: the global InternalError the v8 dialect takes away */
+@@ -3256,6 +3257,7 @@
+     ctx->regexp_ctor = JS_NULL;
+     ctx->regexp_legacy.subject = JS_UNDEFINED;
+     ctx->regexp_legacy.input = JS_UNDEFINED;
++    ctx->date_zone_namer = NULL;
+     ctx->promise_ctor = JS_NULL;
+     ctx->error_ctor = JS_NULL;
+     ctx->internal_error_ctor = JS_NULL;
+@@ -58728,14 +58730,26 @@
+    part: 1=date, 2=time 3=all
+    XXX: should use a variant of strftime().
+  */
++/* os64: the function Date's local text asks to name the zone; NULL takes
++   it away. */
++void JS_SetDateZoneNamer(JSContext *ctx, JSDateZoneNamer *namer)
++{
++    ctx->date_zone_namer = namer;
++}
++
+ static JSValue get_date_string(JSContext *ctx, JSValueConst this_val,
+                                int argc, JSValueConst *argv, int magic)
+ {
+     // _string(obj, fmt, part)
+-    char buf[64];
++    /* os64: upstream's text fits in 64 bytes; the rest is room for the
++       zone's name, which follows it in parentheses as V8 writes it (date.cc,
++       ToDateString) */
++    char buf[160];
+     double fields[9];
+     int res, fmt, part, pos;
+     int y, mon, d, h, m, s, ms, wd, tz;
++    double time;
++    size_t named;
+ 
+     fmt = (magic >> 4) & 0x0F;
+     part = magic & 0x0F;
+@@ -58818,7 +58832,18 @@
+             /* tz is >= 0, can use % */
+             pos += snprintf(buf + pos, sizeof(buf) - pos,
+                             "%02d%02d", tz / 60, tz % 60);
+-            /* XXX: tack the time zone code? */
++            if (ctx->date_zone_namer) {
++                if (JS_ThisTimeValue(ctx, &time, this_val))
++                    return JS_EXCEPTION;
++                named = ctx->date_zone_namer(time, (int)fields[8], buf + pos + 2,
++                                             sizeof(buf) - pos - 3);
++                if (named > 0 && named <= sizeof(buf) - pos - 3) {
++                    buf[pos] = ' ';
++                    buf[pos + 1] = '(';
++                    pos += 2 + (int)named;
++                    buf[pos++] = ')';
++                }
++            }
+             break;
+         case 2:
+             pos += snprintf(buf + pos, sizeof(buf) - pos,
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1062,6 +1062,12 @@
+ JSValue JS_GetLegacyFunctionCaller(JSContext *ctx, JSValueConst function);
+ /* Browser-only (os64): the realm's RegExp gains V8's legacy statics. */
+ int JS_InstallLegacyRegExpStatics(JSContext *ctx);
++/* os64: Date's local text names its zone with what the namer writes for
++   the instant (epoch ms) and the offset the text shows (minutes east): at
++   most `size` bytes of UTF-8, their count returned, 0 for no name. */
++typedef size_t JSDateZoneNamer(double time, int offset_minutes, char *buf,
++                               size_t size);
++void JS_SetDateZoneNamer(JSContext *ctx, JSDateZoneNamer *namer);
+ /* os64: hear each string name a global-object lookup misses; NULL stops. */
+ void JS_SetGlobalMissHandler(JSContext *ctx,
+                              void (*handler)(void *opaque, const char *name),

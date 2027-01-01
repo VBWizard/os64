@@ -1,4 +1,4 @@
-// BMP/PPM decoding and format dispatch; GIF, PNG and JPEG have separate parsers.
+// BMP/PPM decoding and format dispatch; every other format has its own parser.
 #include "os64/os64.h"
 #include "image/image.h"
 #include "os64/slurp.h"
@@ -7,6 +7,8 @@
 #include "jpeg/jpeg.h"
 #include "webp/webp.h"
 #include "gif.h"
+#include "ico.h"
+#include "png_door.h"
 
 const char *os64_image_status_name(os64_image_status_t status)
 {
@@ -355,8 +357,45 @@ static os64_image_status_t decode_bmp(const uint8_t *d, size_t len,
 
 // ── the front door ──────────────────────────────────────────────────────────
 
-os64_image_status_t os64_image_decode(const uint8_t *data, size_t len,
-                                      os64_image_t *out)
+static const char *png_colour(uint8_t color_type)
+{
+    switch (color_type) {
+        case 0: return "gray";
+        case 2: return "RGB";
+        case 3: return "palette";
+        case 4: return "gray with alpha";
+        case 6: return "RGBA";
+    }
+    return "no colour type PNG has";
+}
+
+os64_image_status_t image_decode_png(const uint8_t *data, size_t len, uint64_t pixel_cap,
+                                     os64_image_t *out, os64_image_told_t *told)
+{
+    os64_png_image_t image;
+    os64_png_status_t status;
+    if (told != NULL) {
+        os64_png_told_t t;
+        status = os64_png_decode_told(data, len, pixel_cap, &image, &t);
+        *told = (os64_image_told_t){.why = t.why, .colour = t.header ? png_colour(t.color_type) : NULL,
+                                    .width = t.width, .height = t.height, .bit_depth = t.bit_depth,
+                                    .interlaced = t.interlaced, .rows_shown = t.rows_shown, .rows = t.rows};
+    } else {
+        status = os64_png_decode(data, len, pixel_cap, &image);
+    }
+    if (status == OS64_PNG_OK) {
+        *out = (os64_image_t){image.width, image.height, image.pixels};
+        return OS64_IMAGE_OK;
+    }
+    if (status == OS64_PNG_UNSUPPORTED) return OS64_IMAGE_UNSUPPORTED;
+    if (status == OS64_PNG_LIMIT) return OS64_IMAGE_LIMIT;
+    if (status == OS64_PNG_NO_MEMORY) return OS64_IMAGE_NO_MEMORY;
+    return OS64_IMAGE_MALFORMED;
+}
+
+// `told` not NULL is a web page's picture (os64_image_decode_told).
+static os64_image_status_t decode_any(const uint8_t *data, size_t len, uint32_t want,
+                                      os64_image_t *out, os64_image_told_t *told)
 {
     if (out == NULL)
         return OS64_IMAGE_MALFORMED;
@@ -370,18 +409,8 @@ os64_image_status_t os64_image_decode(const uint8_t *data, size_t len,
     static const uint8_t png_magic[] = {137,80,78,71,13,10,26,10};
     bool png = len >= sizeof png_magic;
     for (size_t i = 0; png && i < sizeof png_magic; i++) png = data[i] == png_magic[i];
-    if (png) {
-        os64_png_image_t image;
-        os64_png_status_t status = os64_png_decode(data, len, 0, &image);
-        if (status == OS64_PNG_OK) {
-            *out = (os64_image_t){image.width, image.height, image.pixels};
-            return OS64_IMAGE_OK;
-        }
-        if (status == OS64_PNG_UNSUPPORTED) return OS64_IMAGE_UNSUPPORTED;
-        if (status == OS64_PNG_LIMIT) return OS64_IMAGE_LIMIT;
-        if (status == OS64_PNG_NO_MEMORY) return OS64_IMAGE_NO_MEMORY;
-        return OS64_IMAGE_MALFORMED;
-    }
+    if (png)
+        return image_decode_png(data, len, 0, out, told);
     if (data[0] == 255 && data[1] == 216) {
         os64_jpeg_image_t image;
         os64_jpeg_status_t status = os64_jpeg_decode(data, len, 0, 0, &image);
@@ -417,8 +446,31 @@ os64_image_status_t os64_image_decode(const uint8_t *data, size_t len,
         return decode_ppm(data, len, out);
     if (data[0] == 'B' && data[1] == 'M')
         return decode_bmp(data, len, out);
+    if (image_is_ico(data, len))
+        return image_decode_ico(data, len, want, out, told);
 
     return OS64_IMAGE_UNKNOWN_FORMAT;
+}
+
+os64_image_status_t os64_image_decode_near(const uint8_t *data, size_t len, uint32_t want,
+                                           os64_image_t *out)
+{
+    return decode_any(data, len, want, out, NULL);
+}
+
+os64_image_status_t os64_image_decode_told(const uint8_t *data, size_t len, uint32_t want,
+                                           os64_image_t *out, os64_image_told_t *told)
+{
+    os64_image_told_t unread;
+    if (told == NULL)
+        told = &unread;
+    *told = (os64_image_told_t){0};
+    return decode_any(data, len, want, out, told);
+}
+
+os64_image_status_t os64_image_decode(const uint8_t *data, size_t len, os64_image_t *out)
+{
+    return os64_image_decode_near(data, len, 0, out);
 }
 
 os64_image_status_t os64_image_load(const char *path, size_t cap,

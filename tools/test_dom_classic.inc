@@ -34,11 +34,12 @@ static void dom_classic_cases(void)
         "assert(a instanceof HTMLAnchorElement&&s instanceof HTMLScriptElement&&!(a instanceof HTMLScriptElement));"
         "var holder=document.createElement('div');holder.innerHTML='<svg><circle/></svg>';"
         "var svg=holder.firstChild;"
-        "assert(svg instanceof Element&&!(svg instanceof HTMLElement)&&svg.constructor===SVGGraphicsElement);"
+        "assert(svg instanceof Element&&!(svg instanceof HTMLElement)&&svg.constructor===SVGSVGElement);"
+        "assert(svg.firstChild.constructor===SVGCircleElement&&svg instanceof SVGGraphicsElement);"
         "assert(svg instanceof SVGElement&&svg.firstChild instanceof SVGElement&&!(b instanceof SVGElement));"
         "assert(Object.getPrototypeOf(SVGElement)===Element&&Object.getPrototypeOf(SVGElement.prototype)===Element.prototype);"
         "holder.innerHTML='<math><mi>x</mi></math>';var mathml=holder.firstChild.firstChild;"
-        "assert(mathml.constructor===Element&&!(mathml instanceof SVGElement));"
+        "assert(mathml.constructor===MathMLElement&&!(mathml instanceof SVGElement));"
         "var bad=false;try{new Element()}catch(e){bad=e instanceof TypeError&&e.message==='Illegal constructor'}assert(bad);"
         "bad=false;try{Element()}catch(e){bad=e instanceof TypeError}assert(bad);"
         "assert(Element.length===0&&Element.name==='Element');"
@@ -46,7 +47,7 @@ static void dom_classic_cases(void)
         "assert(d.writable&&d.configurable&&!d.enumerable);"
         "d=Object.getOwnPropertyDescriptor(Element,'prototype');"
         "assert(!d.writable&&!d.configurable&&!d.enumerable);"
-        "assert(typeof HTMLDialogElement==='undefined'&&typeof SVGSVGElement==='undefined');"
+        "assert(typeof HTMLDialogElement==='undefined');"
         /* Text and Comment: each its own prototype under CharacterData, and
          * a constructor (DOM § 4.11, § 4.14) */
         "var tn=document.createTextNode('t'),cn=document.createComment('c');"
@@ -164,14 +165,15 @@ static void dom_classic_cases(void)
         "assert('webkitTransform' in style&&'WebkitTransform' in style&&'-webkit-transform' in style);"
         "style.webkitTransform='none';assert(style['-webkit-transform']==='none'&&style.WebkitTransform==='none');"
         "assert('gridGap' in style&&'grid-gap' in style&&!('-webkit-margin' in style));"
-        "assert(!('display-x' in style)&&!Object.prototype.hasOwnProperty.call(style,'margin'));",
+        "assert(!('display-x' in style)&&Object.prototype.hasOwnProperty.call(style,'margin'),'a name is the declaration\\'s own');",
         "classic-inline-style-names");
     /* CSSOM's list of an inline style's declarations: valid ones in order,
      * a shorthand as its longhands, a custom property by its name, each
      * once; length, item(), indices and an iterator over it. Setting or
      * removing a name takes away the declarations it covers, and a longhand
-     * removed from inside a shorthand is left there, as DEBTS.md books
-     * (the shorthand would have to be written back as text). The last
+     * removed from inside a shorthand leaves the shorthand written as the
+     * rest of its longhands (the style split's own cases are with the
+     * inline style's in test_dom_view.inc). The last
      * case is shaped like chatgpt.com's style bookkeeping, which spreads a
      * style to learn its names and removes each from another. */
     dom_script(&f,CLASSIC_ASSERT
@@ -182,7 +184,8 @@ static void dom_classic_cases(void)
         "assert(style.length===6&&style[0]==='color'&&style.item(1)==='margin-top'&&style[4]==='margin-left');"
         "assert(style[5]==='--Brand'&&style.item(6)===''&&style[6]===undefined&&style.item(-1)==='');"
         "assert([...style].join()==='color,margin-top,margin-right,margin-bottom,margin-left,--Brand');"
-        "assert(Object.keys(style).join()==='0,1,2,3,4,5'&&(5 in style)&&!(6 in style));"
+        "var keys=Object.keys(style);assert(keys.slice(0,6).join()==='0,1,2,3,4,5'&&isNaN(keys[6])&&(5 in style)&&!(6 in style),"
+        "'the indices, then the names');"
         "style[0]='width';assert(style[0]==='color');var refused=false;"
         "try{(function(){'use strict';style[0]='width'})()}catch(e){refused=e instanceof TypeError}"
         "assert(refused&&style[0]==='color');"
@@ -191,7 +194,7 @@ static void dom_classic_cases(void)
         "style.cssText='margin-top:1px;color:red;margin-left:2px';style.margin='3px';"
         "assert(style.length===5&&style[0]==='color'&&box.getAttribute('style').indexOf('margin-top')<0);"
         "style.cssText='margin:4px;color:red';style.removeProperty('margin-top');"
-        "assert(style.margin==='4px'&&style.length===5);"
+        "assert(style.margin===''&&style.length===4&&style.marginLeft==='4px'&&style.marginTop==='');"
         "style.cssFloat='left';assert(style.cssFloat==='left'&&style.getPropertyValue('float')==='left');"
         "style.cssText='';"
         "function yr(e,t){if(!e||!t)return e??void 0;let n=document.createElement('div').style;n.cssText=t;"
@@ -218,7 +221,100 @@ static void dom_classic_cases(void)
         "var threw=false;try{strictLegacy()}catch(e){threw=e instanceof TypeError}assert(threw);"
         "var arrow=()=>{};threw=false;try{arrow.arguments}catch(e){threw=e instanceof TypeError}assert(threw);",
         "classic-legacy-function-arguments");
+    dom_script(&f,CLASSIC_ASSERT
+        "var d=Object.getOwnPropertyDescriptor(Function.prototype,'caller'),a=Object.getOwnPropertyDescriptor(Function.prototype,'arguments');"
+        "assert(!d.enumerable&&d.configurable&&d.get!==d.set&&d.get.name==='get caller'&&d.get.length===0&&d.set.name==='set caller'&&d.set.length===1);"
+        "assert(a.get.name==='get arguments'&&a.set.name==='set arguments'&&a.set.length===1&&!('value' in a));"
+        "function inner(){return inner.caller}function outer(){return inner()}assert(outer()===outer&&inner.caller===null);"
+        "assert([1].map(function m(){return inner()})[0].name==='m');"
+        "function strictOuter(){'use strict';return inner()}assert(strictOuter()===null);"
+        "inner.caller=5;assert(inner.caller===null&&!Object.prototype.hasOwnProperty.call(inner,'caller'));"
+        "assert(d.set.call(inner,5)===undefined);"
+        "var threw=0;[function(){'use strict'},()=>1,Math.max,function*(){},class{}].forEach(function(x){try{x.caller}catch(e){threw+=e instanceof TypeError}});assert(threw===5);",
+        "classic-legacy-function-caller");
+    /* A method or an accessor of the platform's between a function and its
+     * caller is passed over, and so is Event's constructor, as Chrome
+     * passes over Blink's natives (the constructors that end the search
+     * are DEBTS.md's), and NodeList's and DOMTokenList's forEach, which
+     * are Array's, answer null as Array's built-ins do in Chrome: the
+     * answers Chrome 159 gave to the kit's chrome-like/d5/caller_native.html
+     * (chrome_caller_native.txt, beside yonder's own,
+     * yonder_caller_native.txt). */
+    dom_script(&f,CLASSIC_ASSERT
+        "var got,run;function f(){got=f.caller;return 0}function outer(){return run()}"
+        "function said(fn){got='not called';run=fn;outer();return got===run?'below':got===null?'null':String(got)}"
+        "var d=document.createElement('div');d.appendChild(document.createElement('span'));document.body.appendChild(d);"
+        "var out=[said(function(){d.addEventListener('x',f,{once:true});d.dispatchEvent(new Event('x'))}),"
+        "said(function(){d.addEventListener('y',{handleEvent:f},{once:true});d.dispatchEvent(new Event('y'))}),"
+        "said(function(){d.addEventListener('click',f,{once:true});d.click()}),"
+        "said(function(){d.onclick=f;d.click();d.onclick=null}),"
+        "said(function(){var o={};Object.defineProperty(o,'bubbles',{get:f});new Event('z',o)}),"
+        "said(function(){document.createTextNode({toString:f})}),"
+        "said(function(){document.createTreeWalker(d,1,f).nextNode()}),"
+        "said(function(){new URLSearchParams('a=1').forEach(f)}),"
+        "said(function(){d.childNodes.forEach(f)}),"
+        "said(function(){d.className='a';d.classList.forEach(f)})];"
+        "assert(out.join()==='below,below,below,below,below,below,below,below,null,null',out.join());"
+        "d.remove();",
+        "classic-legacy-caller-past-natives");
+    dom_script(&f,CLASSIC_ASSERT
+        "var d=Object.getOwnPropertyDescriptor(RegExp,'$1');assert(d&&!d.enumerable&&d.configurable&&d.get.name==='get $1');"
+        "/(a)(b)?(c)/.exec('xxacyy');"
+        "assert(RegExp.$1==='a'&&RegExp.$2===''&&RegExp.lastMatch==='ac'&&RegExp['$`']==='xx'&&RegExp.rightContext==='yy'&&RegExp.input==='xxacyy');"
+        "/zzz/.exec('q');assert(RegExp.$1==='a');"
+        "RegExp.input=5;assert(RegExp.input==='5'&&RegExp.$_==='5');"
+        "var names=Object.getOwnPropertyNames(RegExp);assert(names.indexOf('input')<names.indexOf('$9')&&names.indexOf('$9')<names.indexOf('escape'));",
+        "classic-regexp-legacy-statics");
+    /* The binding's own matching (a control's pattern) leaves the page's
+     * statics alone, as Chrome's does, and recording is on again after
+     * checkValidity is called at the stack's edge, wherever in it the
+     * overflow lands. A failure inside the match itself is the sweep's to
+     * prove (dom_classic_statics_sweep). */
+    dom_script(&f,CLASSIC_ASSERT
+        "/(a)/.exec('a');var input=document.createElement('input');input.pattern='(b)';input.value='b';"
+        "assert(input.checkValidity()&&input.validity.valid);"
+        "var form=document.createElement('form');form.appendChild(input);assert(form.checkValidity());"
+        "assert(RegExp.$1==='a'&&RegExp.lastMatch==='a'&&RegExp.input==='a','the statics are the page\\'s match');"
+        "function deep(n){try{deep(n+1)}catch(e){input.checkValidity()}}deep(0);"
+        "/(c)/.exec('c');assert(RegExp.$1==='c','recording is on after a match that threw');",
+        "classic-regexp-statics-validity");
     fixture_free(&f);
+}
+
+/* An engine allocation refused at each point of the binding's own match:
+ * whatever it did, the hold is given back, and where the runtime lives on
+ * the page's next match records. */
+static size_t classic_statics_sweep_run(size_t cut)
+{
+    DomFixture f=fixture_new(NULL);
+    if(!fixture_ready(&f)) return 0;
+    dom_script(&f,"globalThis.input=document.createElement('input');input.pattern='(b)';input.value='b';",
+        "statics sweep: an input with a pattern");
+    os64_js_outcome_t outcome;
+    /* Taken before the cut: a refusal may fail the runtime, which then
+     * lends no context, and the hold is the context's to say. */
+    JSContext *ctx=os64_js_context(f.runtime,OS64_JS_ABI_ID,&outcome);
+    size_t start=attempts;
+    if(cut!=0) cut_arm(&engine_cut,attempts+cut);
+    (void)os64_js_run(f.runtime,"input.checkValidity()",strlen("input.checkValidity()"),"statics-sweep.js",&outcome);
+    cut_disarm(&engine_cut);
+    size_t count=attempts-start;
+    check(ctx!=NULL&&!JS_HoldRegExpLegacy(ctx,false),"statics sweep: the binding's hold is given back after a refusal");
+    if(os64_js_run(f.runtime,"1",1,"statics-after.js",&outcome)!=OS64_JS_FAILED_RUNTIME)
+        dom_script(&f,CLASSIC_ASSERT "/(c)/.exec('c');assert(RegExp.$1==='c')",
+            "statics sweep: the page's match records after a refusal in the binding's");
+    fixture_free(&f);
+    return count;
+}
+
+static void dom_classic_statics_sweep(void)
+{
+    size_t count=classic_statics_sweep_run(0);
+    printf("classic statics sweep allocation points: %zu\n",count);
+    for(size_t cut=1;cut<=count;cut++){
+        classic_statics_sweep_run(cut);
+        dom_sweeps++;
+    }
 }
 
 #undef CLASSIC_ASSERT

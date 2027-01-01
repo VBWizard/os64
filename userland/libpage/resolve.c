@@ -186,8 +186,11 @@ bool p_canonical(os64_page_t *page, const char *text, const char **out,
 // was written in. A query is in the DOCUMENT'S encoding, because the
 // server that wrote a windows-1252 page reads its queries in windows-1252;
 // a character that encoding cannot hold is written as the markup that
-// names it, `&#NNN;`, escaped. A fragment is left as written: it is decoded
-// again before it is matched and never crosses the wire.
+// names it, `&#NNN;`, escaped. A fragment is UTF-8 with the URL parser's
+// fragment set escaped (a space, `"`, `<`, `>`, a backtick, controls and
+// what is not ASCII), and an escape the page wrote stays as it wrote it:
+// `#a%41` names `a%41` first and `aA` after (os64_page_resolve_fragment).
+// It never crosses the wire.
 
 // An OPAQUE address — a scheme not followed by `//`, as `mailto:`, `data:`
 // and `javascript:` are — keeps its punctuation and its spaces: the
@@ -218,6 +221,11 @@ static bool query_escapes(unsigned char c)
     return c <= 0x20 || c >= 0x7F || c == '"' || c == '<' || c == '>';
 }
 
+static bool fragment_escapes(unsigned char c)
+{
+    return c <= 0x20 || c >= 0x7F || c == '"' || c == '<' || c == '>' || c == '`';
+}
+
 static bool document_is_1252(const os64_page_t *page)
 {
     return page->doc != NULL && page->doc->charset != NULL &&
@@ -225,7 +233,9 @@ static bool document_is_1252(const os64_page_t *page)
 }
 
 // Write (or, with `out` NULL, measure) `text` with each part encoded as the
-// standard asks. Returns the length; `*escaped` says whether any byte was.
+// standard asks: a query in the document's encoding, except an opaque
+// address's (data:, mailto:), which is UTF-8. Returns the length; `*escaped`
+// says whether any byte was.
 static size_t encode_reference(const char *text, size_t len, bool query_1252, char *out,
                                bool *escaped)
 {
@@ -243,7 +253,7 @@ static size_t encode_reference(const char *text, size_t len, bool query_1252, ch
             part = FRAGMENT;
         else if (c == '?' && part == PATH)
             part = QUERY;
-        else if (part == QUERY && query_1252 && c >= 0x80) {
+        else if (part == QUERY && query_1252 && !opaque && c >= 0x80) {
             uint32_t cp = 0;
             size_t took = os64_utf8_decode(text + i, len - i, &cp);
             uint8_t byte = 0;
@@ -265,7 +275,8 @@ static size_t encode_reference(const char *text, size_t len, bool query_1252, ch
             }
             i += took != 0 ? took : 1;
             continue;
-        } else if ((part == PATH && path_escapes(c, opaque)) || (part == QUERY && query_escapes(c))) {
+        } else if ((part == PATH && path_escapes(c, opaque)) || (part == QUERY && query_escapes(c)) ||
+                   (part == FRAGMENT && fragment_escapes(c))) {
             ESCAPE(c);
             i++;
             continue;
@@ -346,23 +357,25 @@ bool p_document_url(os64_page_t *page, const char *text)
     return true;
 }
 
-// The first `base` with an `href`, wherever libhtml kept it — the body
-// included, since a misplaced one is left where it was found. An EMPTY href
-// counts and outranks a later base that names somewhere else, because
-// `<base href="">` resolves to the document's own address.
-static const char *find_base(const os64_html_node_t *n)
+// The first `base` with an `href`, and the first with a `target`, wherever
+// libhtml kept them — the body included, since a misplaced one is left
+// where it was found — in one walk, which ends once both are found. An
+// EMPTY href counts and outranks a later base that names somewhere else,
+// because `<base href="">` resolves to the document's own address; an
+// empty target counts too, as HTML's "get an element's target" reads it.
+static bool find_base(const os64_html_node_t *n, const char **href, const char **target)
 {
     for (; n != NULL; n = n->next) {
         if (p_is(n, OS64_HTML_TAG_BASE)) {
-            const char *href = p_attr(n, "href");
-            if (href != NULL)
-                return href;
+            if (*href == NULL)
+                *href = p_attr(n, "href");
+            if (*target == NULL)
+                *target = p_attr(n, "target");
         }
-        const char *found = find_base(n->first_child);
-        if (found != NULL)
-            return found;
+        if ((*href != NULL && *target != NULL) || find_base(n->first_child, href, target))
+            return true;
     }
-    return NULL;
+    return false;
 }
 
 bool p_base(os64_page_t *page)
@@ -378,7 +391,13 @@ bool p_base(os64_page_t *page)
                                    : page->doc != NULL ? page->doc->document : NULL;
     if (root == NULL && page->doc != NULL)
         root = page->doc->html;
-    const char *href = find_base(root);
+    const char *href = NULL, *target = NULL;
+    (void)find_base(root, &href, &target);
+    // Copied: a link pressed after a script changed the tree reads the
+    // target the model was built with, as it reads the base URL.
+    page->base_target = target != NULL ? p_copy(page, target, os64_strlen(target)) : NULL;
+    if (target != NULL && page->base_target == NULL)
+        return false;
     if (href == NULL)
         return true;
 
@@ -453,15 +472,8 @@ static void resolve_ref(os64_page_t *page, const char *ref, os64_page_ref_t *out
             out->refused = OS64_PAGE_REASON_NO_MEMORY;
             return;
         }
-        // Matched DECODED, because a heading whose name has a space in it is
-        // written `%20` in the link and plainly in the `id`.
-        size_t decoded_len = p_percent_decode(fragment, os64_strlen(fragment));
-        // The public fragment API uses C strings. Reject a decoded NUL
-        // instead of treating its prefix as an anchor or the document top.
-        if (os64_strlen(fragment) != decoded_len) {
-            out->refused = OS64_PAGE_REASON_BAD_ACTION;
-            return;
-        }
+        // As spelled, which is what the address carries; the lookup decodes
+        // it for its second try (os64_page_resolve_fragment).
         out->fragment = fragment;
     }
 
@@ -544,13 +556,9 @@ bool os64_page_resolve_in(const os64_html_document_t *doc, const char *document_
     if (p_document_url(page, document_url) && p_base(page)) {
         os64_page_ref_t ref;
         p_resolve(page, reference, &ref);
-        // p_resolve hands the fragment back decoded, for matching; an
-        // address keeps it as the page wrote it, so it comes from the same
-        // cleaned input.
-        const char *clean = ref.url != NULL ? url_input(page, reference) : NULL;
-        const char *hash = clean != NULL && ref.has_fragment ? os64_strchr(clean, '#') : NULL;
-        if (clean != NULL)
-            ok = (size_t)os64_snprintf(out, cap, "%s%s", ref.url, hash != NULL ? hash : "") < cap;
+        if (ref.url != NULL)
+            ok = (size_t)os64_snprintf(out, cap, "%s%s%s", ref.url, ref.has_fragment ? "#" : "",
+                                       ref.has_fragment ? ref.fragment : "") < cap;
     }
     p_arena_free(&page->arena);
     os64_free(page);
@@ -590,6 +598,60 @@ char *os64_page_resolve_in_alloc(const os64_html_document_t *doc, const char *do
     p_arena_free(&page->arena);
     os64_free(page);
     return out;
+}
+
+os64_page_link_ask_t *os64_page_link_ask(const os64_html_document_t *doc, const char *fallback, const char *address,
+                                         const os64_html_node_t *link)
+{
+    // A scratch page, as os64_page_resolve_in makes one.
+    os64_page_t *page = os64_calloc(1, sizeof(*page));
+    if (page == NULL)
+        return NULL;
+    page->doc = doc;
+    os64_page_link_ask_t *ask = NULL;
+    os64_page_link_ask_t read = {0};
+    bool resolved = p_document_url(page, fallback) && p_base(page);
+    // A frame or an iframe is a link to its document, as the model's row of
+    // one is (collect_node).
+    const bool framed = p_is(link, OS64_HTML_TAG_FRAME) || p_is(link, OS64_HTML_TAG_IFRAME);
+    if (resolved)
+        p_resolve(page, p_attr(link, framed ? "src" : "href"), &read.href);
+    // Resolved, the reference is compared with the document's own address,
+    // canonical as a model's document_url is.
+    if (resolved && p_document_url(page, address)) {
+        read.same_document = read.href.url != NULL && os64_streq(read.href.url, page->document_url);
+        read.target = os64_page_target(p_attr(link, "target"), page->base_target);
+        read.rel = p_attr(link, "rel");
+        read.referrerpolicy = p_attr(link, "referrerpolicy");
+        read.download = p_attr(link, "download");
+        // The texts are the scratch page's and the tree's: copied behind the
+        // record, and its pointers moved to the copies.
+        const char **texts[] = {&read.href.url, &read.href.fragment, &read.target,
+                                &read.rel,      &read.referrerpolicy, &read.download};
+        size_t size = sizeof(*ask);
+        for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++)
+            size += *texts[i] != NULL ? os64_strlen(*texts[i]) + 1 : 0;
+        ask = os64_malloc(size);
+        char *at = ask != NULL ? (char *)(ask + 1) : NULL;
+        for (size_t i = 0; ask != NULL && i < sizeof(texts) / sizeof(texts[0]); i++) {
+            if (*texts[i] == NULL)
+                continue;
+            size_t n = os64_strlen(*texts[i]) + 1;
+            os64_memcpy(at, *texts[i], n);
+            *texts[i] = at;
+            at += n;
+        }
+        if (ask != NULL)
+            *ask = read;
+    }
+    p_arena_free(&page->arena);
+    os64_free(page);
+    return ask;
+}
+
+void os64_page_link_ask_free(os64_page_link_ask_t *ask)
+{
+    os64_free(ask);
 }
 
 bool os64_page_base_in(const os64_html_document_t *doc, const char *document_url, char *out,

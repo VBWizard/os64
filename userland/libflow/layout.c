@@ -408,7 +408,25 @@ typedef struct {
     os64_text_font_t *const *list;
     size_t count;
     os64_font_face_info_t info;
+    uint32_t features;
 } Fonts;
+
+// CSS Fonts 4 § 7. Explicit feature tags override both font-variant
+// and the suppression of optional ligatures by letter spacing.
+static uint32_t text_features(const flow_style_t *s)
+{
+    uint32_t mask = OS64_TEXT_RLIG | OS64_TEXT_RCLT;
+    if (!s->letter_spacing && s->ligatures != FLOW_LIGATURES_NONE &&
+        s->ligatures != FLOW_LIGATURES_NO_COMMON)
+        mask |= OS64_TEXT_LIGA;
+    for (uint32_t i = 0; i < s->nfeatures; i++) {
+        const flow_font_feature_t *f = &s->features[i];
+        uint32_t bit = !os64_memcmp(f->tag, "liga", 4) ? OS64_TEXT_LIGA :
+                       !os64_memcmp(f->tag, "rlig", 4) ? OS64_TEXT_RLIG : 0;
+        mask = f->value ? mask | bit : mask & ~bit;
+    }
+    return mask;
+}
 
 static bool fonts_for(L *l, const flow_style_t *s, Fonts *f)
 {
@@ -421,7 +439,8 @@ static bool fonts_for(L *l, const flow_style_t *s, Fonts *f)
         px = 1;
     if (px > OS64_FONT_PIXEL_MAX)
         px = OS64_FONT_PIXEL_MAX;
-    os64_font_status_t st = l->env->fonts(l->env->ctx, &s->family, s->font_weight >= 600,
+    f->features = text_features(s);
+    os64_font_status_t st = l->env->fonts(l->env->ctx, &s->family, flow_font_request(s),
                                           s->font_style == FLOW_FONT_ITALIC, (uint32_t)px,
                                           &f->list, &f->count, &f->info);
     if (st != OS64_FONT_OK || f->list == NULL || f->count == 0) {
@@ -470,7 +489,8 @@ static os64_text_run_t *run_of(L *l, const Fonts *f, const char *text, uint32_t 
         .letter_spacing = spacing,
     };
     os64_text_run_t *run = NULL;
-    if (os64_text_layout(l->env->text, (const uint8_t *)text, n, &opt, &run) != OS64_FONT_OK) {
+    if (os64_text_layout_features(l->env->text, (const uint8_t *)text, n, &opt,
+                                  f->features, &run) != OS64_FONT_OK) {
         fail(l);
         return NULL;
     }
@@ -496,7 +516,7 @@ static os64_text_run_t *run_try(L *l, const Fonts *f, const char *text, uint32_t
         .letter_spacing = spacing,
     };
     os64_text_run_t *run = NULL;
-    *why = os64_text_layout(l->env->text, (const uint8_t *)text, n, &opt, &run);
+    *why = os64_text_layout_features(l->env->text, (const uint8_t *)text, n, &opt, f->features, &run);
     return *why == OS64_FONT_OK ? run : NULL;
 }
 
@@ -594,9 +614,9 @@ bool flow_replaced_fixed(const flow_box_t *box)
 // false: an audio's controls, unless the page gave one) has each side
 // held alone. The rest of §10.4's table —
 // both limits binding at once against the ratio — is booked (GARB.md §
-// Booked). One door for every replaced box with a side given, whether or
-// not its picture has arrived, so a box flow_replaced_fixed calls fixed
-// sizes the same either way.
+// Booked). One door for every replaced box whose picture has arrived or
+// whose size is a default or the page's, so a box flow_replaced_fixed
+// calls fixed sizes the same either way.
 static void replaced_hold(const flow_style_t *s, Replaced *r, bool w_set, bool h_set, bool carry, int64_t cbw,
                           int64_t cbh, int64_t fw, int64_t fh)
 {
@@ -612,6 +632,68 @@ static void replaced_hold(const flow_style_t *s, Replaced *r, bool w_set, bool h
             r->w = r->w * held / r->h;
         r->h = held;
     }
+}
+
+// A positive integer attribute (HTML's rules for one), else `fallback`.
+static int64_t positive_attr(const os64_html_node_t *node, const char *name, int64_t fallback)
+{
+    const os64_html_attr_t *a = os64_html_attr(node, name);
+    int32_t v;
+    return a != NULL && f_parse_nonnegative(a->value, &v) && v > 0 ? v : fallback;
+}
+
+// A text field's content box (f_text_field; FORMS_PAINT.md § 6), Blink's
+// rule: an input `size` (20) average characters wide plus the face's
+// widest extent less one average where the face has an average of its own
+// (a nonzero max_extent says so), a textarea `cols` (20) averages plus the
+// 15px Chrome keeps for its scrollbar; one line tall, a textarea `rows`
+// (2). The face's metrics are taken at the style's own size, not the whole
+// pixel its face was opened at. The average is ROUNDED to a whole CSS
+// pixel: its error then has one direction, exact at the default size and
+// never wider than Chrome's at any size measured, so a field never
+// overflows a container Chrome's fits. The line is the style's line height,
+// the face's own where it is normal, and the height, a line or a
+// textarea's rows of lines, is ROUNDED to a whole CSS pixel as the
+// average is, because a fractional height has its edges snapped where the
+// box lands: equal fields stacked down a form would differ by a pixel by
+// their place. Chrome's height is a fraction (15.5px), which asks for no
+// direction, only the line as near as a whole pixel comes: within half a
+// pixel of the text line the field holds.
+static void text_field_size(L *l, const os64_html_node_t *node, const flow_style_t *s, Replaced *r)
+{
+    Fonts f;
+    if (!fonts_for(l, s, &f)) {
+        r->w = (int64_t)s->font_size * 10;
+        r->h = s->font_size;
+        return;
+    }
+    int64_t px = (s->font_size + 32) / 64;
+    int64_t opened = (px < 1 ? 1 : px > OS64_FONT_PIXEL_MAX ? OS64_FONT_PIXEL_MAX : px) * 64;
+    int64_t avg = mul_div(f.info.avg_advance, s->font_size, opened);
+    int64_t extent = mul_div(f.info.max_extent, s->font_size, opened);
+    if (avg <= 0)
+        avg = s->font_size / 2;
+    // A face whose average is not its own answers no extent, and gets no
+    // extent term (os64_font_face_info_t).
+    bool extent_term = f.info.max_extent > 0;
+    if (extent < avg)
+        extent = avg;
+    uint32_t z = l->env->zoom != 0 ? l->env->zoom : 1000;
+    int64_t whole = (avg * 1000 / z + 32) / 64;
+    avg = f_css_units(l->env, whole > 0 ? whole : 1);
+    int64_t line;
+    switch (s->line_height.kind) {
+    case FLOW_LINE_PX: line = s->line_height.value; break;
+    case FLOW_LINE_NUMBER: line = mul_div(s->font_size, s->line_height.value, 1000); break;
+    default: line = mul_div(f.info.line_height, s->font_size, opened); break;
+    }
+    bool area = node->tag == OS64_HTML_TAG_TEXTAREA;
+    whole = (mul_div(line, area ? positive_attr(node, "rows", 2) * 1000 : 1000, z) + 32) / 64;
+    r->h = f_css_units(l->env, whole > 0 ? whole : 1);
+    if (area)
+        r->w = positive_attr(node, "cols", 20) * avg + f_css_units(l->env, 15);
+    else
+        r->w = positive_attr(node, "size", 20) * avg + (extent_term ? extent - avg : 0);
 }
 
 // A replaced box's size, against a containing block `cbw` wide and `cbh`
@@ -676,8 +758,10 @@ static Replaced replaced_size(L *l, const os64_html_node_t *node, const flow_sty
     // until it arrives, held by the limits an arrived one is
     // (replaced_hold); anything else keeps its own default on the side the
     // page left unset (the default object size, 300 by 150, a frame's and a
-    // video's, which has no picture here), or the ratio's, and is held the
-    // same way where the page gave a side.
+    // video's, which has no picture here; a text field's from its face,
+    // text_field_size; ten ems by a line for another control the face
+    // gives no size), or the ratio's, and is held the
+    // same way.
     bool img = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_IMG;
     if (img && (w_set || h_set)) {
         r.w = w_set ? w : ratio ? ratio_width(s, h, fw, fh) : h;
@@ -703,6 +787,8 @@ static Replaced replaced_size(L *l, const os64_html_node_t *node, const flow_sty
     if (object_sized || (l->env->svg && flow_svg_root(node))) {
         r.w = f_css_units(l->env, 300);
         r.h = f_css_units(l->env, 150);
+    } else if (f_text_field(node)) {
+        text_field_size(l, node, s, &r);
     } else {
         Fonts f;
         r.w = (int64_t)s->font_size * 10;
@@ -718,9 +804,15 @@ static Replaced replaced_size(L *l, const os64_html_node_t *node, const flow_sty
         r.h = ratio_height(s, r.w, fw, fh);
     // §10.4 holds every replaced element: a side the page gave is held as
     // an arrived picture's is (an <input type=image> takes this path until
-    // its picture comes); the defaults alone are left as they are.
-    if (w_set || h_set)
-        replaced_hold(s, &r, w_set, h_set, true, cbw, cbh, fw, fh);
+    // its picture comes), and a default size too (a field with `max-width:
+    // 100%` in a narrow column), but not the stand-in of a picture still to
+    // come, which its picture's arrival sizes and holds. Each side is held
+    // alone, since nothing here has a ratio of its own: only the page's
+    // carries one side with the other (Chrome keeps a field's, a frame's
+    // and a video's height where their width is held).
+    bool awaiting = node->ns == OS64_HTML_NS_HTML && node->tag == OS64_HTML_TAG_INPUT && !shapeless;
+    if (w_set || h_set || !awaiting)
+        replaced_hold(s, &r, w_set, h_set, ratio, cbw, cbh, fw, fh);
     return r;
 }
 
@@ -993,10 +1085,11 @@ typedef struct {
     // WORD: the tracking after its last letter (letter-spacing), counted in
     // `w`, which a line that ends there leaves out (trailing_spacing).
     int64_t trail;
+    bool window_end;        // the measuring run ended here, so shaping must stop here too
     bool wrap_after;        // a soft wrap opportunity follows
     // WORD: an opportunity follows that a line takes only when it holds no
     // other before what does not fit (`overflow-wrap`, CSS Text 3 § 5.4):
-    // the end of a piece of a word cut at its characters.
+    // the end of a word fragment cut at a display cluster boundary.
     bool emergency;
     bool collapsible;       // WORD: its spaces vanish at a line's end
     bool hang;              // WORD: its spaces stay but do not count (pre-wrap)
@@ -1009,7 +1102,8 @@ typedef struct {
     // — a tab's width depends on the pen it starts from.
     int64_t tab_interval, space_w;
     Replaced atom;          // ATOM: its content box
-    int64_t frame_w, frame_h, ml, mr, mt, mb;   // ATOM: border+padding, margins
+    // ATOM: border+padding across and down, its left and top sides, margins
+    int64_t frame_w, frame_h, frame_l, frame_t, ml, mr, mt, mb;
     // ATOM: its content is laid out; FLOAT: the float is laid out and
     // placed, set waiting, or set to go below its line. Done once, however
     // often its line is broken (lines(): a line broken again in a narrower
@@ -1077,16 +1171,12 @@ static int64_t space_advance(L *l, const Fonts *f)
     return w;
 }
 
-// Where a word may be cut between its characters (CSS Text 3 § 5.1, §
-// 5.4): every boundary is an opportunity under `word-break: break-all`;
-// under `overflow-wrap: anywhere` or `break-word` (and `word-break:
-// break-word`, which is `anywhere`) each is an EMERGENCY one, taken only
-// where the line holds no other — so only a word wider than the line `cw`
-// is cut, or, measuring (Segs.measuring), one whose breaks count toward
-// min-content, which `break-word`'s do not. Each piece but the last is a segment of its
-// own, cut at the boundaries the run's carets give, which are its
-// clusters; the start of the last piece is returned for the caller to make
-// it, with the spaces after it, as any word.
+// CSS Text 3 §§ 5.1, 5.4. Break at the measuring run's display cluster
+// boundaries. In particular, a ligature wider than the line stays intact.
+// break-all offers ordinary opportunities. anywhere and break-word offer
+// emergency breaks when a word cannot fit. For min-content, overflow-wrap:
+// break-word excludes those breaks and word-break: break-word acts like
+// anywhere. Leave the last piece for the caller to attach trailing spaces.
 static uint32_t word_pieces(L *l, Segs *s, const FItem *it, const char *text,
                             const flow_style_t *style, const os64_text_run_t *run, uint32_t w0,
                             uint32_t b0, uint32_t b1, int64_t cw)
@@ -1136,16 +1226,11 @@ static uint32_t word_pieces(L *l, Segs *s, const FItem *it, const char *text,
     return b0;
 }
 
-// A text's words: measured ONCE, then cut at its spaces, and at its
-// characters where word-break or overflow-wrap say (word_pieces). A text
-// longer than
-// the engine takes in one run (OS64_TEXT_BYTES_MAX) is measured in WINDOWS
-// cut after a space, so a word never straddles two; a window with no space
-// in it is cut at a character boundary, and the word it splits stays one
-// word — two segments with no opportunity between them. Never a refusal.
-// Spaces holding a tab are the exception to "once": a tab is as wide as
-// the way to the line's next stop, so the breaker walks them where the
-// line puts them (spaces_width).
+// Measure in windows and split at spaces or the cluster boundaries
+// chosen by word_pieces. Prefer a space or tab before the byte limit.
+// If a word spans windows, the cut between them adds no wrap opportunity
+// but must stop shaping during placement too. The breaker remeasures
+// tabs against the current line's stops (spaces_width).
 static void text_segments(L *l, Segs *s, const FItem *it, const char *text, uint32_t n,
                           const flow_style_t *style, int64_t tab_interval, int64_t cw)
 {
@@ -1176,8 +1261,8 @@ static void text_segments(L *l, Segs *s, const FItem *it, const char *text, uint
         }
         // A measuring run lives only as long as it takes to read its carets:
         // a million-byte window costs tens of megabytes of the budget. One
-        // too WIDE for the engine's coordinates is halved at a character
-        // boundary until it fits, so long text is still never refused.
+        // exceeding the engine's limits is retried in smaller windows
+        // split at UTF-8 boundaries while a smaller window is possible.
         os64_text_run_t *run = NULL;
         for (;;) {
             os64_font_status_t why;
@@ -1222,7 +1307,7 @@ static void text_segments(L *l, Segs *s, const FItem *it, const char *text, uint
                 uint32_t b1 = at;
                 while (at < w1 && (text[at] == ' ' || text[at] == '\t'))
                     at++;
-                // A word cut at its characters (word_pieces) leaves its last
+                // A word split by cluster (word_pieces) leaves its last
                 // piece, with the spaces after it, to be made here.
                 b0 = word_pieces(l, s, it, text, style, run, w0, b0, b1, cw);
                 Seg *g = seg_add(l, s, SG_WORD);
@@ -1248,6 +1333,8 @@ static void text_segments(L *l, Segs *s, const FItem *it, const char *text, uint
                     g->space_w = space_advance(l, &f);
             }
         }
+        if (w1 < n && s->n && s->v[s->n - 1].item == it)
+            s->v[s->n - 1].window_end = true;
         os64_text_run_release(run);
         w0 = w1;
     }
@@ -1455,6 +1542,8 @@ static void segments(L *l, FBox *ifc, int64_t cw, Segs *s)
                          len(st->padding[FLOW_TOP], cw) + len(st->padding[FLOW_BOTTOM], cw);
             g->frame_w = fw;
             g->frame_h = fh;
+            g->frame_l = st->border_width[FLOW_LEFT] + len(st->padding[FLOW_LEFT], cw);
+            g->frame_t = st->border_width[FLOW_TOP] + len(st->padding[FLOW_TOP], cw);
             // An atom with content of its own is laid out inside it, which
             // gives its height. A marquee is as wide as the line; any other
             // inline-block is its set width, or shrinks to fit (CSS 2.1 §
@@ -2059,7 +2148,7 @@ static void lines(L *l, const FStyles *styles, FBox *ifc, int64_t cx, int64_t cw
                 // engine's coordinates hold.
                 int64_t wide = g->w + g->sw;
                 if (!spread)
-                    while (k + 1 < end && s.v[k + 1].kind == SG_WORD &&
+                    while (k + 1 < end && !s.v[k].window_end && s.v[k + 1].kind == SG_WORD &&
                            s.v[k + 1].item == g->item && s.v[k + 1].text == g->text &&
                            s.v[k + 1].s1 - g->b0 <= OS64_TEXT_BYTES_MAX &&
                            wide + s.v[k + 1].w + s.v[k + 1].sw <= RUN_ADVANCE_MAX) {
@@ -2106,7 +2195,7 @@ static void lines(L *l, const FStyles *styles, FBox *ifc, int64_t cx, int64_t cw
                     fr->begin = b0;
                     fr->end = b1;
                     // The line's last fragment leaves out the tracking
-                    // after its last character (CSS Text 3 § 7.2).
+                    // after its last cluster (CSS Text 3 § 7.2).
                     int64_t width = v.advance_x;
                     if (at_tail && g->style->letter_spacing != 0)
                         width -= trailing_spacing(run, b1 - b0);
@@ -2177,6 +2266,10 @@ static void lines(L *l, const FStyles *styles, FBox *ifc, int64_t cx, int64_t cw
                     content_h = g->item->content->placed ? g->item->content->h - g->frame_h : 0;
                 }
                 fr->h = g->frame_h + content_h;
+                fr->frame_l = g->frame_l;
+                fr->frame_t = g->frame_t;
+                fr->frame_w = g->frame_w;
+                fr->frame_h = g->frame_h;
                 Paint p = paint_for(l, styles, g->item->node, g->item->node);
                 fr->link = g->item->link >= 0 ? g->item->link : p.link;
                 int64_t hm = g->mt + fr->h + g->mb;
@@ -6435,8 +6528,8 @@ static Intr ifc_intrinsic(L *l, FBox *ifc)
         default:
             break;
         }
-        // A word cut at its characters was cut here only where those
-        // breaks count toward min-content (word_pieces).
+        // During measurement word_pieces emits cluster breaks that
+        // count toward min-content.
         if (g->wrap_after || g->emergency || g->kind == SG_BREAK) {
             r.min = max64(r.min, word - (g->kind == SG_WORD ? g->trail : 0));
             word = 0;

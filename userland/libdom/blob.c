@@ -14,9 +14,11 @@
  * here is a container a page can reach: a FormData's entries are a C array,
  * read by index and looked up again after anything that can run page code.
  *
- * FileList (File API § 5.2) is the list of files a file field holds.
- * There is no file picker (DEBTS.md), so every list is empty: `length` is
- * 0, `item` answers null, and there are no indexed properties to serve. */
+ * FileList (File API § 5.2) is the list of files a file field holds, or a
+ * DataTransfer's `files`. There is no file picker (DEBTS.md), so a file
+ * field's own list is empty; a DataTransfer's is live, its File items in
+ * the store's order (data_transfer.c), which a script may set as a file
+ * field's (`input.files = dt.files`). */
 
 static JSClassID blob_slot, form_slot, form_iterator_slot, file_list_slot;
 
@@ -78,9 +80,10 @@ static void iterator_close(JSContext *ctx, JSValueConst iterator)
 }
 
 /* How sequence() converts each item as it is yielded: not at all, to a
- * number, or to a BlobPart (a BufferSource or a Blob as it is, anything
- * else its string). */
-enum { SEQ_ANY, SEQ_NUMBERS, SEQ_BLOB_PARTS };
+ * number, to a BlobPart (a BufferSource or a Blob as it is, anything
+ * else its string), or to an Element (one of the binding cluster's, as it
+ * is; anything else a TypeError). */
+enum { SEQ_ANY, SEQ_NUMBERS, SEQ_BLOB_PARTS, SEQ_ELEMENTS };
 
 /* A BlobPart: `item` (taken) as it is, or its string; JS_EXCEPTION. The
  * ToString half of USVString, which can run page code; the lone surrogates
@@ -164,6 +167,14 @@ static int sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t 
         } else if (convert == SEQ_BLOB_PARTS) {
             item = blob_part(dom, ctx, item);
             if (JS_IsException(item)) { iterator_close(ctx, iterator); result = -1; break; }
+        } else if (convert == SEQ_ELEMENTS) {
+            const os64_html_node_t *node = JS_IsObject(item) ? d_node(dom, ctx, item) : NULL;
+            if (node == NULL || node->kind != OS64_HTML_ELEMENT) {
+                JS_FreeValue(ctx, item);
+                if (node != NULL || !JS_HasException(ctx)) JS_ThrowTypeError(ctx, "Expected a sequence of Elements");
+                result = -1;
+                break;
+            }
         }
         if (n == max) {
             JS_FreeValue(ctx, item);
@@ -197,10 +208,16 @@ static int sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t 
 }
 int d_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t max, JSValue **out, size_t *count)
 { return sequence(dom,ctx,value,max,out,count,SEQ_ANY); }
-/* WebIDL numeric sequences convert each yielded value before requesting the
- * next item, including iterator closing when that conversion throws. */
+/* WebIDL's numeric and Element sequences convert each yielded value before
+ * requesting the next item. A numeric conversion that throws closes the
+ * iterator; an Element check that fails leaves it unclosed, as WebIDL's
+ * conversion does (it propagates the error with no IteratorClose) and as
+ * Chrome 159 does (the kit's ariaiter capture). */
 int d_double_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t max, JSValue **out, size_t *count)
 { return sequence(dom,ctx,value,max,out,count,SEQ_NUMBERS); }
+int d_element_sequence(os64_dom_t *dom, JSContext *ctx, JSValueConst value, size_t max, JSValue **out,
+                       size_t *count)
+{ return sequence(dom,ctx,value,max,out,count,SEQ_ELEMENTS); }
 
 
 void d_bytes_free(JSContext *ctx, DBytes *b)
@@ -341,6 +358,13 @@ static char *type_normalized(JSContext *ctx, const char *type, size_t length)
         out[n++] = type[i] >= 'A' && type[i] <= 'Z' ? (char)(type[i] - 'A' + 'a') : type[i];
     out[n] = '\0';
     return out;
+}
+
+bool d_blob_type_holdable(const char *type, size_t length)
+{
+    for (size_t i = 0; i < length; i++)
+        if (!way_mime_quoted_byte((unsigned char)type[i])) return false;
+    return true;
 }
 
 /* A Blob (or a File, with `file`) of the bytes (taken) and type (taken),
@@ -549,7 +573,7 @@ static int blob_options(os64_dom_t *dom, JSContext *ctx, JSValueConst options, b
         return -1;
     }
     if (JS_IsObject(options)) {
-        JSValue endings = JS_GetPropertyStr(ctx, options, "endings");
+        JSValue endings = d_dictionary_get(ctx, options, "endings");
         if (JS_IsException(endings)) return -1;
         if (!JS_IsUndefined(endings)) {
             const char *text = JS_ToCString(ctx, endings);
@@ -563,7 +587,7 @@ static int blob_options(os64_dom_t *dom, JSContext *ctx, JSValueConst options, b
                 return -1;
             }
         }
-        JSValue value = JS_GetPropertyStr(ctx, options, "type");
+        JSValue value = d_dictionary_get(ctx, options, "type");
         if (JS_IsException(value)) return -1;
         if (!JS_IsUndefined(value)) {
             char *text;
@@ -576,7 +600,7 @@ static int blob_options(os64_dom_t *dom, JSContext *ctx, JSValueConst options, b
             if (*type == NULL) return -1;
         }
         if (file) {
-            JSValue modified = JS_GetPropertyStr(ctx, options, "lastModified");
+            JSValue modified = d_dictionary_get(ctx, options, "lastModified");
             if (JS_IsException(modified)) return -1;
             if (!JS_IsUndefined(modified)) {
                 int64_t ms;
@@ -593,7 +617,7 @@ static int blob_options(os64_dom_t *dom, JSContext *ctx, JSValueConst options, b
     return 0;
 }
 
-static int64_t now_epoch_ms(void)
+int64_t d_now_epoch_ms(void)
 {
     os64_time_t wall;
     return os64_time(&wall) == 0 && wall.ticks_per_second != 0
@@ -612,7 +636,7 @@ static JSValue blob_construct(JSContext *ctx, JSValueConst new_target, int argc,
     char *name = NULL, *type = NULL;
     size_t name_length = 0;
     bool native = false;
-    int64_t last_modified = now_epoch_ms();
+    int64_t last_modified = d_now_epoch_ms();
     JSValueConst options = argc > (file ? 2 : 1) ? argv[file ? 2 : 1] : JS_UNDEFINED;
     /* WebIDL's argument order: the parts converted, the name, the options;
      * then the parts processed, once, with the endings the options chose
@@ -724,9 +748,14 @@ static JSValue blob_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     case B_NAME: return JS_NewString(ctx, b->name != NULL ? b->name : "");
     case B_LAST_MODIFIED: return JS_NewInt64(ctx, b->last_modified);
     case B_RELATIVE: return JS_NewString(ctx, "");
-    case B_TEXT: return settled(ctx, d_utf8_decode(ctx, b->bytes, b->length));
-    case B_ARRAY_BUFFER: return settled(ctx, JS_NewArrayBufferCopy(ctx, b->bytes, b->length));
-    case B_BYTES: return settled(ctx, d_uint8_array(ctx, b->bytes, b->length));
+    /* The promise and its value are the blob's realm's (d_object_realm
+     * says why). */
+    case B_TEXT: case B_ARRAY_BUFFER: case B_BYTES: {
+        JSContext *own = d_object_realm(ctx, self);
+        return settled(own, magic == B_TEXT ? d_utf8_decode(own, b->bytes, b->length)
+                          : magic == B_ARRAY_BUFFER ? JS_NewArrayBufferCopy(own, b->bytes, b->length)
+                          : d_uint8_array(own, b->bytes, b->length));
+    }
     case B_STREAM: return d_stream_new(dom, ctx, b->bytes, b->length);
     case B_SLICE: {
         double start = 0, end = (double)b->length;
@@ -894,7 +923,7 @@ static int entry_make(os64_dom_t *dom, JSContext *ctx, JSValueConst name, JSValu
         return -1;
     }
     if (blob->kept == NULL && blob->length != 0) os64_memcpy(bytes, blob->bytes, blob->length);
-    int64_t modified = blob->file ? blob->last_modified : now_epoch_ms();
+    int64_t modified = blob->file ? blob->last_modified : d_now_epoch_ms();
     JSValue prototype = dom->file_prototype != NULL ? JS_DupValue(ctx, dom->file_prototype->value) : JS_UNDEFINED;
     out->file = blob->kept != NULL
         ? blob_over(ctx, prototype, blob->kept, bytes, blob->length, type, true, file_name, modified)
@@ -942,8 +971,10 @@ static void form_entry_heard(void *opaque, const char *name, size_t name_length,
 {
     struct { JSContext *ctx; JSValueConst form; int result; } *at = opaque;
     if (at->result < 0) return;
-    /* A file control with no file chosen (nothing can choose one yet) is an
-     * empty File named "" of type application/octet-stream. */
+    /* A file control is an empty File named "" of type
+     * application/octet-stream, HTML's entry for one with no file chosen:
+     * nothing can choose one, and the Files a script gives it (a
+     * DataTransfer's `files`) are not in libpage's entry list (DEBTS.md). */
     if (is_file) {
         DForm *f = form_state(at->form);
         DEntry e = {engine_copy(at->ctx, name, name_length), NULL, name_length, 0, JS_UNDEFINED};
@@ -961,7 +992,7 @@ static void form_entry_heard(void *opaque, const char *name, size_t name_length,
         os64_dom_t *dom = d_binding(at->ctx);
         JSValue prototype = dom != NULL && dom->file_prototype != NULL ? JS_DupValue(at->ctx, dom->file_prototype->value)
                                                                        : JS_UNDEFINED;
-        e.file = blob_make(at->ctx, prototype, bytes, 0, type, true, empty, now_epoch_ms());
+        e.file = blob_make(at->ctx, prototype, bytes, 0, type, true, empty, d_now_epoch_ms());
         JS_FreeValue(at->ctx, prototype);
         if (JS_IsException(e.file) || form_add(at->ctx, f, &e) < 0) at->result = -1;
         return;
@@ -1049,7 +1080,7 @@ static JSValue pair(JSContext *ctx, JSValue a, JSValue b)
     return array;
 }
 
-static JSValue iterator_result(JSContext *ctx, JSValue value, bool done)
+JSValue d_iterator_result(JSContext *ctx, JSValue value, bool done)
 {
     JSValue result = JS_NewObject(ctx);
     if (JS_IsException(result) || JS_IsException(value)) {
@@ -1075,15 +1106,15 @@ static JSValue form_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         /* The entries looked up by index each time: an entry removed or
          * added since the last step is seen as the list now stands. */
         DForm *f = form_state(it->form);
-        if (f == NULL || it->index >= f->count) return iterator_result(ctx, JS_UNDEFINED, true);
+        if (f == NULL || it->index >= f->count) return d_iterator_result(ctx, JS_UNDEFINED, true);
         const DEntry *e = &f->entries[it->index++];
         JSValue name = JS_NewStringLen(ctx, e->name, e->name_length);
-        if (it->kind == F_KEYS) return iterator_result(ctx, name, false);
+        if (it->kind == F_KEYS) return d_iterator_result(ctx, name, false);
         if (it->kind == F_VALUES) {
             JS_FreeValue(ctx, name);
-            return iterator_result(ctx, entry_value(ctx, e), false);
+            return d_iterator_result(ctx, entry_value(ctx, e), false);
         }
-        return iterator_result(ctx, pair(ctx, name, entry_value(ctx, e)), false);
+        return d_iterator_result(ctx, pair(ctx, name, entry_value(ctx, e)), false);
     }
     DForm *f = form_state(self);
     if (f == NULL) return JS_ThrowTypeError(ctx, "Expected a FormData");
@@ -1166,7 +1197,7 @@ static JSValue form_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         for (size_t i = 0;; i++) {
             f = form_state(self);
             if (f == NULL || i >= f->count) break;
-            if (!d_require_callback(dom, ctx, argv[0])) { result = JS_EXCEPTION; break; }
+            /* d_synchronous_call asks whether the callback can still run. */
             JSValue args[3] = {entry_value(ctx, &f->entries[i]),
                                JS_NewStringLen(ctx, f->entries[i].name, f->entries[i].name_length), JS_DupValue(ctx, self)};
             JSValue done = JS_IsException(args[0]) || JS_IsException(args[1]) ? JS_EXCEPTION
@@ -1515,7 +1546,7 @@ static int multipart_parse(os64_dom_t *dom, JSContext *ctx, JSValueConst form, c
             if (end > at) os64_memcpy(copy, bytes + at, end - at);
             JSValue prototype = dom->file_prototype != NULL ? JS_DupValue(ctx, dom->file_prototype->value) : JS_UNDEFINED;
             DEntry e = {nm, NULL, os64_strlen(name), 0,
-                        blob_make(ctx, prototype, copy, end - at, t, true, fn, now_epoch_ms())};
+                        blob_make(ctx, prototype, copy, end - at, t, true, fn, d_now_epoch_ms())};
             JS_FreeValue(ctx, prototype);
             if (JS_IsException(e.file) || form_add(ctx, form_state(form), &e) < 0) return -1;
         } else {
@@ -1566,6 +1597,17 @@ JSValue d_form_data_parse(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes,
 
 enum { L_LENGTH, L_ITEM };
 
+/* A FileList's record: the DataTransfer whose File items it lists, or none
+ * (no record) for a file field's own empty list. */
+typedef struct {
+    JSValue owner;
+} DFileList;
+
+static DFileList *file_list_record(JSValueConst value)
+{
+    return JS_GetOpaque(value, os64_js_class_id(&file_list_slot));
+}
+
 bool d_file_list_is(JSValueConst value)
 {
     return JS_IsObject(value) && JS_GetClassID(value) == os64_js_class_id(&file_list_slot);
@@ -1577,24 +1619,113 @@ JSValue d_file_list_new(os64_dom_t *dom, JSContext *ctx)
     return JS_NewObjectProtoClass(ctx, dom->file_list_prototype->value, os64_js_class_id(&file_list_slot));
 }
 
+JSValue d_file_list_of(os64_dom_t *dom, JSContext *ctx, JSValueConst owner)
+{
+    JSValue list = d_file_list_new(dom, ctx);
+    if (JS_IsException(list)) return list;
+    DFileList *r = js_malloc(ctx, sizeof(*r));
+    if (r == NULL) {
+        JS_FreeValue(ctx, list);
+        return JS_EXCEPTION;
+    }
+    r->owner = JS_DupValue(ctx, owner);
+    JS_SetOpaque(list, r);
+    return list;
+}
+
+static void file_list_finalize(JSRuntime *rt, JSValue value)
+{
+    DFileList *r = file_list_record(value);
+    if (r == NULL) return;
+    JS_FreeValueRT(rt, r->owner);
+    js_free_rt(rt, r);
+}
+
+static void file_list_mark(JSRuntime *rt, JSValueConst value, JS_MarkFunc *mark)
+{
+    DFileList *r = file_list_record(value);
+    if (r != NULL) JS_MarkValue(rt, r->owner, mark);
+}
+
+static uint32_t file_list_count(JSValueConst list)
+{
+    DFileList *r = file_list_record(list);
+    return r != NULL ? d_data_transfer_file_count(r->owner) : 0;
+}
+
 static JSValue file_list_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                                 JSValue *data)
 {
     os64_dom_t *dom = d_callback(ctx, data, OS64_JS_ABI_ID);
     if (dom == NULL) return JS_EXCEPTION;
     if (!d_file_list_is(self)) return JS_ThrowTypeError(ctx, "Expected a FileList");
-    if (magic == L_LENGTH) return JS_NewUint32(ctx, 0);
-    /* item(unsigned long index): the argument converted, and no file at
-     * any index of an empty list. */
+    if (magic == L_LENGTH) return JS_NewUint32(ctx, file_list_count(self));
+    /* item(unsigned long index): the argument converted, then the File at
+     * that index, or null past the end. */
     if (argc < 1) return JS_ThrowTypeError(ctx, "item needs an index");
     uint32_t index;
     if (JS_ToUint32(ctx, &index, argv[0]) < 0) return JS_EXCEPTION;
-    return JS_NULL;
+    DFileList *r = file_list_record(self);
+    return r != NULL ? d_data_transfer_file(ctx, r->owner, index) : JS_NULL;
 }
+
+/* The list's indices, live and read-only (WebIDL's indexed getter with no
+ * setter). */
+static int file_list_own(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst object, JSAtom atom)
+{
+    uint32_t index;
+    int numeric = d_index_key(ctx, atom, &index);
+    if (numeric <= 0) return numeric;
+    if (index >= file_list_count(object)) return 0;
+    if (desc == NULL) return 1;
+    desc->flags = JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+    desc->value = d_data_transfer_file(ctx, file_list_record(object)->owner, index);
+    desc->getter = JS_UNDEFINED;
+    desc->setter = JS_UNDEFINED;
+    return 1;
+}
+
+static int file_list_names(JSContext *ctx, JSPropertyEnum **table, uint32_t *length, JSValueConst object)
+{
+    return d_index_names(ctx, file_list_count(object), table, length);
+}
+
+static int file_list_define(JSContext *ctx, JSValueConst object, JSAtom atom, JSValueConst value,
+                            JSValueConst getter, JSValueConst setter, int flags)
+{
+    os64_dom_t *dom = d_binding(ctx);
+    if (dom == NULL) return -1;
+    uint32_t index;
+    int numeric = d_index_key(ctx, atom, &index);
+    if (numeric < 0) return -1;
+    return JS_DefineProperty(ctx, numeric ? dom->index_guard->value : object, atom, value, getter, setter,
+                             flags | JS_PROP_NO_EXOTIC);
+}
+
+static int file_list_delete(JSContext *ctx, JSValueConst object, JSAtom atom)
+{
+    uint32_t index;
+    int numeric = d_index_key(ctx, atom, &index);
+    if (numeric <= 0) return numeric < 0 ? -1 : 1;
+    return index >= file_list_count(object);
+}
+
+static int file_list_prevent_extensions(JSContext *ctx, JSValueConst object)
+{
+    (void)ctx; (void)object;
+    return 0;
+}
+
+static JSClassExoticMethods file_list_exotic = {
+    .get_own_property = file_list_own, .get_own_property_names = file_list_names,
+    .define_own_property = file_list_define, .delete_property = file_list_delete,
+    .prevent_extensions = file_list_prevent_extensions,
+};
 
 static int file_list_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
-    static const JSClassDef definition = {.class_name = "FileList"};
+    static const JSClassDef definition = {.class_name = "FileList", .finalizer = file_list_finalize,
+                                          .gc_mark = file_list_mark, .exotic = &file_list_exotic};
     JSClassID id = os64_js_class_id(&file_list_slot);
     if (!JS_IsRegisteredClass(dom->engine, id) && JS_NewClass(dom->engine, id, &definition) < 0) return -1;
     JSValue prototype = JS_NewObject(ctx);

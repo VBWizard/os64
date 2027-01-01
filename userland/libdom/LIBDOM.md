@@ -26,6 +26,25 @@ context membership and retain their defining binding. Receiver operations
 resolve the node's current document separately, including after conversions
 that can run script. Nested calls share the enclosing runtime task budget.
 
+Every function the binding installs is named as WebIDL names it: an
+operation and an interface by their identifiers, an attribute's accessors
+"get x" and "set x" (`d_method`, `d_accessor`, and `d_function_name` for a
+function made another way). An operation's `length` is its count of
+required arguments. That matched Chrome 159's for every function both
+had when the two were compared, except `IntersectionObserverEntry`, whose
+constructor keeps the spec's 1 where Chrome's is 0 (CHROME_LIKE.md CL.6).
+The DOM host's `names` part sweeps every function a page can reach from
+the global for its name, and checks the lengths of those it lists:
+Chrome's for the Navigator's members and the functions the reference
+prints, and Chrome 159's for the ones libdom had wrong
+(`tools/test_dom_names.inc`). An operation `d_method` defines is
+writable, enumerable and configurable, as WebIDL defines a regular, static
+and namespace operation and as Chrome 159 has each kind, the window's and
+a worker scope's own included, so a for-in over the window or an element
+lists them; one standing in for a language built-in
+(`Function.prototype.toString` under the Chrome agent) is
+`d_language_method_held`'s, not enumerable, as ECMAScript's are.
+
 The cluster wrapper cache maps a native node to one strongly retained JS
 object. Native creation metadata selects its prototype realm even when its
 first wrapper is made after adoption. Moving nodes preserves wrapper identity,
@@ -179,7 +198,8 @@ Kind prototypes inherit Node. An HTML element's prototype is HTMLElement's,
 which inherits Element's, or, for the elements with members of their own
 (the form controls, option, optgroup, form, image, script, anchor, link,
 iframe and template), a prototype that inherits HTMLElement's; an SVG element's is
-SVGElement's, which inherits Element's; an element of any other namespace
+its tag's interface's (§ The name-only interfaces), over SVGElement's, which
+inherits Element's; an element of any other namespace
 (MathML) has Element's. A text node's prototype is Text's and a comment's
 Comment's, each inheriting CharacterData's. The supported properties and
 methods are placed on those chains:
@@ -206,6 +226,95 @@ constructs an empty fragment, Text's and Comment's a node holding their
 argument, and the rest are Illegal constructors. The surface is the one
 this file lists.
 
+**The receiver's window** (internal.h § d_receiver_binding, core.c). A
+member of an object each window has one of, taken from one window's
+interface and called on another same-origin window's object (a frame's
+`History.prototype.pushState` called on the page's `history`), acts on
+the window of the object it is called on, as Chrome 159 does, and makes
+what it hands back in that window's realm (the state object, a
+selection's Range, a SubtleCrypto method's promise, Performance's entry
+lists and a mark's or measure's detail, a Range's rects, a
+`getComputedStyle` declaration, a `matchMedia` list, a
+`structuredClone` copy). What it throws is made in its own realm, as
+Chrome 159 makes it; Chrome's exceptions are kept where they are made: a
+WebIDL default `toJSON` makes its object, and Trusted Types'
+`getTypeMapping` its objects, in the member's realm, and
+`structuredClone`'s DataCloneError is the receiver's. A promise a
+member's steps make is the realm's of the object it was called on, and
+so are its value and what a step rejects it with: a window's member's
+that window's; a body's, a blob's, a style sheet's and `img.decode`'s
+the wrapper's own creation realm; media `play`'s and
+`requestFullscreen`'s the realm of the element's owner window. What the
+member refuses before its steps make the promise (an argument that does
+not convert, an algorithm that does not normalize, a body already read,
+`exitFullscreen` with no fullscreen element) is a promise of the
+member's own realm, as WebIDL's rejected promise and Chrome 159 have it,
+and fetch's network error is the member's too, inside the receiver's
+promise (internal.h `d_object_realm`). So a member kept from a removed
+or navigated frame and called on a live object settles. The member's own window is the default
+receiver of a Window member called with no `this`, and nothing else. The
+member checks its receiver's brand, finds that object's window once (its
+own object, one compare; another's, a walk of the cluster bounded by its
+count) and acts on it. History, the Selection API's members,
+`crypto.subtle` and its methods, Navigator, Screen and the two plugin
+lists resolve this way. An object that keeps a record naming its window
+(Performance and its timing objects, a Range, a TreeWalker or
+NodeIterator, a MediaQueryList, a Storage, a Trusted Types factory or
+policy) answers for that window, and
+a document's makers (`createEvent`, `createRange`, `createTreeWalker`,
+`createNodeIterator`) make in the realm the document was made in, as
+`d_wrap` does. A receiver whose window is gone, its departure finished
+or not, is answered by that window's own rules, and the answers match
+Chrome 159's: a removed frame's `history` and its Storage refuse with a
+SecurityError, and its Selection, a Range's clone, its Performance's
+clock and its document's makers answer (made in the frame's realm).
+What asks the document's host service (Navigator, Screen, a mark, a
+Range's rects, a MediaQueryList's match) refuses with an
+InvalidStateError there, where Chrome answers (DEBTS.md). WebIDL asks no
+security question of these objects, since a script reaches another
+window's only through a read of that window that was itself checked; a
+tripwire of libdom's refuses, with the receiver TypeError, a call whose
+caller's code is not of the receiver's window's origin, or names no
+member of the cluster. It asks the origin question, so a retired
+caller (a removed or navigated-away frame's code) of the receiver's
+origin is answered, as Chrome answers it. Every member that finds its
+window from its receiver, by identity or by its record, asks it when that window is
+another's; a node's members keep the node rules instead. Window and
+Location keep their own checks (`d_member_access`).
+
+**A callback whose answer is needed at once** (`DSynchronousCallback`,
+report.c). It is captured where it is handed over and called through
+`d_synchronous_call` or `d_synchronous_invoke`. It runs only while both
+its own window and the window whose code handed it over are there
+(`d_capture_retired`, Blink's rule), and a call of one that can run no
+more throws a plain Error, "The provided callback is no longer
+runnable." (Chrome's words have the member's name before them, and its
+Error is the callback's window's where yonder's is the member's:
+DEBTS.md, "Under the Chrome agent many of the binding's refusals".) Code
+of a window that has gone still runs, and a callback it hands over is
+taken with the ordinary answer and refused at its call. By what takes
+it, with Chrome 159's answer when a removed or navigated frame's code
+hands over a live page's function:
+
+| what takes it | Chrome 159 | yonder | captured |
+|---|---|---|---|
+| `createTreeWalker`, a function or an object | made, its `filter` the one given; `nextNode` throws the Error | the same | `tt_hand_handed.html`, the frame's code, `TreeWalker` |
+| `createNodeIterator`, a function or an object | the same | the same | the same page, `NodeIterator` |
+| `URLSearchParams`' `forEach` | throws the Error, nothing called | the same | the same page, `URLSearchParams` |
+| `Headers`' `forEach` | the same | the same | the same page, `Headers` |
+| `FormData`'s `forEach` | the same | the same | the same page, `FormData` |
+| `WGSLLanguageFeatures`' `forEach` | the same | the same | `tools/gpu_captures/webgpu_detached.html` |
+| `createPolicy`, a Trusted Types policy's callbacks | made; its `createHTML` throws the Error | the same | `tt_hand_callbacks.html`, the policies the frame's code made |
+| a stream's callbacks and a strategy's `size` | not this rule: the callback runs (but a transformer's `cancel`, which Chrome does not run for a live frame's code either) | the Error: thrown by the constructor for a `start`, else what the operation rejects with | `tt_hand_handed.html`, the frame's code; DEBTS.md, "A stream's callbacks are refused once their window" |
+
+The page's code handing over a removed frame's function is refused the
+same way by all of them, but for two: Chrome runs a stream's callback
+there too, and it asks the rule of a filter that is an object about the
+object's window, so a page's object whose `acceptNode` is the frame's
+function runs, where yonder refuses it (DEBTS.md, "A page's filter
+object is refused"). The pages are in `tools/tt_captures`; their rows
+are cases of the DOM host's `tt` part.
+
 Child collections and tag queries are native live objects with `length`,
 `item(index)` and indexed access. A query refreshes against the HTML version;
 its node-vector replacement is staged before publication. A held collection
@@ -214,6 +323,38 @@ definitions of future indices, and the object refuses preventExtensions so
 live growth can continue. Nonnumeric strings and Symbols remain expando keys.
 Every collection iterates as an array does (`[Symbol.iterator]` is
 Array.prototype.values, WebIDL's rule for an indexed list).
+
+**`document.all`** (`all.c`) is HTML's HTMLAllCollection, in both profiles:
+every element of its document in tree order, on the same query machinery
+(kind `D_QUERY_DOCUMENT_ALL`), so `length` and the indices cost a version
+compare on an unchanged tree and one walk after a change. It carries the
+engine's [[IsHTMLDDA]] flag (`JS_SetIsHTMLDDA`, ECMAScript Annex B):
+`typeof` answers "undefined", it is falsy, and it is loosely equal to
+undefined and null but strictly equal to neither, which is what a page's
+`v || v === document.all` test relies on. It is of its own class because it
+is callable: `document.all(x)` is `item(x)`. An argument whose string is an
+array index (a canonical decimal integer below 2^32 - 1) is an index and any
+other is a name, so -1, 1.5 and 4294967295 are names; no argument, or
+undefined, answers null. A name is an id of any element, or
+a `name` of the HTML elements HTML lists (a, button, embed, form, frame,
+frameset, iframe, img, input, map, meta, object, select, textarea); one
+match answers the element, two or more a new live HTMLCollection (kind
+`D_QUERY_ALL_NAMED`) made in the document's realm, and asking whether it
+has a name makes nothing. Its own keys list the names, unenumerable, after
+the indices, but for a name the prototype chain has or the object holds as
+an ordinary property (an expando set before an element took the name, which
+reads as the expando); a new property of a name an element supplies is
+refused, as WebIDL refuses it with no named setter. Like every collection
+with names (`collection.c`), it deletes neither an index in range nor a
+visible name an element supplies, which a strict `delete` throws for, and
+deletes an expando, an absent name and one the prototype has, as Chrome
+159 does. A collection asks its prototype chain before it reads its
+elements, and `d_all_names` takes the names into atoms of its own before
+asking it: a Proxy there runs the page's code, which may change the tree. It is made at the first
+read of a document's `all`, in the document's realm, and kept on the
+document's entry, so every read from any realm answers the same object and a
+page that never reads it pays nothing. `Document.prototype.all` is its getter; the
+`HTMLAllCollection` interface object is the interfaces row's.
 
 `querySelector` and `querySelectorAll` match with libgarb's selectors, the
 style sheets' own, over the receiver's descendants in tree order, with the
@@ -226,7 +367,8 @@ it like any other value: a page that asks in a loop holds only what it keeps.
 
 Template contents are a separate fragment:
 ordinary children/textContent follow actual children, while innerHTML uses
-that contents fragment. outerHTML is read-only in this slice.
+that contents fragment. outerHTML writes the element's own markup and, set,
+puts what it parses in the element's place (MEMBERS.md § The HTML family, as built).
 
 Strings cross the native boundary as UTF-8. NUL and lone UTF-16 surrogates
 become U+FFFD, while valid surrogate pairs retain their character; web
@@ -246,10 +388,10 @@ connect runs and a moved control keeps its form:
 
 - **ParentNode** (document, element, fragment): `append`, `prepend`,
   `replaceChildren`. **ChildNode** (element, text, comment, doctype): `before`,
-  `after`, `replaceWith`, `remove`. Arguments are nodes or strings (a string
-  is a Text node), and several are gathered into a fragment first, as the
-  standard does, so a refused insertion leaves them in that fragment. Every
-  argument is converted before the tree is read (a string's conversion
+  `after`, `replaceWith`, `remove`. Arguments are nodes or strings (a string,
+  or a TrustedScript's text, is a Text node), and several are gathered into
+  a fragment first, as the standard does, so a refused insertion leaves them
+  in that fragment. Every argument is converted before the tree is read (a string's conversion
   runs script), and a lone node replacing an element's children is judged
   (`os64_html_may_insert`) before it is moved anywhere.
   A document keeps its `<html>` element (libhtml's rule, which every reader
@@ -299,8 +441,7 @@ connect runs and a moved control keeps its form:
   the link types yonder acts on, without ASCII case: a link's `stylesheet`,
   and `modulepreload` and `preload` with the Modern Web surface, which runs modules (a
   module loader asks before it preloads: Vite's first statement does); an
-  anchor's and an area's `noopener` alone, since no page yonder opens has
-  an opener and a navigation sends its Referer whatever `rel` says.
+  anchor's, an area's and a form's `noopener`, `noreferrer` and `opener`.
 - An anchor's address in parts (HTMLHyperlinkElementUtils, HTML § 4.6.3:
   `origin`, `protocol`, `username`, `password`, `host`, `hostname`,
   `port`, `pathname`, `search`, `hash`, `toString`), and an area's with
@@ -429,8 +570,10 @@ events; with the Modern Web switch on, `createEvent` reads DOM's table of
 interface names (§ P1-Da's rows), and with it off makes a plain Event
 whatever it is asked. An event reads `type`, `target`, `srcElement`, `currentTarget`,
 `eventPhase`, `bubbles`, `cancelable`, `defaultPrevented`, `timeStamp` (the
-host's clock), `isTrusted`, and the writable old spellings `returnValue` and
-`cancelBubble`. With the switch off, host events also carry the mouse
+occurrence's time on the page's timeline: docs/design/pending/CLOCKS.md), `isTrusted`, and the writable old spellings `returnValue` and
+`cancelBubble`. `isTrusted` is [LegacyUnforgeable], so it is no member of
+`Event.prototype`: each event holds it as an own accessor, enumerable and
+not configurable, its getter one function per realm (`d_event_new_at`). With the switch off, host events also carry the mouse
 fields (`clientX/Y`, `pageX/Y`, `screenX/Y`, `button`, `which`,
 `relatedTarget`) or the key fields (`key`, `keyCode`, `charCode`, `which`)
 and the modifier flags, as data; with it on, each is the UI event its kind
@@ -534,15 +677,15 @@ handler. With the Modern Web switch on, so do `scroll` and `resize`; window
 alone has `onpopstate` and `onhashchange`, and a MediaQueryList `onchange`
 (§ The view, computed style and the session's history), window alone
 has `ononline`, `onoffline` and `onlanguagechange`, whose events nothing
-here fires (§ P1-W's rows); window has `onerror`,
-`onunhandledrejection` and `onrejectionhandled` and the document `onerror`,
-whose events the binding fires for a script's failures (§ P2a's rows; an
-`onerror` content attribute on any element is a handler for an `error`
-event dispatched at it, though only a media element has the property);
+here fires (§ P1-W's rows); window, the document and every element have
+`onerror`, window's and the document's hearing the events the binding fires
+for a script's failures and an element's the `error` its host fires at it
+(a picture, a script or a sheet that failed to load), and window has
+`onunhandledrejection` and `onrejectionhandled` (§ P2a's rows);
 window has `onmessage` and `onmessageerror`, whose events a posted
 message's task fires (§ P2b's rows); window, every element and the
-document have the media element's events' handlers, and a media element
-`onerror` (§ The media row); and a document alone has `onreadystatechange`, `onvisibilitychange` and
+document have the media element's events' handlers (§ The media row);
+and a document alone has `onreadystatechange`, `onvisibilitychange` and
 `onprerenderingchange`, which HTML gives no content attribute, so no
 element's attribute of that name is a handler (§ P1-Da's rows). With it
 off none of these is a property, and
@@ -569,12 +712,10 @@ The body's window-reflecting handlers (`load`, `focus`, `blur`, and with the
 switch on `scroll`, `resize`, `popstate`, `hashchange`, `online`, `offline`,
 `languagechange`, `error`, `unhandledrejection`, `rejectionhandled`,
 `message` and `messageerror`) are window's. For the ones every element has a
-property for (`load`, `focus`, `blur`, `scroll`, `resize`) that is so from
-`<body onload>` and `document.body.onload` alike, and for the others
-HTMLBodyElement has them too (0f's P6a's WindowEventHandlers), but for
-`error`: no element but a media element has `onerror` here, so
-`document.body.onerror` is an ordinary expando, and only the content
-attribute is window's (DEBTS.md).
+property for (`load`, `focus`, `blur`, `scroll`, `resize`, `error`) that is
+so from `<body onerror>` and `document.body.onerror` alike, and a frameset's
+the same, and for the others HTMLBodyElement has them too (0f's P6a's
+WindowEventHandlers).
 
 The body is first checked by the intrinsic Function constructor, taken
 before any page script could replace it. QuickJS builds that function by
@@ -610,9 +751,13 @@ callback's timeout) are in the same table and draw from the same ids, and
 `clearTimeout` and `clearInterval` pass over them.
 
 The host drives it in its own clock (`options.now_ms`):
-`os64_dom_timer_next` answers the earliest due time, and
-`os64_dom_timer_fire` runs at most one due timer as one task. Two timers due
-together fire in the order they were set. An interval is re-armed before its
+`os64_dom_timer_next` says when one is next due, and
+`os64_dom_timer_fire` runs at most one due timer as one task: the first
+queued, a timer with no delay being queued as it is set and one with a
+delay at the first look after it falls due, by due time and then in the
+order set. `os64_dom_task_due` is that look, and says whether the page's
+next task is a timer or a message (MODERN_WEB.md § The order of the queued
+tasks). An interval is re-armed before its
 callback runs, so a callback that clears its own interval wins; a callback
 that clears the timer that is running finishes running.
 
@@ -666,7 +811,11 @@ a link's are, by libpage's own steps with the base as the tree stands
 stays in the page. With the Modern Web switch on and a history host
 installed, an address that moves only the fragment is no ask: the host makes
 it at once (§ The view, computed style and the session's history), and one
-it refuses is asked for instead. A taken ask's nodes come held. `location`
+it refuses is asked for instead. A form's ask comes with its nodes held; a
+link's comes with no node, but with what the link said when its click's
+listeners had run (`os64_dom_navigation_t.link`), so a link taken out,
+changed or moved in the same task is followed as it was clicked, as Chrome
+159 follows it. `location`
 reads the page's address and its parts; `history.length` reads the host's
 count of entries, and 1 with no host or the switch off. `window.status`
 reads back the last string a script set, as HTML keeps it, and
@@ -719,11 +868,20 @@ JavaScript MIME essences, `module`, `importmap`; a type is trimmed only to
 be asked whether it is JavaScript's, so `type=" module "` is none of
 them), and every caller asks it. ALREADY
 STARTED is a held node in the binding's table: `os64_dom_script_start` marks
-a script the host runs, a script innerHTML parses is born started, and a
+a script the host runs, and a script of another document of the lifetime
+group that the host's parser stopped at after a script moved it there
+(HTML's prepare ends at "the parser document is not the element's"), which
+then never runs; a script innerHTML parses is born started, and a
 clone of a started script is started. When a verb connects a classic,
 module or import map script that has not started (an `appendChild` of a
 `createElement('script')`), the binding marks it and tells the host through
-`options.script_connected`;
+`options.script_connected`, whose answer is TAKEN (the host has it) or RUN.
+RUN, for a classic script with no `src`, runs it inside the verb, before
+the verb returns, in the realm of the document it was connected to, and
+tells the host how it ended through `options.script_ran`
+(docs/design/pending/SCRIPT_INSIDE.md). A script with no `src` and no text
+is neither marked nor told, nor is one whose text the document's Trusted
+Types policies refuse;
 moving a started script tells nobody, and one connected to a document of
 its own (§ Documents of their own) is marked and tells nobody. A host that
 sets no callback gets no notices and no marks.
@@ -763,13 +921,51 @@ does not do". Anything else, a refusal of the parse included, is the page's
 and not the script's, and `write` returns `undefined`. A host with no
 callback has no parser, and every write is that refusal.
 
-`document.open()` asks the host with an empty write and answers the
-document when there is an insertion point (an open over the running parser
-changes nothing); otherwise it throws the same `InvalidStateError`, since any
-other `open()` would make a new document. `document.close()` does nothing:
-it acts only on a parser `open()` made, and none is ever made. Which writes
-have an insertion point is the host's rule, not this library's (yonder's is
-DOM_D9.md's: only the script the parse is stopped at, while it runs).
+With no `options.reopen`, `document.open()` asks the host with an empty
+write and answers the document when there is an insertion point (an open
+over the running parser changes nothing); otherwise it throws the same
+`InvalidStateError`, since any other `open()` would make a new document,
+and `document.close()` does nothing. Which writes have an insertion point
+is the host's rule, not this library's (yonder's is DOM_D9.md's: the script
+the parse is stopped at, or one a written parse runs, while it runs).
+
+**A host with `options.reopen` reopens the window's document**
+(`os64_dom_reopen_t`, dom.h § THE WINDOW'S DOCUMENT REOPENED; IFRAME.md
+§ A frame's document reopened). The three verbs on a window's document
+called from another binding of the cluster go to the binding whose window
+document it is, and its host. The host first answers where a write goes:
+at the running script's insertion point (`options.write`, and `open()`
+answers the document unchanged); nowhere, while a script from a file or a
+module of the document runs (the write is ignored and answers `undefined`;
+`open()` takes it as no insertion point); or nowhere. With no insertion
+point, a write goes to the written parse in hand, or, with none, runs the
+document open steps first, as `open()` does: the entry document's origin
+against the document's, each the one its binding stores
+(`d_document_origin`; `SecurityError`); a table with no `prepare` (a
+document the host never reopens, as yonder's root) throws
+`InvalidStateError` before anything is readied; the host's `prepare`, which may
+still refuse with nothing changed; the listeners and handlers of the
+document and of its window erased (`d_handlers_erase`,
+`d_window_handlers_erase`), the document emptied, its address the entry
+document's without its fragment and its fallback base that address (a base
+inherited from its creator, `options.base_url`, is let go), or, when the
+entry document is this one, both as they were, its readiness `loading`;
+then the host's `commit`, told that address (NULL when it is kept) and
+whether the frame element is hearing a load this binding fired for the
+document's end, so the host can keep HTML's mute iframe load flag on the
+document. An emptying that failed is thrown after the
+commit. A classic inline script the
+written parse stops at runs inside the call that wrote it (the inner run,
+`d_script_connected`), and the parse resumes. When a call reaches the end
+(`close()`, or the write after a stopped script's), what fires there and
+then is Chrome 159's order: readiness `interactive`, `DOMContentLoaded`
+unless the host holds it, readiness `complete` whatever is held, then the
+window's `load` and the frame element's, in the realm that owns each,
+unless the host holds the load. What is held the host fires later, and its
+dispatch finds the readiness already there. A listener that reopens the
+document ends the sequence, and an open and close inside the element's own
+`load` fires it no second load: the host's end names no element for a
+document it keeps muted, inside the call or after.
 
 ## Documents of their own
 
@@ -863,8 +1059,12 @@ the end and fires `readystatechange` (interactive), `DOMContentLoaded` and
 `readystatechange` (complete) at the document before it returns, and no
 `load`: Firefox's order, and the binding follows Firefox where it and the
 standard differ. The writer is the record of the binding whose arena holds
-the document, whichever window's method was called; a binding that has
-departed or drained refuses with nothing touched, and a write to ANOTHER
+the document, whichever window's method was called. A retired binding (a
+removed frame's) still serves it, opened, written and closed as while the
+frame lived, as Chrome does, and what it opens after departure is freed
+when the cluster drains or the binding is freed; a closed or recovering
+binding throws. An XML document throws InvalidStateError from all four
+before anything else is asked, whoever owns it. A write to ANOTHER
 window's own document throws InvalidStateError (that window's methods
 write it). A write's text is handed over as QuickJS holds it, so a stream
 of small ASCII writes allocates nothing in the binding or the parser's
@@ -1022,8 +1222,11 @@ Non-HTML elements return numeric zeros, a null offsetParent, a zero rect and an
 empty list of rects without asking the HTML provider; SVG layout is outside
 this slice. Layout counts and
 elapsed microseconds are available through `os64_dom_geometry_stats`, including
-failed attempts. Callback budget checks bracket native work and preserve the
-turn's sticky limit classification. See [D10](../../../docs/design/pending/DOM_D10.md)
+failed attempts. A read that made a layout checks the callback budget at once;
+one answered from a layout already made charges a small fixed weight to the
+binding's work counter, which checks it when the count reaches its threshold
+(internal.h § The work counter). A failed check preserves the turn's sticky
+limit classification. See [D10](../../../docs/design/pending/DOM_D10.md)
 for provider semantics, stack measurements and the browser integration boundary.
 
 ## Intersection observations
@@ -1123,8 +1326,12 @@ a shadow root — one array per root, a Proxy over a plain array from an
 embedded factory, whose traps check each value going in (a constructed sheet,
 else TypeError or NotAllowedError) and report each change. A change moves the
 document's version (`os64_html_touch` at the root, and at every root adopting
-a replaced sheet), since an adoption moves no node and the host restyles on
-the version; the host reads a root's sheets with `os64_dom_adopted`.
+a replaced sheet, each only when a host reads it: never a made document's,
+`d_sheet_root_touch`), since an adoption moves no node and the host restyles on
+the version; the host reads a root's sheets with `os64_dom_adopted`, each
+one's replaced text, or its rules' joined once a script changed them, NULL
+when they cannot be joined (the rules row; a replace starts again from the
+text).
 
 ## The CSS namespace
 
@@ -1141,14 +1348,125 @@ no-quirks document does in any page, as other browsers' does.
 `os64_dom_set_global_miss` tells an owner-thread hook each name a lookup on
 `window` did not find: a bare name, `typeof`, `window.x`, `window['x']`,
 `globalThis.x`. It does not hear `in`, `hasOwnProperty` or a descriptor
-ask. In a cluster, where `window` and `self` are the window's proxy, the
-proxy tells the hook what a lookup through it missed when the window
-asking is the window itself; another frame's reach for it is not that
-window's census. The hook hears the name before the lookup answers, and the answer
-(undefined, or the ReferenceError) is unchanged, so feature detection sees
+ask; those are the question census's (below). In a cluster, where `window`
+and `self` are the window's proxy, the proxy tells the window's hook what
+a lookup through it missed, whichever same-origin window's script looked
+(`frames[0].x`, `parent.x`), while the census is on in the window read,
+the reading script's and the one the read runs in (dom.h,
+`os64_dom_set_global_miss`, says which; `d_census_script_listens`); a
+window of another origin refuses the lookup. The hook hears the name
+before the lookup answers, and the answer (undefined, or the
+ReferenceError) is unchanged, so feature detection sees
 what it always saw. It must not enter JS. The engine side is libjs patch
 0008. Yonder's page file is the consumer
 ([YONDER_DIAGNOSTICS.md](../../../docs/design/pending/YONDER_DIAGNOSTICS.md)).
+
+## The member census
+
+`os64_dom_set_member_miss` tells an owner-thread hook each name a lookup
+did not find on one of the platform's own objects: `navigator`, `screen`,
+`performance`, `history`, `location` and the document, and every
+constructor on `window` and its `prototype`, the objects there when the
+hook is installed (before a page runs, so the platform's and the
+language's, and none of the page's); and on a module's `import.meta`,
+heard as `import.meta`, whenever its module was compiled. The hook hears the interface's name
+(`Navigator`, the constructor's name on window), the member's, and
+whether the object was the constructor itself. An instance of a platform
+interface (an object whose immediate prototype is a watched prototype, a
+2D context, a `DOMPoint`) is heard as that interface, a page's
+`Object.create` over the prototype included, unless it is a node or an
+event, a style declaration, an instance of an interface with named
+properties, or the language's (classic.c § THE INSTANCES; libdom marks
+the prototype for its instances, libjs patch 0064). A lookup on any other
+object is not heard, an element's, an event's, a page's subclass's, or
+one whose chain passes through a watched object further up, nor is a
+lookup that starts at a watched object for another receiver (a proxy's or
+an exotic object's forward, `super`), save one that begins at an exotic
+prototype for a receiver whose plain chain reaches it without the name,
+which the engine hears as that receiver's (libjs CONTRACT.md, the resumed
+walk), and neither are `in`, `hasOwnProperty` and a descriptor ask (the
+question census's). A lookup by another same-origin window's script is heard by
+the hook of the window that made the object (libjs patch 0064), while the
+census is on in the three windows dom.h names (`os64_dom_set_global_miss`).
+The answer is unchanged, the hook must
+not enter JS, and it is heard only while the global-miss hook is set.
+libdom marks each watched object for the engine (libjs patch 0052) and
+keeps a table, sorted by address, of what each is heard as (`DCensus`,
+classic.c), holding only objects its own realm made. An `import.meta` is
+in no table: libjs marks each, and libdom knows it as the one marked
+object of its realm with no entry and no prototype (`census_named`).
+Installing the hook
+again makes a new table, a departure's finish clears every hook and the
+table (`d_member_census_detach`), and the binding's end frees it. A framed
+window's `location` forwards its lookups to the object behind it, where
+the engine hears nothing for it, so its forward tells the miss itself to
+the location's window (`location_get`, `d_member_miss_heard`).
+
+## The question census
+
+A page finds out what the platform has by ASKING as often as by reading,
+and a question is a different act from a lookup: a record that heard both
+on one hook could not say afterwards which names a page only asked about.
+So questions have hooks of their own, and the miss hooks hear lookups
+alone. `os64_dom_set_global_asked` tells an owner-thread hook each name a
+page's question about `window` found missing, and
+`os64_dom_set_member_asked` each name one about a watched object found
+missing, with the interface and whether it is the constructor itself,
+named from the member census's table (so only while the member hook is
+installed). A question is `in` or `Reflect.has` answering no, or an
+own-property question (`hasOwnProperty`, `Object.hasOwn`, a descriptor
+query, `propertyIsEnumerable`) answering no for a name nothing on the
+object's chain has: `navigator.hasOwnProperty('userAgent')` is no in every
+browser, the name being the prototype's, and is not heard. The engine
+hears it where the page asks (libjs patch 0063), after the answer, which
+is unchanged. A window's proxy is heard as that window's `window`,
+whichever same-origin window's script asks: every proxy carries the
+engine's member mark from birth (`d_window_proxy`), and libdom answers a
+question about one for the window it names now, through that window's
+hooks (classic.c `census_proxy_window`), once that window's global-miss
+hook is set, whichever window made the proxy: a context's proxy keeps the
+realm of its first window for life, and when that realm has no hooks the
+engine hands the question or listing to the asking script's realm (libjs
+patch 0064, `js_census_hearer`), whose hooks answer it the same way. A
+question about an instance of a watched interface is heard as that
+interface, as its miss is (§ The member census). A question about
+another window's watched object is heard by that window's hooks, and a
+question about a window or a watched object only for a script of that
+window's origin (classic.c `census_asker_may`). Not heard: a page's own
+object (a `Proxy` over a watched one among them), a chain a page's `Proxy`
+answers for, an object whose chain passes through a watched one further
+up than its immediate prototype, and any question from a script of
+another origin, which is refused or, for an object it may reach (a frame's
+guarded `location`), heard by neither window. libdom's own forwards (the
+window proxy's and a framed `location`'s reads) are lookups and stay on
+the miss hooks. Both hooks are heard only while the global-miss hook is
+set, must not enter JS, and are cleared when the binding ends.
+
+## The listing census
+
+`os64_dom_set_member_listed` tells an owner-thread hook each time a page's
+script lists the own names of `window` (heard as `Window`) or of an object
+the member census watches (named as that census names it, and whether it
+is the constructor itself): `Object.keys` and its kin, `for-in`, a spread,
+`Object.assign`, `JSON.stringify`, and a serialization libdom makes with
+the language's JSON for a page's call (`Response.json(navigator)`), which
+lists as `JSON.stringify` does. A script libdom runs in the page's window
+for its own implementation counts as the page's, as its reads do. Not
+heard: a listing of symbols alone, libdom's own enumerations with
+`JS_GetOwnPropertyNames` (making the census is one), a script of another
+origin (whose listing of a window or its `location` is only the names any
+origin may reach), and a
+builtin called with no script on the stack, which is how
+a builtin a page gave a promise or a timer as its callback runs
+(`Promise.resolve(navigator).then(Object.keys)`) and looks to the engine
+like libdom's own call. The same holds for the questions the two ask
+hooks hear. A listing of another same-origin window, through its proxy,
+is heard as that window's `Window` by its hook, and one of another
+window's watched object by that window's hook. The engine hears a listing
+(libjs patch 0063) and gives libdom the object, while the global-miss
+hook is set; the
+watched objects are named only while the member hook is installed, since
+the table is that hook's. The hook must not enter JS.
 
 ## D11 classic consumers
 
@@ -1188,20 +1506,56 @@ location, [LegacyUnforgeable], with its own `valueOf` and
 `Symbol.toPrimitive`, its prototype holding no member. Each object is made
 over a prototype level of its own, empty without the switch, so its chain
 has the same levels either way, and each member checks that it is called
-on its object, with the switch or without). With the switch the
+on its object, with the switch or without; a History or Navigator member
+called on another window's object answers for that window, as other
+browsers' do (§ The receiver's window)). With the switch the
 navigator has the rest of HTML's Navigator, beside the classic
 `userAgent`, `appName`, `appVersion` and `platform`: NavigatorID's
 constants (`appCodeName`, `product`, `vendorSub`, and `productSub` and
 `vendor` as the navigator compatibility mode of the agent's browser has
-them: Chrome's, WebKit's for Safari, else Gecko's), `language` and
+them: Chrome's (libway's `way_chrome_major`), WebKit's for Safari, else
+Gecko's), `language` and
 `languages` (libjs's `OS64_JS_LOCALE`, the locale Intl is to format in;
 `languages` one frozen array of it and its language alone, the tags every
 agent's Accept-Language sends), `onLine` true, since nothing tells a page
 the network went away, `cookieEnabled` (false with no cookie provider,
 else the provider's `enabled`, true when it has none), `hardwareConcurrency` 4,
-`maxTouchPoints` 0, and, there being no PDF viewer, `pdfViewerEnabled`
-and `javaEnabled()` false and `plugins` and `mimeTypes` an empty
-`PluginArray` and `MimeTypeArray`, each the same object every read.
+`maxTouchPoints` 0, `webdriver` false (WebDriver's
+NavigatorAutomationInformation: nothing can drive yonder remotely, and a
+page reads the attribute's absence as one somebody removed),
+`javaEnabled()` false, and `plugins` and `mimeTypes`, a `PluginArray` and
+a `MimeTypeArray`, each the same object every read, with `Plugin` and
+`MimeType` the interfaces of what they can hold; a member of either list
+called on another window's list answers for that window, as the
+navigator's do. yonder has no PDF viewer,
+so for every agent but Chrome's `pdfViewerEnabled` is false and both lists
+are empty.
+Under the Chrome agent the page is shown what Chrome shows it
+(`chrome.c`, docs/design/pending/CHROME_LIKE.md): Navigator.prototype has
+`deviceMemory` in a secure context, the host's `options.memory` approximated
+as Chrome does (the nearer power of two in GiB, the lower when halfway,
+held between 2 and 32; 2 when the host says nothing), and `doNotTrack`
+null; and
+`pdfViewerEnabled` is true and the lists hold HTML's PDF viewer plugins
+as Chrome lists them (five `Plugin`s of one description and file name,
+each with its own `application/pdf` and `text/pdf` `MimeType`s, and
+`mimeTypes` the first plugin's two), entries at their indices and,
+unenumerable, by their names, as data properties of the lists; and
+`window.chrome` holds Chrome's `loadTimes()` and `csi()`, which read the
+navigation's timing as `performance` does, and the `app` object Chrome
+gives a page that is no installed app; and `NavigatorUAData` is an
+interface, with `navigator.userAgentData` in a secure context, its brands the
+ones `sec-ch-ua` sends (`way_chrome_brands`) and the rest what Chrome 158
+on Windows reports; and `Function.prototype.toString` prints a native
+function on one line as V8 does (`function push() { [native code] }`, a
+bound function and a proxy with no name), over the engine's own, which
+prints a script's function and every other one. The host
+sets its agent after the binding is made (`os64_dom_set_user_agent`) and
+again whenever it changes. The binding copies the agent each time
+(`d_agent_changed`), every member that says the agent reads that copy, and
+in the same call these are put in place, taken away, or taken away and put
+back for another Chrome major (CHROME_LIKE.md § 4 is the table). Without
+the switch there is no Navigator interface and none of them.
 An element's own scroll is a row of its own (CSSOM View § 7, `view.c`'s
 `d_element_scroll_install`): setters beside the classic `scrollLeft` and
 `scrollTop` getters, `scrollWidth` and `scrollHeight`, and `scroll`,
@@ -1220,7 +1574,9 @@ hash setter asks whatever it is given, and history deltas do not add up
 
 **The view** (`os64_dom_set_view`) is read, never cached: `scrollX`/
 `pageXOffset`, `scrollY`/`pageYOffset`, `innerWidth`/`innerHeight` and
-`outerWidth`/`outerHeight` ask it at every read, and `scroll`, `scrollTo`
+`outerWidth`/`outerHeight` ask it at every read, `screenX`/`screenLeft` and
+`screenY`/`screenTop` ask its `position` door at every read (0 with none),
+and `scroll`, `scrollTo`
 and `scrollBy` ask it to scroll (smoothly asked is done at once), adding
 what its layout cost to the geometry counts. With no view they read zeros
 and move nothing. `document.scrollingElement` is CSSOM View's: the root
@@ -1236,7 +1592,8 @@ storage), for `media`; `matches` is judged at every read, against the
 view (its size, the person's scheme and motion), the screen (the device-*
 features and `resolution`, from `options.screen` and the zoom, as `screen`
 and devicePixelRatio report them) and the document's scripting
-(`options.scripting`). A list libgarb could not read whole (nested past
+(`options.scripting`, off too when the document's sandbox refuses it
+scripts). A list libgarb could not read whole (nested past
 its depth, or no memory) is `not all`. A list nothing holds is freed by
 the next matchMedia or view step; one listened to (`addEventListener`,
 `addListener`, `onchange`) is held while a listener or a handler is left
@@ -1287,6 +1644,15 @@ entry is not rolled back if the callback retires the document, but the departed
 binding neither commits that result nor falls back to another navigation.
 Late native moves refuse and owed events are discarded. The finish protocol
 must still detach the provider before its opaque storage can be freed.
+
+A document that is being left has a state of its own between delivering and
+departed: the host says so (`os64_dom_leaving`), dispatches `pagehide`,
+`visibilitychange` and `unload` as the events they are
+(`OS64_DOM_EVENT_PAGE` makes a PageTransitionEvent), and retires the binding.
+In between, navigations, dialogs, windows and synchronous requests are
+refused as dom.h lists, and a request that starts outlives its page.
+`onpageshow`, `onpagehide`, `onunload` and `PageTransitionEvent` are a row
+of the table below. docs/design/pending/LEAVING.md is the design.
 
 ## The Modern Web's surface
 
@@ -1351,21 +1717,243 @@ only (they find their binding through the anchor, which is its own class's
 prototype in the binding's context); every other interface is an "Illegal
 constructor", `Document` among them, since `new Document()` makes an XML
 document. An interface
-whose nodes share a broader prototype (`HTMLDivElement`, `SVGSVGElement`)
+whose nodes share a broader prototype (`HTMLDialogElement`)
 is not installed: naming the broader prototype for it would make
 `instanceof` lie. Each prototype's `constructor` is its interface object; with the
 switch off it is what it was before the arc (`Image` for the image
 prototype, inherited from `Object.prototype` for the rest).
 
+### The families
+
+`families.c` names interfaces on the global from the install and makes
+them on a page's first touch of one of them: a FAMILY is the interfaces
+made together, its names host autoinits (libjs CONTRACT.md § Host
+autoinits) that cost a property slot each until then. The families:
+WebGL's (the WebGLObject tree and WebGLContextEvent);
+Trusted Types' (its values, policy, factory, parser options and
+SecurityPolicyViolationEvent; TRUSTED_TYPES.md), which the
+`trustedTypes` getter also makes (`trusted_types.c`); WebGPU's
+(interfaces and objects of constants; § WebGPU with no
+adapter), named in a secure context alone, which `navigator.gpu` and a
+canvas's `webgpu` context also make (`webgpu.c`); and `Notification`, one
+interface, in every realm (§ Notifications, refused).
+
+- **The table is Chrome's.** `family_tables.inc` is generated by
+  `tools/gen_family_tables.py` from Chrome 159's captures, WebGL's and
+  WebGPU's in `tools/gpu_captures/`, Trusted Types' in `tools/tt_captures/`
+  and Notification's in `tools/notification_captures/`: each
+  interface's parent, constructor length and prototype and static members,
+  each after its parent. `tools/test_family_tables.py` fails when the
+  committed table and the captures part, or when a frame of a capture has
+  an interface other than the table's realm has it. Whether an interface
+  constructs is the generator's list, since the capture's `new` row cannot
+  tell an illegal constructor from a required argument.
+- **A worker's column.** A row the worker capture lacks
+  (TrustedHTMLParserOptions, `createParserOptions`,
+  `Notification.requestPermission`) has `workers` false:
+  a worker's global neither names nor makes it.
+- **The state.** Per binding and family: UNMADE from the install; MADE by
+  a first touch, which makes every interface of it, parents first, and
+  holds them in one registry value; a refused touch leaves it UNMADE and
+  the name to ask again. A retired realm's or a drained binding's
+  untouched name reads undefined, Chrome's answer for a window removed or
+  navigated away from (`tools/gpu_captures/detached_chrome159.txt`), and a
+  touched one keeps its interface. families.c's head has the table.
+- **What makes one.** A get, a descriptor read
+  (`Object.getOwnPropertyDescriptors(window)` makes them all), and a
+  script naming one of its names, at that script's start. Listings of
+  the global's names do not (`Object.keys`, `for`-`in`,
+  `Object.getOwnPropertyNames`); listings that read the global's values
+  (a spread, `Object.assign`, `JSON.stringify`) call the enumerable
+  `trustedTypes` getter, which makes Trusted Types', as in Chrome, where
+  that getter makes the factory. Listings of a window PROXY make every
+  family, every family at once, since the proxy
+  answers each name with the raw global's descriptor (DEBTS.md, "A window
+  proxy's listings make every family"). libdom's own sweeps
+  over window do: the targets row reads every global's value, so the
+  families' row comes after it and a family's parents come from its own
+  table, never from that row's adoption; and the member census under
+  diagnostics reads every constructor (YONDER_DIAGNOSTICS.md).
+- **Adding a family or an interface.** Name it in the generator's
+  `FAMILIES` (a parent outside every family in `OUTSIDE` and in
+  families.c's `outside_parent`), a constructor in `CONSTRUCTS` and
+  families.c's `constructor_of`, an interface whose objects a page can hold
+  in the generator's `HANDLERS` (its `on<type>` attributes are then event
+  handlers), a member with a body in `kBodies` (any other member refuses its
+  receiver, as Chrome refuses a member on what is not its object; one that
+  answers a promise is named in `kPromised`, which rejects instead), and the
+  names in the family's row in `modern.c`; regenerate and run the DOM host's
+  `gpu`, `tt` and `notification` parts. A member the generator cannot say
+  stops it by name.
+
+### WebGPU with no adapter
+
+`webgpu.c` is what a browser has on a machine that offers a page no GPU
+(docs/design/pending/WEBGPU.md): the names, `navigator.gpu`, a
+`requestAdapter()` that answers null, a canvas context that can never be
+configured, and the constructors of its errors. **Nothing draws through
+it.** The canvas a `webgpu` context is bound to stays blank, gains no pixel
+store by it, and answers null to `getContext('2d')`; its context is the record's
+`canvas_gpu`, apart from a 2D one's `canvas_object`, so a reader of the 2D
+context's state meets none. `navigator.gpu` and the names are a secure
+context's; the canvas context is every page's, as in Chrome 159. A real
+adapter behind this surface would replace `requestAdapter`'s null and give
+the family's refusing members bodies.
+
+### Notifications, refused
+
+`notification.c` is what a page finds where the person has blocked
+notifications (docs/design/pending/NOTIFICATION.md): `Notification` in every
+realm, its permission `denied`, `requestPermission()` resolving with that,
+and `new Notification` an object that hears one `error` event. **Nothing is
+shown, nobody is asked, and its `icon`, `badge` and `image` are addresses
+nothing fetches.** The error and the permission's answer are tasks of the
+page's message queue, which hold what they need (the object; the promise and
+the callback) and are dropped with the page.
+
+### Trusted Types
+
+`trusted_types.c` is the API (TRUSTED_TYPES.md § 3): the factory a
+binding's `trustedTypes` getter makes on its first read, its policies, the
+values they make, and the type table `tt_types.inc`, which
+`tools/gen_tt_types.py` writes from Chrome 159's
+`chrome_type_mapping.json`. A sink reads a value through
+`d_trusted_text` or `d_trusted_string`, which give a trusted value of
+the sink's kind its own text, read from its slot (so a replaced
+`toString` is never called), and any other value converted as the sink
+always did; setAttribute and setAttributeNS read through
+`d_trusted_attribute_text`, which gives a trusted value of any kind its
+text, as their `(TrustedType or DOMString)` value does in Chrome. Each
+converts first and reads the deciding document after, since the conversion
+is the page's code; a member that converts another argument after the value
+takes `d_trusted_input` for the one and `d_trusted_check` once all have
+converted (TRUSTED_TYPES.md § 5.6).
+The engine's eval and Function and its kin ask
+`d_trusted_types_install`'s callback for an object's text (libjs patch
+0071).
+
+`trusted_check.c` is the enforcement (TRUSTED_TYPES.md § 5). A binding has
+a list of policies (`way_csp_list_t`, libway): its host's
+`os64_dom_options_t.policies`, a hold of the binding's own, and what the
+`<meta>` elements that come under its head add. Where one requires
+trusted types, `d_trusted_asks`, a sink given anything else asks the
+document's default policy, then the list as it stands after that call, and
+each policy that requires them raises a `securitypolicyviolation` event as a
+task of its own. A script's text is known by a bit of its node and, once
+its children have changed, an entry of its binding's table; where neither
+says a policy gave it, it is judged at prepare, and `os64_dom_script_text`
+gives the host what runs. `os64_dom_source_judged` is asked by the host
+before a `javascript:` address's code runs, and before a script its parser
+handed over does when `os64_dom_script_asks` says so. That script is not
+started until it is answered, and the policy being the page's code, true
+means it is still one to run there: the host reads what kind it is by then.
+`os64_dom_head_policies` is a document's list where it has no binding.
+
+- **Held to Chrome's capture.** The DOM host's `tt` part replays the probe
+  of `tools/tt_captures/` in a window, a worker, a frame and a sandboxed
+  frame under Chrome's agent, and every row is Chrome's answer or one of
+  the differences it names with a reason (`kTtDifferences`); then the
+  hand page, the one-off pages line for line, and a refusal sweep of the
+  first read, `createPolicy`, a value's making and `emptyHTML`.
+  `tools/test_tt_types.py` holds `tt_types.inc` to the capture and the
+  srcdoc realm's rows to the frame's.
+
+### The document's referrer policy
+
+`meta_policies.c` keeps it (ORIGIN.md § 11a): the word the document was
+born with (`os64_dom_options_t.referrer_policy`), then the last a
+`<meta name=referrer>` anywhere in it said, read before the verb that put
+it there returns. It hears every meta for this and for the list above, one
+at a time in document order, so an iframe is under the metas before it and
+not the ones after, however many nodes came at once. `os64_dom_referrer_policy` answers it. `fetch` and XHR go
+under it unless the call says a word, and an iframe or a navigation asked
+for before it changed keeps the word it was asked under, beside the other
+policies (`os64_dom_frame_policies_take`, `os64_dom_frame_nav_request_t`).
+`os64_dom_tree_referrer_policy` is the same answer for a document with no
+binding.
+
+### The name-only interfaces
+
+`name_only.c` is libdom's table of interfaces that are a name and no more:
+a row is an interface's name, its parent's name and its constants, and
+the table's one loop makes whatever a row names. SVG's are its
+first rows (CHROME_LIKE.md CL.35): every SVG interface a browser's window
+has but `SVGElement`, which `classic.c` makes and which is the rows' root.
+
+- **What a row gets.** At each binding's creation (`d_node_install`, the
+  switch on or off, so the prototype chains have the same levels either
+  way), a prototype for every row, whose parent is its parent row's
+  prototype, or a classic prototype the table's roots name, or, with no
+  parent, a plain object. With the switch on, the table's Modern Web row
+  (`d_name_only_install`) makes each interface object: its parent's
+  interface (a row's, or the root's from window; `Function.prototype`
+  with no parent), length 0, `new` and a call refused as
+  `Illegal constructor` by `d_interface_tagged` (the classic interfaces'
+  one way, naming the interface under Chrome's error dialect), its
+  `prototype` and the prototype's `constructor` and `Symbol.toStringTag`;
+  each constant on the interface and the prototype, enumerable and
+  neither writable nor configurable; and the window property, writable
+  and configurable, not enumerable.
+- **Adding a row.** Put it in `kRows` in strcmp order (the table is
+  bisected, and a binding whose table is out of order fails to be made,
+  saying which row), raise `D_NAME_ONLY_ROWS` (internal.h) to match, add
+  its name to the table's row in `modern.c`, whose names the DOM host
+  holds window to, and test it against a browser's capture. A parent
+  outside the table must be a root (`kRoots`: its name and its classic
+  prototype kind). A row may come before its parent; a parent is made
+  first whatever the order.
+- **The rule a row must meet.** The table makes a name cheap; it does not
+  make it true. A row has no member: no attribute, method or iterator. A
+  name with nothing behind it is honest only when a page can reach an
+  instance of it through no member that is there, so the page can learn
+  nothing false from an instance. A family whose instances a page can
+  already reach (an object some existing member returns) must make the
+  members it reaches work before its rows go in. And a row changes what
+  a page's detection by name concludes (`typeof X`, `'X' in window`, an
+  element's `Object.prototype.toString`): the page takes the path it
+  takes in a browser, whatever the feature does here. Weigh that for the
+  family first, and book the feature in DEBTS.md where it is owed
+  (CHROME_LIKE.md CL.35 says what it means for SVG).
+- **How an SVG element gets its interface.** `svg_geometry.c`'s `kTags` is
+  a constant table, in strcmp order, of the tag names with an interface
+  of their own, each with that interface's name; `d_svg_prototypes`
+  checks its order and resolves each tag to its row once per binding.
+  When a wrapper is made, `d_svg_prototype` (shadow.c's prototype pick)
+  bisects the table by the element's local name, exact in case, and an
+  element of the SVG namespace that is found takes its row's prototype;
+  every other one takes SVGElement's. So the parser, `createElementNS`, a
+  clone, an import and `innerHTML` give one answer, and `d_node_kind`
+  still answers `D_PROTO_SVG` for every SVG element, so every brand check
+  that takes an SVG element takes each of them. HTML's parser adjusts SVG
+  tag names in HTML text (`clippath` is `clipPath`); `createElementNS`
+  takes the name as given.
+- **What else hangs on a row.** A row's prototype is reachable by name
+  (`d_name_only_prototype`), which is how `svg_geometry.c` puts SVG's
+  geometry members on their rows (`isPointInFill` on SVGGeometryElement's,
+  for one): such a member lives in the file of the feature that makes it
+  work, on a row of the table. A value interface given
+  members makes its objects as a class whose prototype is its row's
+  (`JS_SetClassProto`), so `instanceof`, the tag and the census stay the
+  row's.
+- **The census** names a row as it names every constructor on window
+  (§ The member census): its prototype as `SVGCircleElement.x`, its
+  interface as `SVGCircleElement::x`. A read on an element interface's
+  prototype goes unheard in a binding with an origin, as HTMLElement's
+  does: its chain passes `EventTarget.prototype`, an exotic object there
+  (DEBTS.md).
+
 ### Slice 1a's rows: storage and the small globals
 
 Six rows, a file each (MODERN_WEB.md § Slice 1a, as built).
 
-**`localStorage`, `sessionStorage`, `Storage`** (`storage.c`; HTML §
-12.2). Each area is a map of strings for the page's origin (`d_origin`,
-libway's `way_origin_serialize`:
-scheme, host and a port that is not the scheme's own; anything else is an
-opaque origin, `null`, whose areas work and are kept nowhere). Strings keep
+**`localStorage`, `sessionStorage`, `Storage`, `StorageEvent`**
+(`storage.c`, `event.c`; HTML § 12.2). Each area is a map of strings for
+one origin and kind, which the cluster holds one of for every same-origin
+document of the page, each window's Storage a view of it (§ One area for
+the page, below). The origin is the document's (`d_document_origin`; the
+provider is given libway's `way_origin_serialize` of it: scheme, host and
+a port that is not the scheme's own); an opaque one is refused both areas,
+save a file document's, whose areas work and are kept nowhere. Strings keep
 every code unit, a lone surrogate and U+0000 included, as WTF-8: browsers
 keep them, WPT's webstorage holds a binding to it, and pages that pack
 binary into UTF-16 strings break otherwise. An area holds at most 5 MiB,
@@ -1400,10 +1988,40 @@ list down for the early commit) is refused with `QuotaExceededError` as a
 full store's is. A `clear()` of a map another window grew past the keys'
 cap can pass it, until the next commit. A host that unloads a page
 (yonder's departure) drains it, which is that page's last commit.
-`os64_dom_storage_forget` drops both maps for "Clear page storage". The
+`os64_dom_storage_forget` drops both maps for "Clear page storage", for
+every view of the area. The
 image format is `os64 storage 1\n`, then `+<key bytes> <value bytes>\n` and
 the key, the value and `\n` for a set, `-<key bytes>\n`, the key and `\n`
 for a removal.
+
+**One area for the page** (storage.c § ONE AREA FOR THE PAGE, IFRAME.md
+§ The `storage` event, As built). The cluster holds one area per origin
+value and kind, and each member window's Storage is a view of it, so the
+page's same-origin documents read each other's writes in the same task and
+the quota is counted once. A binding in no cluster holds its own. The
+provider stays the binding's: the area calls the provider of the member
+making the call (a first touch through the touching view's binding, a
+commit through the settling or draining one), so a host gives a cluster's
+members providers that reach one store (`dom.h`), and a member with none
+is skipped. A first touch while its provider is out on a loan reads the
+map and asks at the next task. A view whose window has gone
+(`d_window_gone`, what `closed` answers from) refuses with SecurityError
+from that moment; its owed changes are committed by another member's
+settle or its own binding's drain.
+
+**The `storage` event**: a write that changes an area while another
+window of the page could hear it keeps a record (key, old and new values,
+the writer's address) on the cluster, and at the close of the writer's
+task (`d_task_close`) each window that hears it and listens for `storage`
+gets a task on its own queue (`d_message_native`) that fires a trusted
+StorageEvent at it, its `storageArea` that window's own Storage. A window
+hears a write when it is another window of the page, not gone, and its
+document's origin is the area's. A write with no such window allocates
+nothing for events, a write whose record cannot be made throws
+QuotaExceededError and changes nothing, and one task's records hold at
+most twice the quota per area (past it, a write has no event; DEBTS.md).
+`StorageEvent` is an interface with its constructor, `initStorageEvent`
+and `createEvent('StorageEvent')`, installed with Storage's row.
 
 Storage access refuses inactive document services with InvalidStateError,
 including retained Storage objects and areas that keep only a memory map.
@@ -1428,7 +2046,12 @@ Timing's `mark`, `measure` (the L3 dictionary too), the entry lists and
 `clearMarks`/`clearMeasures`, `detail` a structured clone (§ P2b's rows;
 DataCloneError for what one refuses); the legacy `timing` and `navigation` objects
 and a `navigation` entry, which read the host's milestones whenever asked.
-The entry buffer is an engine object with no prototype that no page is
+A window's `memory` is a new MemoryInfo at each read (its prototype the
+realm's, with no interface object) holding the runtime's
+`os64_js_heap_used`, `os64_js_heap_bytes` and `os64_js_heap_limit`,
+a sample kept by the cluster and repeated for 50 ms on the host's clock,
+so every member reads one sample; a retired member's read is timed by a
+live member's clock, and with none live each read takes its own. The entry buffer is an engine object with no prototype that no page is
 handed, counted in C. Nothing else is recorded. `performance` and
 `screen.orientation` are plain event targets (§ Events).
 
@@ -1476,8 +2099,13 @@ windows-1252 and its aliases, UTF-16 of either order), with `fatal`,
 
 **`screen`, `devicePixelRatio`** (`screen.c`): the display the host gives
 (`options.screen`, device pixels) in CSS pixels at the page's zoom
-(`options.zoom`), which is also `devicePixelRatio`; `screen.orientation`
-never changes, and its `lock()` rejects.
+(`options.zoom`), which is also `devicePixelRatio`, the area a window may
+take placed by `availLeft` and `availTop`, Chrome's, which may be negative;
+`screen.orientation` never changes, and its `lock()` rejects. Under the
+Chrome agent, in a secure context, Screen has Window Management's
+`isExtended` too, false (`chrome.c`). A Screen member called on another
+window's screen answers for that window, with its zoom and its
+orientation object (`d_receiver_binding`).
 
 **`btoa`, `atob`** (`base64.c`): HTML § 8.3, forgiving-base64, a string of
 bytes either way, `InvalidCharacterError` before any work.
@@ -1627,9 +2255,15 @@ libway judges it (`way_url_trustworthy`, the browser's one copy of that
 judgement: about:blank and about:srcdoc are, as Secure Contexts says, so a
 binding with no address is; the name `localhost` is not), or a `file:` page,
 which Chrome and Firefox both count secure, though Secure Contexts would not
-(a file URL's origin is opaque). The mixed-content rules ask libway's
-judgement alone, so a file page's secure context changes nothing there. `ononline`,
-`onoffline` and `onlanguagechange` are window's handler slots, whose events
+(a file URL's origin is opaque). A document whose address says nothing of
+who made it is judged otherwise: an about: one by the origin it inherited,
+or, when that is opaque (a sandboxed frame's, a data: document's frame's),
+by the document that holds its frame, whose answer the host gives before
+the binding is made (`options.holder`), and by its address when no frame
+holds it; a data: or blob: one by its origin; and a worker by its owner
+(WORKERS.md § Secure contexts). The mixed-content rules ask libway's
+judgement alone, so a file page's secure context changes nothing there.
+`ononline`, `onoffline` and `onlanguagechange` are window's handler slots, whose events
 nothing fires. `queueMicrotask(callback)` queues a job on the engine's one
 job queue, in order with promise reactions; the checkpoint that drains the
 queue calls it with `this` undefined, and a throw is that job's failure,
@@ -1652,15 +2286,19 @@ QuotaExceededError), and
 `/dev/random`), written into the binding's scratch and copied into the
 array only when the host says every one is there: a host that refuses, or
 has no hook, is an OperationError, and the page never gets zeros or a
-short fill as randomness. A view is told by its class, and its buffer and
+short fill as randomness. A retired window's bytes are a live member of
+its cluster's host's, as Chrome fills for a removed frame
+(`d_crypto_entropy`). A view is told by its class, and its buffer and
 the buffer's resizability are read through the engine's own getters, taken
 before any page ran (a resizable buffer's view keeps the length it was made
 with in the engine's books, so it could not be filled whole), so nothing
 here runs page code.
 
 **`crypto.subtle`** (`subtle.c`, over the pure `subtle_core.c`;
-WEB_CRYPTO.md): `SubtleCrypto` and `CryptoKey`, [SecureContext], so a page
-that is not a secure context has neither interface nor `crypto.subtle`.
+WEB_CRYPTO.md): `SubtleCrypto` and `CryptoKey`, [SecureContext], so a
+window or a worker that is not a secure context has neither interface nor
+`crypto.subtle`; a worker is one when its owner is (WORKERS.md § Secure
+contexts).
 All twelve methods are here; what they can do is `subtle_core.c`'s
 registry, and an algorithm it does not hold is NotSupportedError, a
 browser's answer for one it does not know. The registry holds `digest`'s
@@ -1698,8 +2336,8 @@ and why an argument's buffer is read where it lies rather than copied. The BearS
 calls are linked into libdom.so privately (`library.mk`'s `LIBDOM_BEARSSL`,
 the same files `tools/subtle_bearssl.sh` lists for the host harnesses), so
 libtls.so exports nothing new. Its interfaces' members, and Crypto's, have
-WebIDL's shape (`d_idl_members`: operations enumerable, accessors named
-"get x"). `tools/test_subtle_core_host.sh` holds the core to FIPS 180-2's,
+WebIDL's shape (operations enumerable, as `d_method` makes them;
+accessors named "get x" by `d_idl_members`). `tools/test_subtle_core_host.sh` holds the core to FIPS 180-2's,
 NIST SP 800-38A's, the GCM paper's, RFC 4231's, RFC 3394's, RFC 5869's,
 RFC 6070's, RFC 6979's and RFC 5903's vectors and WPT's EC key fixtures; WPT's WebCryptoAPI holds the binding (`tools/wpt/expected/WebCryptoAPI.txt`).
 
@@ -1717,8 +2355,10 @@ reflected as `script.src` is (read resolved against the document's base,
 set as written); `srcdoc`, `name`, `allow`, `width` and `height` as
 strings, `allowFullscreen` as a boolean, `referrerPolicy` and `loading` as
 enumerations (`""` and `"eager"` for a missing or invalid value), and
-`sandbox` is a DOMTokenList whose `supports()` knows HTML's keywords. libdom
-gives none of them a meaning: setting `src` sets the attribute, which
+`sandbox` is a DOMTokenList whose `supports()` knows the fourteen keywords
+Chrome 159 knows (libway's `way_sandbox_token`; the word a frame's document
+is made with is the host's, IFRAME.md § Sandbox). libdom gives none of
+the attributes a meaning: setting `src` sets the attribute, which
 libpage lists as the frame's link, and loads nothing (loading is the
 host's, IFRAME.md). `getSVGDocument()` is null.
 `contentWindow` is the WindowProxy of the context a host made for the
@@ -1753,13 +2393,29 @@ window in the same task. `tools/test_dom_frames_door.c` drives it through
 the public headers alone, and `tools/test_dom_frames_exports.sh` checks the
 built `libdom.so` exports the header's names and none of the hidden ones.
 
+**A retired realm** (IFRAME.md § A retired realm). A discard the host
+says is a removal (`os64_dom_context_discard`'s `removed`: the frame's
+element, or an ancestor frame's, left its document) retires the frame's
+realm and its descendants' as REMOVED (`os64_js_realm_retire_removed`); a
+navigation, and a discard for any other reason (a refused navigation, the
+holder's document replaced, the page going), retire the old documents as
+navigated; the page's drain closes their jobs. Two lookups answer whose
+code runs: `d_settings_binding` for an act (a retired realm may not act)
+and `d_origin_binding` for a question of origin, which a retired realm
+still answers until its page goes. `member_access` asks the second, so a
+retired caller is judged by its origin alone; each act it then reaches asks
+its own gate (`location_member`, `d_window_post_message`, the opened
+window's handle, the owner's door each member asks, `d_owner_live`, or
+`d_owner_look` for a member that goes on as a live window's).
+
 ### The media row
 
 `media.c` (AUDIO_YONDER.md § The element in libdom): `HTMLMediaElement`
 and `HTMLAudioElement` over the binding's media prototypes (`D_PROTO_MEDIA`,
 and `D_PROTO_AUDIO` under it), `MediaError`, `TimeRanges`, the `Audio`
-factory, and the media events' handlers on window, Element and Document,
-with `onerror` on the media prototype. `video.c` adds `HTMLVideoElement`
+factory, and the media events' handlers on window, Element and Document
+(`onerror`, which a media element hears too, is every element's, § P2a's
+rows). `video.c` adds `HTMLVideoElement`
 (`D_PROTO_VIDEO`, under the media kind) AS A STAND-IN THAT PLAYS NO VIDEO
 (§ Y.4): a video element is a media element through all of this, plays a
 sound file as an audio does, and has its own `width`, `height`, `poster`
@@ -1787,7 +2443,7 @@ fake host.
 
 One row (MODERN_WEB.md § P2a, as built; WINDOW_DOCUMENT.md § P2a is the
 plan): window's `onerror`, `onunhandledrejection`, `onrejectionhandled` and
-`reportError`, the document's `onerror`, and `ErrorEvent` and
+`reportError`, the document's and every element's `onerror`, and `ErrorEvent` and
 `PromiseRejectionEvent` (`report.c`, and the two interfaces in `event.c`).
 
 **The binding is the runtime's script host** (libjs CONTRACT.md § A script
@@ -1796,7 +2452,8 @@ hands it every exception it catches and leaves it the rejections a
 checkpoint left unhandled. With the switch on it fires the window's events
 for them; on or off, a rejection nothing handled is a failure the host
 records (below). A host that runs a script with `os64_js_run` compiles it
-under the name `os64_dom_script_name` gives it (`os64-script:<n>`, the
+under the name `os64_dom_script_name` gives it (`os64-script:<n>`, or
+`os64-script:<window>.<n>` in a cluster's later windows, the
 binding's own, standing for the script's address: where its response came
 from, after any redirects, as HTML mutes by the response) and follows it with
 `os64_dom_script_ended`, which settles what the script left in a task of
@@ -1829,11 +2486,13 @@ runs), another object's message read the same way, a primitive as it is,
 else a fixed phrase.
 Its filename is the address of the script whose failure it is (the one
 the host gave `os64_dom_script_name`), else the page's; its line and
-column are the first placed frame of an Error's own stack, counted from
-the start of the script the engine compiled (an inline script's from the
-script, not the document), else where the running script is when the
-binding is the one reporting, else 0. The place is read from the stack's
-text; whose failure it is never is.
+column are the first placed frame of the frames the engine captured when
+the Error was made, read from the frames themselves (`JS_GetErrorFrames`;
+a `stack` the page wrote, or a name it gave a function, moves nothing),
+counted from the start of the script the engine
+compiled (an inline script's from the script, not the document), else
+where the running script is when the binding is the one reporting, else
+0. The place is read from those frames; whose failure it is never is.
 
 **Muted errors.** What a script from another origin than the page's
 (HTML's muted errors; the host fetches every script without CORS) throws
@@ -1854,10 +2513,14 @@ the binding's, else the script handing it over (a bound function, one
 are the page's, as HTML makes them. So a function of another site's that
 the page's own code calls, and that throws through it, is the page's
 failure, as HTML's "run a classic script" reports it, while a rejection
-it makes is the other site's. The record keeps them all whole. The cost
-of the names: a page's `error.stack` and a function's `fileName` say
-`os64-script:<n>` where a browser names the address (DEBTS.md). A
-PromiseRejectionEvent carries the promise and its reason.
+it makes is the other site's. The record keeps them all whole. A page's
+`error.stack`, and a SyntaxError's `fileName`, name each script by its
+address as other browsers do: the engine asks the binding
+(`JS_SetScriptAddressHandler`) for the address of each compiled name, and
+the binding answers from its records, the document's address for the
+page's own scripts (CHROME_LIKE.md § 5 CL.30). A function's `fileName`
+still says `os64-script:<n>` (DEBTS.md). A PromiseRejectionEvent carries
+the promise and its reason.
 
 **The record.** A rejection no `unhandledrejection` listener cancelled is
 the task's failure: UNHANDLED_REJECTION, `unhandled rejection: <reason>`,
@@ -1870,13 +2533,16 @@ size, and none goes unrecorded. An
 exception's outcome is libjs's diagnostic as before, whatever an error
 listener did with its event. A failure carries the stack its value has:
 libjs's diagnostic takes an exception's, and the binding takes a
-rejection's reason's and an error's it reported itself (an Error's own
-`stack`, read as a data property so no page code runs, `d_error_stack`)
-into the outcome's `stack_trace`, and gives it to `options.failed`
+rejection's reason's and an error's it reported itself (the frames the
+engine captured, under the scripts' compiled names, so no page code runs
+and nothing the page wrote is read, `d_error_stack`) into the outcome's
+`stack_trace`, and gives it to `options.failed`
 beside the message. A DOMException carries none here, nor does a thrown
 primitive (DEBTS.md). A host finds where a failure happened with
 `os64_dom_stack_frame` (a stack's first frame that names a place in a
-script) and `os64_dom_frame_script` (the address of the script that
+script, read from the line's end, which `os64_js_error_stack`'s form keeps
+the frame's own whatever a page named its functions) and
+`os64_dom_frame_script` (the address of the script that
 frame's file names, or the page's own), rather than reading the engine's
 text itself; yonder's record is the first such host
 (YONDER_DIAGNOSTICS.md).
@@ -1898,11 +2564,11 @@ answers what HTML gives a document with no browsing context (document.c's
 header has every answer).
 
 **The document's state** (`document.c`). `readyState` is the readiness the
-host's own dispatches move, by one rule (`os64_dom_readiness_after`):
-DOMContentLoaded at the document makes it `interactive`, load at window
-`complete`, and `os64_dom_dispatch` moves it before anything else, heard
-or not, firing `readystatechange` at the document as a task of its own
-just before the event that moved it. A binding made late is told where the
+host moves: `os64_dom_interactive` at the parse's end, before the deferred
+scripts run (docs/design/pending/LOAD_ORDER.md), and load at window makes
+it `complete` (`os64_dom_readiness_after`), `os64_dom_dispatch` moving it
+before anything else, heard or not. Each move fires `readystatechange` at
+the document as a task of its own, load's just before the event. A binding made late is told where the
 document stands (`options.readiness`). `visibilityState` "visible",
 `hidden`, `prerendering` and `wasDiscarded` false. `referrer` is
 `options.referrer`, the binding's own copy. `activeElement` and
@@ -1935,14 +2601,14 @@ the document's handler slots (§ Events).
 detail held in the Event's own record and traced with it. With the switch
 on, `document.createEvent` reads DOM's table without regard to ASCII case:
 `Event` (and `Events`, `HTMLEvents`, `SVGEvents`), `CustomEvent`,
-`HashChangeEvent`, `MessageEvent` (§ P2b's rows) and the UI events (§ 0f
-P1a's rows, the UI events row) are made as
-themselves, a name off the table is a
+`HashChangeEvent`, `MessageEvent` (§ P2b's rows), `StorageEvent` (§ Slice
+1a's rows) and the UI events (§ 0f P1a's rows, the UI events row) are made
+as themselves, a name off the table is a
 NotSupportedError, `TouchEvent` too (a desktop does not expose the legacy
 touch APIs), and the table's names whose interfaces are not built
-(BeforeUnloadEvent, DragEvent, StorageEvent, TextEvent and the device
-events) make a plain Event, as every name did before (MODERN_WEB.md §
-P1-Da, as built, says why).
+(BeforeUnloadEvent, DragEvent, TextEvent and the device events) make a
+plain Event, as every name did before (MODERN_WEB.md § P1-Da, as built,
+says why).
 
 The classic fix beside them is every page's, the switch on or off:
 `document.body`'s setter (HTML § 3.1.4), which replaces the body or appends
@@ -1979,7 +2645,10 @@ message, and an own `cause` and `stack`), arrays (length, holes and
 non-index properties) and ordinary objects (each own enumerable
 string-keyed property read with [[Get]], so getters run, in
 [[OwnPropertyKeys]] order, a key a getter deleted first skipped), Blob,
-File and DOMException. A value met twice is one value in the copy. Anything
+File, DOMException, ImageData, and CryptoKey with its material, whether or
+not it can be exported (WEB_CRYPTO.md § A key in a message; a reader whose
+context is not secure has no CryptoKey and refuses it, a `messageerror`
+for a message). A value met twice is one value in the copy. Anything
 else is a DataCloneError: a Symbol, a function, a Proxy, a
 SharedArrayBuffer (no page here is cross-origin isolated), a detached
 buffer, a view out of bounds, a Promise and the other objects with
@@ -2006,28 +2675,31 @@ origin) or a URL whose origin it is (anything else a SyntaxError, before
 the message is read); then the message is cloned by the current realm's
 binding and queued at the target window, one task each, oldest first. A
 target whose document is no longer active is posted nothing and the call
-returns quietly, which is asked first; a poster or a current realm whose
-own document is no longer active, at the call or during it, refuses with
+returns quietly, which is asked first; a current realm whose own
+document is no longer active, at the call or during it, refuses with
 InvalidStateError (a retired window's kept method refuses on a live
-target and is quiet on its own window), as does a poster with origin
-settings and no browsing context, which has no WindowProxy to be the
-source. The host runs
-them (`os64_dom_message_next` says when the oldest was posted, so a host
-can order them among its timers by time; `os64_dom_message_fire` runs
-one). A message whose targetOrigin the document's origin does not match
+target and is quiet on its own window), as do a poster whose page has
+gone and a poster with origin settings and no browsing context, which
+has no WindowProxy to be the source. The poster is asked by origin alone
+(`d_origin_binding`), so a removed or navigated-away frame's code posts
+through a live window's method: its WindowProxy is the source while its
+context still shows its document, and null after (IFRAME.md § A retired
+realm). The host runs
+them (`os64_dom_task_due` says when one is the page's next task,
+`os64_dom_message_next` when the oldest was posted, and
+`os64_dom_message_fire` runs one). A message whose targetOrigin the document's origin does not match
 as the task runs (binding origins compared as tuples, an opaque one by
 its token), or that nothing could hear, is dropped without a word
 and without entering the engine, at its own turn: a message behind it
-posted after a timer fell due waits for that timer, which may add its
+queued behind a timer waits for that timer, which may add its
 listener; else the clone is read in the target's
 realm and a MessageEvent `message` fired at window, with its data, the
 poster's origin, the poster's WindowProxy as `source`, `lastEventId` ""
 and a frozen `ports`: the MessagePorts its transfer list carried, in list
 order, empty when it carried none (A port moves, below, and IFRAME.md
 § As built (F.18)); a copy the reader refuses with a catchable
-exception fires `messageerror` instead, which no page reaches today (every
-interface a record names exists where it is read, and the reader's other
-refusals, memory and the deadline, end the task; `message.c` says so). A
+exception fires `messageerror` instead (a CryptoKey read where the context
+is not secure; memory refused and the deadline end the task instead). A
 message a message's task posts is a later task. The queue's
 nodes are the binding's memory; the poster's window each message holds is
 the registry's sixth list. **MessageEvent**'s constructor reads its init's
@@ -2255,12 +2927,38 @@ made once a document (`d_style_sheets`), over StyleSheetList's own
 prototype (`length`, `item()`, iterable, no names): the nodes libpage's
 rule says name a sheet (`os64_page_names_sheet`, the cascade's rule),
 each answered as its CSSStyleSheet (`d_sheet`), not the node. A sheet is
-made once a node and kept on its record; it answers `type`, `href`,
-`ownerNode`, `title`, `disabled`, `parentStyleSheet` and `ownerRule`,
-and nothing it holds. A link's and a style's `sheet` is that sheet while
-the node names one in a document, else null, and the sheet then has no
+made in the binding and realm of the node's record and kept on it until
+the element's sheet is made again (the rules row); it answers `type`,
+`href`, `ownerNode`, `title`, `disabled`, `parentStyleSheet` and
+`ownerRule`. A link's and a style's `sheet` is that sheet while the node
+names one in a document, else null, and the sheet then has no
 `ownerNode`; the style element is a kind of its own for it
 (HTMLStyleElement).
+
+**The rules row** (`rules.c`, naming CSSRule, CSSRuleList and one
+interface for each rule kind the cascade reads; SHEET_RULES.md § 5). A
+sheet's `cssRules` (and `rules`), `insertRule` and `deleteRule`. Its rules
+are made from its text the first time a script asks, each kept as the
+canonical text libgarb's writer gives it (`garb_rule_write`); no parse is
+kept. A style rule has `selectorText` and a `style`, a
+CSSStyleDeclaration whose store is the rule's declarations (style.c's
+`Store`), read with the mode the sheet was made in. Once a script inserts,
+deletes or edits a rule, the sheet is changed: the host reads its rules'
+texts joined (`os64_dom_sheet_text` for an element's,
+`os64_dom_adopted` for a constructed one's), or no text when the join
+cannot be made, never the text it had before, and each change touches
+the sheet's tree when a host reads it (a made document's is not
+touched). A `style`'s sheet is made again (the old object Detached:
+no `ownerNode`, its rules and disabled flag kept) when its text or `type`
+changes or it leaves its tree; a link's when its `disabled` is put on, its
+`href` or `type` takes another value, or it stops naming a sheet. The
+document's mutation listener does it, registered at the binding's first
+sheet object, so a page that never reads `sheet` pays nothing; it moves
+pointers alone. A linked sheet's rules throw SecurityError (libdom has
+none of its text). A sheet's `disabled` is a flag beside its rules, which
+a `style`'s `disabled` reads and writes and the host asks for at each
+layout (`os64_dom_sheet_disabled`; SHEET_RULES.md § 8);
+`os64_dom_link_enabled` tells the host when to fetch a link's sheet again.
 
 **The validity row** (`validity.c`, naming ValidityState and oninvalid on
 window; MODERN_WEB.md § 0f's P4a). libpage judges a control
@@ -2269,7 +2967,8 @@ submission's validation asks too, so a control no page holds is judged.
 The binding matches its `pattern` with the engine: compiled alone with
 the `v` flag first, then `^(?:pattern)$`, by the RegExp constructor and
 `exec` taken before any page ran, a pattern that does not compile being
-no constraint. A ValidityState is made once an element and read live;
+no constraint, with RegExp's legacy statics held so that the match leaves
+the page's last match where it was. A ValidityState is made once an element and read live;
 `willValidate`, `validity`, `validationMessage`, `checkValidity`,
 `reportValidity` and `setCustomValidity` are on input, select, textarea,
 button, fieldset and output, and a form's `checkValidity` and

@@ -37,6 +37,10 @@ them ranks what to build first.
   lines.
 - `MISSING <kind> <name>`, once per name, with a count: a global reached
   for that is not there (bare `fetch`, `window.fetch`, `self.fetch`), a
+  member of the platform's own objects reached for that is not there
+  (`member Navigator.connection`; the member census below), a name a
+  page's question found missing (`asked-global x`, `asked-member
+  Navigator.x`: patch 0063, below), a
   script yonder refuses to run (`type=module`, a worker, a service worker
   registration), an element whose content is not drawn (canvas, video,
   audio, SVG with Modern Web off, a custom element), a CSS property, at-rule or function the cascade
@@ -60,10 +64,11 @@ them ranks what to build first.
   return undefined, is REFUSED: `'fetch' in window` and `hasOwnProperty`
   would say yes, and pages feature-detect with exactly those. If the hook
   needs the engine, it is patch 0008 in the series, with context, under
-  `tools/test_js_prepare.py`'s rules. Property misses on DOM objects are
+  `tools/test_js_prepare.py`'s rules. Property misses on elements are
   NOT recorded (a page's own `el.flag` misses legitimately); a missing
-  DOM method shows up as FAILED when called, and silent feature
-  detection on an element is the stated gap.
+  element method shows up as FAILED when called, and silent feature
+  detection on an element is the stated gap. Misses on the platform's own
+  objects are the member census's (below).
 - The counters live whether or not the setting is on; the setting decides
   the file.
 - Existing `--script-audit` log lines stay as they are, so the log's
@@ -126,6 +131,218 @@ call `js_hear_global_miss`. The name arrives in a stack buffer, so hearing
 it allocates nothing, and the lookup's answer follows unchanged.
 `tools/test_js_prepare.py` pins both hunks' placement, and an exact-context
 drift check covers the inline one.
+
+**The member census is patch 0052**, `JS_SetMemberMissHandler` and
+`JS_SetMemberMissHeard`, reached through libdom's
+`os64_dom_set_member_miss`, which yonder's script host installs beside the
+global hook. When it is installed, before a page's scripts, libdom marks
+the objects it watches and keeps a table of what each is heard as: every
+constructor on window and its `prototype` (the platform's interfaces and
+the language's own, the only constructors there before a page runs), and
+`navigator`, `screen`, `performance`, `history`, `location` and the
+document, as `Navigator`, `Screen`, `Performance`, `History`, `Location`
+and `Document`, those of them the window has (a classic page's has no
+`screen` and no `performance`). Reading every constructor on window makes
+each of libdom's families (LIBDOM.md § The families), so a window's
+memory measured with diagnostics on includes every family: the saving
+the families make is measured with diagnostics off. A lookup on a watched object itself that
+runs off the end of its chain is heard with the object, at the same two
+ends of a lookup as a global miss and behind the same one test, so with
+diagnostics off the lookup path costs what it did. With the frames'
+switch on, `EventTarget.prototype` is an exotic object, and the engine's
+own field read hands a lookup that reaches it over to it, keeping the
+first object as the receiver; patch 0064 hears that as the receiver's own
+miss when no object between has the name, so a watched prototype under
+`EventTarget` (`HTMLElement.prototype`) is heard with the switch on as
+with it off. **An instance of a platform interface is heard as that
+interface** (patch 0064, `JS_SetMemberInstancesHeard`): libdom marks each
+watched prototype for its instances too, so a 2D context's missing member
+is `MISSING member CanvasRenderingContext2D.x`, named for the instance's
+immediate prototype; for an object that is neither marked nor an
+instance of a marked prototype the engine reads the object's flags, its
+shape's prototype and that prototype's flags to answer no. Four kinds
+of instance are left out, each for a reason of its own: a node or an
+event (a page hangs its own names on them), a style declaration (what it
+lacks is a CSS property, the style engine's gap), an instance of an
+interface with named properties (it answers names from data, so a missing
+name is a missing datum), and the language's own (an array, a promise).
+An object a page made with `Object.create` over a platform prototype is
+heard as an instance, since the engine sees only its immediate prototype;
+a page's subclass's instance, whose immediate prototype is the page's, is
+not. **A module's `import.meta` is heard as `import.meta`**: libjs marks
+each as it makes it (`module_meta`), and libdom knows a marked object it
+has no entry for by its having no prototype (`census_named`), so
+`MISSING member import.meta.env` is a page that read what its module's
+`import.meta` lacks, and an `asked-member` line one that asked; a listing
+of it is `import.meta` in the `listed:` line. A framed
+page's `location` is an object that forwards its lookups to the one behind it,
+where the engine hears nothing for it, so that forward tells the miss
+itself (`location_get`), as a window proxy tells a global's. The line is
+`MISSING member Navigator.connection` for
+an instance or a prototype and `MISSING member Notification::permission`
+for the constructor itself, counted once a name; the line is put together
+on the stack, so a name heard before allocates nothing.
+
+**A window's objects are its own census's** (patch 0064). The engine hands
+a hearing to the window whose realm made the object, whichever window's
+script reached it, so a frame's `parent.navigator.x` is the parent's
+`member Navigator.x`, the top page's `frames[0].x` is the frame's `global
+x`, and a question about or a listing of another window or its objects is
+that window's. yonder installs the census in every window of a page and
+gives every window the page's one record, so each line lands there. A
+hearing needs the census on in three windows: the one reached, the one
+whose script reaches, and the one the act runs in, which is the script's
+own unless a builtin of another window does it (a builtin runs in its own
+window, so a frame's `parent.Object.keys(parent.navigator)` runs in the
+parent). A script that calls a builtin of a third window whose census is
+off is therefore not heard (yonder gives every window of a record the
+census or none, so the corner does not arise there). A read with no script
+running, a host's own, needs the first window and the third; a question
+and a listing are heard only when a script made them. A window of another
+origin is heard for nothing. A window whose document has gone (a removed
+frame, a frame that navigated) is heard for what libdom may still enter, its
+provider gate deciding as it does for the window's own script, and a
+proxy kept from before is the window it shows now.
+
+**A page's questions and listings are patch 0063.** Pages feature-detect
+by asking rather than reading as often as not, so a question that finds a
+name missing is heard too, as a line of a kind of its own: `asked-global`
+beside a read's `global`, `asked-member` beside a read's `member`, in the
+same shape (`Interface.name`, `Interface::name`), through the same filter
+of made-up names, one line a name with its count. `'x' in window` and a read of
+`window.x` together are two lines:
+
+    MISSING global x (1)
+    MISSING asked-global x (1)
+
+A question is its own kind because a record keeps what a lookup's line
+always meant, so a record from before the questions were heard and one
+after say the same thing on the lines they share, and because which names
+a page only asked about, and never read, cannot be told afterwards from
+one line counting both. Each `asked-` line is a `MISSING` line like any
+other, in the verdict and the badge. The engine tells a question to
+handlers of its own (`JS_SetGlobalAskHandler`, `JS_SetMemberAskHandler`),
+which libdom passes on as `os64_dom_set_global_asked` and
+`os64_dom_set_member_asked`; the miss handlers hear reads alone. It hears
+a question where the page asks
+it, at the operator and the builtins, after the answer is in hand and
+without changing it, and never inside its own `JS_HasProperty`, which is
+also how the engine resolves a global variable a page makes. Heard: `in`
+and `Reflect.has` answering no; and an own-property question
+(`hasOwnProperty`, `Object.hasOwn`, `Object.getOwnPropertyDescriptor`,
+`Reflect.getOwnPropertyDescriptor`, `propertyIsEnumerable`) answering no
+for a name nothing on the object's chain has either, since
+`navigator.hasOwnProperty('userAgent')` is no in every browser (the name
+is the prototype's) and is no gap. A question is heard as a read is, by
+the object asked: a window (its proxy, `window`, `frames[0]`, `parent`,
+is that window), a watched object itself, or an instance of a platform
+interface, heard as that interface (the instances above, with the same
+kinds left out). Each is heard by its window's census (the window a proxy
+shows, or the window that made the object), and only for a script of
+that window's origin, which holds for a listing too, so another origin's
+listing of a frame's `location` is heard for nothing; a window's proxy is
+heard only while that window's census is on. A chain with a page's `Proxy` on it is not heard,
+as a read it answers is not, and the census asks such a chain nothing:
+it looks for the Proxy before it asks any object on the chain for a name,
+so none of the page's traps runs. A page's `Proxy` over a watched object
+(`'x' in new Proxy(navigator, {})`) is the page's object and is not heard:
+it reads as a read through it does, and costs no line.
+
+A LISTING is the other way a page learns what an object has, and it names
+no member, so it is not a miss: it is one plain line, a fact,
+
+    listed: Window 3, Navigator 1, Notification:: 1, others 2
+
+each object listed for a page's script, in the order first listed, named
+as a member line names it (`Interface`, or `Interface::` for the
+constructor itself), and how many times. `, others <n>` ends the line only
+when a listing could not be named in it: past 32 objects, or an object's
+name of 64 bytes or more (`YONDER_DIAG_LISTED_MAX`,
+`YONDER_DIAG_LISTED_NAME`). The line is written after the other plain
+lines and grows in place, so a later write of the record holds the larger
+counts. It is neither token, so it is no part of the verdict or the badge.
+Listed: `Object.keys`, `values`, `entries`, `getOwnPropertyNames` and
+`getOwnPropertyDescriptors`, `Reflect.ownKeys`, `for-in` (the object it
+starts at; the prototypes it goes on to are the walk's), a spread
+(`{...navigator}`), `Object.assign(x, navigator)` and `JSON.stringify`,
+since the language's own listing for a page is the page's; a
+serialization the browser makes with the language's JSON for a page's
+call (`Response.json(navigator)`) lists the same way. Not listed:
+`getOwnPropertySymbols` (no names), libdom's own enumerations (making
+the census lists window with `JS_GetOwnPropertyNames`), and a window of
+another origin, whose listing gives only the names any origin may reach.
+A listing of another same-origin window or of its objects is that
+window's, whichever window's script made it with whichever window's
+`Object.keys`.
+
+A question or a listing is heard when a script is on the stack, and that
+has two edges. A script the browser runs in the
+page's window for its own implementation (the streams) counts as the
+page's, as its reads always have. And a builtin called with no script on
+the stack is not heard: that is the browser's own call, and it is also
+how a builtin runs when a page hands it to a promise or a timer as the
+callback itself (`Promise.resolve(navigator).then(Object.keys)`), which
+the engine cannot tell apart, so that page's listing goes unheard.
+`[navigator].map(Object.keys)` has the page's script beneath it and is
+heard. libdom names what it
+hears from the member census's table, so the watched objects are listed
+only while that hook is installed (`os64_dom_set_member_listed`).
+
+What a question or a listing costs: with diagnostics off, one test of the
+pointer the global census already tests at each place one is heard, and
+nothing else. With it on, a question's name is in a stack buffer, as a
+read's is, and its line is put together on the stack, so a name heard
+before allocates nothing; a
+listing allocates nothing for an object listed before, the record's tally
+being a fixed table of its own.
+
+What is counted and what is not:
+
+- Counted: a name read on one of those objects itself or on an instance
+  of a platform interface (above), by `.name`, `['name']`, `typeof`, or an
+  optional call, that none of its chain has, as a `member` line; and a
+  page's question about one of them that found the name missing, in the
+  forms above, as an `asked-member` line. An instance's listing is not
+  heard.
+  The engine's own reads count as a page's do, since the lookup is the
+  same one: `JSON.stringify(navigator)` asks for `toJSON`, and
+  `Array.from` asks for `length`. So a line says a name was asked for and
+  not found, by the page or by the language on its behalf; whether
+  another browser has it is the comparison's to say, since `toJSON` is a
+  member of some interfaces and not of others. That holds for an
+  instance too: `JSON.stringify` of a value holding a `URLSearchParams`
+  or a `DOMException` makes a `toJSON` line for its interface when the
+  interface has none, and no filter takes it out. `then` alone is left out
+  of member lines, read or asked, a window's or a worker's
+  (`yonder_diag_member_counted`, diag.h): the language asks
+  it of every value a promise is resolved with, so each platform object a
+  page's promise carried would be a line nobody asked for.
+- Not counted: the four kinds of instance above (nodes and events, style
+  declarations, named properties, the language's), a page's subclass's
+  instance, and every other object, including one whose chain passes
+  through a watched object further up (`Object.create(navigator)`), a
+  lookup that starts at a watched prototype on another object's behalf (a
+  window proxy's or another exotic object's forward, `super`,
+  `Reflect.get` with another receiver), save one that begins at an exotic
+  prototype for a receiver whose plain chain reaches it without the name,
+  which looks to the engine as the field read's resumed walk does and is
+  heard as it, whatever made it; and a page's own constructors (made
+  after the census began, as is an interface a later change of agent
+  adds); a window of another origin, which a script may not reach (a read
+  or a question is refused, and its listing gives only the names any
+  origin may reach), and anything a script of another origin does to
+  what it may reach (a frame's `location`); and a window or object whose
+  own census is off; a
+  found member, a symbol, an index; a question answered yes, and an own
+  question about a name the object's chain has.
+- A name a page plainly made up for itself is left out: one that does not
+  start with a letter, one holding anything but letters and digits (except
+  an UPPER_CASE constant's underscores, `DOM_DELTA_LINE`), and one longer
+  than 64 characters (`_cache`, `$data`, `my_flag`, `__zone_symbol__x`). A
+  page's camelCase name (`navigator.myApp`) is counted, as a global's is:
+  the census across pages tells it from a platform gap.
+- A vendor-prefixed member (`webkitTemporaryStorage`) is counted, unlike a
+  prefixed CSS name: Chrome still has many of them, and pages ask.
 
 **The cascade's half is in libgarb**: `garb_cascade_skips`, a tally the
 build keeps of each property with no reader, each at-rule it keeps no rule
@@ -214,9 +431,14 @@ so its line names the callers too: up to three, each its function and
 `line:col`, with its file only when that is not the first frame's (named
 as the first frame's file is, a classic script by its address, never the
 engine's private name for it)
-(`InternalError: stack overflow, at deep inline:1:29, called from deep
-1:29, deep 1:29, deep 1:29`). A cycle of the same places is the recursion.
-The parser's `SyntaxError: stack overflow` has no callers to name.
+(`RangeError: stack overflow, at deep inline:1:29, called from deep
+1:29, deep 1:29, deep 1:29`; under the Chrome agent the words are V8's,
+`Maximum call stack size exceeded`). A cycle of the same places is the
+recursion. A script nested deeper than its parser's stack fails with the
+same error. Compiled with no script running (one the page's markup holds
+or names, a module, a timer's string), it has no place and no callers to
+name; compiled by a running script (`eval`, a script it appends), its
+place is that script's call.
 
 **Each failure is said on the console as well** (2026-10-31, Chris's ask),
 the first time a page's record holds it: `yonder: FAILED <what>:
@@ -245,7 +467,7 @@ gets plain lines for its fonts at every write, after `sheets:`:
 
     fonts: 3 faces (0 past the most a page keeps), 2 files: 1 open, 1 failed, 0 coming
     font face 1: Web 400 normal: https://site/w.woff listed (WOFF, 34120 bytes)
-    font face 2: Body 400 italic U+0-7F: format(woff2) not read: b.woff2; https://site/b.ttf failed; https://site/c.ttf coming
+    font face 2: Body 400 italic U+0-7F: format(woff2-unsupported) not read: b.woff2; https://site/b.ttf failed; https://site/c.ttf coming
     font face 3: Cjk 400 normal U+4E00-9FFF: not needed: its range is not in the page's text
     font family Web: the page's faces
     font family Body: the page's faces, none in the list, which begins with DejaVu Serif
@@ -313,6 +535,57 @@ gets plain lines for its fonts at every write, after `sheets:`:
   come back (no worker, a job the pool would not take, a held file
   refused again) owes the write too. The departure write is made before
   the page's fonts are let go, so it names them too.
+
+#### Retained font samples
+
+On a shown document with face rules, `font sample <j>` reports up to
+12 distinct samples from the first 4,096 boxes. Child documents use
+`frame font <n> sample <j>`. A variable placement can look like this.
+
+    font sample 1: Sample -> Google Symbols 24pt (joined ASCII) weight=400 web=400 FILL=1
+
+The first name is the CSS request. The next is the face that supplied
+the first glyph of this run. `weight` is the computed weight and `web`
+is the web selection weight. During motion the latter follows the
+eased segment endpoint. The tag values are applied design coordinates
+in file order, including defaults. If present, `run GSUB` describes
+the first unavailable substitution plan in the run, including an
+optional feature omitted on retry. `absent` means no applicable plan.
+Other reported reasons include unsupported, malformed and limit.
+A run can draw ordinary glyphs without a plan.
+
+#### Frame fonts
+
+The root's `fonts` section describes its own document. Look for
+`frame font <n>` alongside `frame <n> pictures` to check a child, including
+a nested one. The frame number and origin identify the document. The
+snapshot reads retained layout and existing font tables without resolving
+fonts again. It refreshes when the record observes a page with children,
+including just before departure tears down those children. A root
+without children keeps its last snapshot.
+
+- `face <i> source <k>` shows the CSS family, a skipped format or local
+  source, an unresolved address, absence from the table, or the file
+  state. Sources stop at the first pending, held or open file. A file can
+  serve several rules. Its state says nothing about which glyphs won.
+  A range miss is against the frame's retained character census.
+- `sample <j>` pairs the first named family in the style with the face
+  that supplied a retained run's first glyph. A space can use a fallback
+  even when a neighboring run joins correctly. A marker has no face.
+  `(joined ASCII)` marks one placement covering several ASCII bytes.
+  Runs requesting just a generic family are omitted. Family names are
+  limited to 96 bytes on the CSS side and format hints to 32 bytes.
+  The lines omit actual run text, source URLs and detailed fetch errors.
+  They do not change the badge's missing or failed counts.
+- The snapshot visits up to 24 laid-out or styled frames, 64 sources,
+  4,096 boxes and 48 distinct samples overall. Each frame can use up to
+  12 samples and 24 source lines, so a sheet with many subsets cannot
+  spend the entire source budget. The report flags that per-frame source
+  limit and the overall limits. It visits rules matching sampled families,
+  styles and weights first, in reverse cascade order, checking ranges
+  against the document when a font table exists. Other rules follow in
+  cascade order while room remains. For a menu opened after load, leave
+  the page with the menu still present to capture it.
 
 #### The fonts record's state, and when each part is true
 
@@ -385,7 +658,8 @@ was shown, or since its record was last written on asking:
   example: the layouts, how many of them were for the animations alone,
   and how many of those repainted only what they changed (YONDER_PERF.md §
   perf-4), how late frames were, the loop's longest wait, the
-  script tasks by kind, the ticker's bells and its own counts, the
+  script tasks by kind, the loop's passes and how many were rung for work
+  a step left, the ticker's bells and its own counts, the
   deadlines already past when handed to it, by source (YONDER_PERF.md §
   Measure first), and the paint cache's counts: the blocks it found and
   made, what it let go for room, how often a picture was worked out
@@ -447,13 +721,73 @@ was shown, or since its record was last written on asking:
   with no memory to sort its samples says `not written` and marks the
   record short of memory, since its samples go with the reset.
 
+- **Sample coverage.** A runtime can record 4,096 distinct function and
+  caller pairs per span. Repeated observations of a pair reuse its row.
+  The report ranks all recorded pairs by interpreter time. It names the
+  costliest twenty and totals the other recorded pairs' time and samples
+  together. A nonempty profile ends with the number of recorded pairs
+  and the number of unplaced samples. Once the table fills, a sample
+  for a new pair is unplaced. Existing pairs continue accumulating.
+  The headline sample count includes unplaced samples. Their interpreter
+  time stays in the ledger total and is absent from the ranked rows and
+  the remainder.
+
+- **The departure record keeps the final ledger span.** When the root
+  script runtime retires, Yonder captures `script ledger` and
+  `script ledger calls`, plus `script profile` if profiling is enabled.
+  This can happen at the next navigation's parse while the old page is
+  still visible. The file is written after teardown. With no manual
+  reading, these lines cover the runtime from startup through retirement.
+  Otherwise they cover the span since the last successful reading.
+  Numbered readings stay in the record. A final span with no samples
+  can legitimately report `0 samples`.
+
+- With `ledger = profile`, **`frame pacing reading N`** reports intervals
+  between display answers when Yonder asked for another frame as the last
+  one closed. It counts intervals with skipped refreshes, the most skips
+  in one interval, and how many gaps had a late request. A request counts
+  as late when the clock just before the call already reads at least one
+  reported period past the previous blank. This is an estimate of timing.
+  Even an earlier call can miss the compositor's deadline.
+
+  A rolling window keeps the first span of 30 consecutive intervals with
+  the most skips. If such a span contains skips, the line gives its counts,
+  its blank times in milliseconds from the reading's start when available,
+  and the loop's total time in animation steps, painting and waiting
+  between those answers. Other loop work can also occupy that span.
+  The mean time from blank to request includes the delay before Yonder
+  gets the frame event. The compositor can take its requests for a pass
+  before the blank, so a request within one period can still miss it.
+  When a worst span is reported, the first 30 consecutive intervals
+  without skips in the reading accompany it if available.
+
+  Each span also gives the shown page runtime's ledger breakdown between
+  the answers, including any input or timer tasks. The ten most expensive
+  host calls are ranked by their own time, with forced layout counted
+  separately. The snapshots keep up to 64 distinct callees per endpoint.
+  If the ledger exceeds that bound, the span gives totals and flags the
+  omitted breakdown. A missing, open or restarted ledger at a boundary
+  leaves the timing comparison available without the script breakdown.
+
+  A pause in requests breaks the run. A new reading starts fresh, so an
+  interval across a reset can contribute to the paint line's skipped
+  refreshes without entering this line. With no complete chained interval
+  the line is omitted. To catch a brief hitch, take a reading before play
+  and another afterwards.
+
 - With `ledger = profile`, **`canvas drawImage reading N`** groups the
   visible document's calls by the area of the destination paint box in bitmap
   pixels, after transform and clipping, including any retained raster fringe.
   A mask shared across a row still counts the painted width.
   Each group gives calls, summed box pixels and milliseconds for source
   acquisition, outline creation, coverage-mask allocation/clear/rasterization,
-  and pixel sampling/compositing. The remaining time includes bounds, clip
+  and pixel sampling/compositing. Groups that reach foreground painting
+  give call counts by [image route](CANVAS.md#single-texel-image-painting).
+  `texel stored` includes mixed spans that need blending, `texel blended`
+  uses general composition with one sample, `scaled` uses the straight-image
+  bilinear path and `general` uses the full sampler. Calls that stop before
+  painting or use the shadow renderer contribute no route count.
+  The remaining time includes bounds, clip
   preparation, cleanup and source release. Shadow draws use their own path
   and group. Unavailable sources and draws with no coverage box are counted
   separately. Timing starts after argument validation and conversion. The
@@ -487,7 +821,9 @@ minutes, from the moment its record begins:
   uses, kept while the profile runs), which is also what `layout needed`'s
   `forced by a read` half counts, ledger or no ledger.
 - **The steps are the window loop's own** (`yonder_lt_step_t`): waiting,
-  input, the window's layouts, the stream (a slice of the arriving page's
+  input, the window's layouts (a resize's or a zoom's, and the one that
+  lays in the sheets a pass brought: LOAD_EVENTS.md § 3.2), the stream (a
+  slice of the arriving page's
   parse, or one of its scripts), the page waiting for its sheets, scripts
   (the shown page's tasks), bodies and media, motion, upkeep, observers,
   paint, the turn's close. Each is timed by the clock as the loop enters
@@ -676,6 +1012,130 @@ names a `diagnostics` directory, each reading adds five lines:
   The checks' count is libdom's, kept always too: one addition per check.
   libdom counts the timer list only while the sites are on.
 
+### Slow Window tasks (slow_task.h and slow_observer.h)
+
+With a usable diagnostics directory, the paint reading, slow turns and
+load timeline carry extra detail beside their longest task if that task
+lasted at least 100 ms. A long turn made of short tasks can have no such
+detail. The name identifies the dispatch. It can cover several callbacks
+and their promise reactions. Frames run on this Window thread too. A
+message from a dedicated Worker measures delivery here.
+
+**Elapsed time.** The fields after `task us` are in microseconds unless
+otherwise marked. Selection includes setup before the first instrumented
+entry, which can include constructing the runtime. Callback includes
+delivery and execution. Finish covers checkpoints, including promise
+jobs, and the tail after execution. A listener after a checkpoint resumes
+callback time. Close measures native audio graph teardown excluding its
+thread join. Join measures that wait separately. Other covers time with
+no observed phase. These six fields partition elapsed time. Forced
+layouts and the runtime's collector ticks overlap that partition. Runtime
+deltas require the same instrumented runtime at both ends.
+
+**Microtasks.** A task can drain several queues before returning. For
+example, `microtasks 33 discarded 0 estimated us 53000 longest #3 40000`
+means that the Window ran 33 ordinary jobs across its checkpoints and
+discarded none as ineligible. They took about 53 ms together. The third
+job accounted for about 40 ms. The ordinal counts executed jobs starting
+at one. These include promise reactions and can include other engine jobs.
+Grouped setup work and finalization tasks are separate.
+
+The job clock surrounds execution, including any calls into the host.
+A nested drain counts its jobs and leaves their time in the enclosing job.
+Queue selection and checkpoint cleanup lie outside the measured calls.
+Job time overlaps the six phases above. Two counter reads per outer job
+are scaled by the dispatch's elapsed microseconds and counter ticks.
+A backwards or inconsistent clock can leave the times unavailable. A
+runtime created during the task can contribute jobs. Losing or replacing
+an identified runtime makes the measurement unavailable.
+
+**Script profile.** With `ledger = profile`, a slow task with eligible
+samples also reports `profile polls`. These reuse the profiler's existing
+interrupt checks and sampling period. The count `in jobs` is a subset.
+The following three counts partition the samples.
+
+- `bytecode` means the engine was on top of the ledger and the current
+  frame identified a JavaScript function.
+- `C frame` means the engine was on top with a non-bytecode frame. This
+  can include a built-in or an unmarked host call.
+- `other` covers missing frames and samples outside the engine category.
+
+`busiest bytecode pair` counts the most observations of one function
+and its immediate caller in this dispatch. `unplaced` counts bytecode
+samples that could not be grouped, for example when the profile table
+filled. The reading's script profile lists functions over a wider span.
+A long operation can go without a poll. An absent poll summary gives no
+evidence about the mix of work. Sample counts are neither durations nor
+call counts. They can include the first 100 ms, before the separate
+observer below starts sampling.
+
+Without diagnostics, the job path skips the extra clock reads and
+dispatch accounting. The ledger remains independently selectable. Its
+profile table and lookup index use about 1.77 MiB of host memory per
+profiled runtime. A plain ledger needs neither. The runtime allocates
+this storage when profiling is first enabled, reuses it across readings
+and releases it with the ledger. Sampling uses the existing engine polls
+without allocating rows on the heap during a poll.
+
+**Offline worker.** Each running segment ends at suspension or completion.
+The frame count is the requested output length. Worker elapsed time runs
+from its first quantum of the segment to publication of the transition.
+It can include work on other graphs or descheduling. Deliberate pauses
+and the wait for Window delivery fall outside it. It is separate from
+the receiving task.
+
+**Sampling.** One observer requests 50 ms waits while idle and 10 ms
+waits while sampling. Dispatch can be late. After the
+first 100 ms of a task, adjacent observations share their measured gap
+equally, with an odd microsecond assigned to the later one. The prefix,
+tail, missed intervals and gaps over 30 ms stay unsampled. Time outside a
+known marker is unclassified. Fewer than two observations yield no
+duration estimates. Periodic work can line up with the poll interval and
+bias the estimates. A marker describes the enclosing operation even while
+descheduled. Engine includes built-ins and compilation. Generic native
+covers instrumented native calls and can include implicit script reentry.
+GC marks cycle collection. Marker overflow contributes to unclassified
+time. The ledger and its profile setting are independent of this observer.
+
+**Thread CPU.** At startup the observer requires an unambiguous Window
+thread ID. The first eligible poll and the end of a sampled task each
+open that thread's procfs status. Offsets are the midpoints of the open
+calls relative to task start. The final open follows the frozen task end.
+The record gives the open widths and total read cost. Within this interval
+charged time splits into user and system, with syscall and fault time
+included in system when available. The remainder estimates off-CPU time,
+which includes both blocked time and runnable time awaiting dispatch.
+Kernel accounting can lag. Missing, inconsistent or ambiguous readings
+leave the estimate unavailable. Neither the sample weights nor the CPU
+interval should be added to elapsed time.
+
+For a local check, open `/tests/pages/slow-tasks.html` with scripts,
+modern mode, diagnostics and Web Audio enabled. Compare the page's
+completion listener and promise continuation with the two render records.
+The host observer suite also checks generation changes, sparse coverage,
+counter validity and periodic sampling bias.
+
+To check profile coverage, open `/tests/pages/profile-width.html` with
+scripts, modern mode, diagnostics and `ledger = profile`. After PASS,
+close the page. Check the final profile for the late `finalLoop` function,
+more than 640 recorded pairs and zero unplaced samples. The workload
+keeps 640 distinct functions alive. Sample counts vary with timing.
+
+For a repeatable cost comparison, open `/tests/pages/task-cost.html`
+with scripts and modern mode on. Compare the same page across builds
+with both settings absent, with just a diagnostics directory, and with
+that directory plus `ledger = profile`. Check for `PASS`. The page reports
+animation frame gaps, then three rounds of arithmetic, promise chains,
+string and regular expression work, and clock reads. The missed-frame
+count assumes 60 Hz. These are elapsed times and can vary with scheduling.
+A fast run can finish each dispatch below the reporting threshold.
+
+Build the separate guest control with `tools/slow_observer/build_guest.sh`.
+Run `/tests/slowcpu` to compare three busy intervals with three sleeps
+while another thread stays busy. The last pair starts the observer with
+more than one thread present. It should still sample but decline CPU
+accounting. The test prints its verdict and exits.
+
 ### Built differently from the brief, and why
 
 - **The sequence continues across runs.** A per-run sequence restarts at
@@ -722,7 +1182,11 @@ names a `diagnostics` directory, each reading adds five lines:
   module's name, a request's address or a failure's place can be
   kilobytes of percent-encoded script on one line. The page's own
   `address:` line is written whole, since a replay loads the page from it.
-- **The kinds are** `global`, `script` (`module`), `element`,
+- **The kinds are** `global`, `member`, `asked-global` and `asked-member`
+  (a page's question, apart from a read: § As built, patch 0063),
+  `worker-global` and `worker-member` (the same two lines heard in a
+  dedicated worker's realm, folded into its page's record when the worker
+  ends; a member line filtered as the window's is), `script` (`module`), `element`,
   `css-property`, `css-at-rule`, `css-function`, `css-value` and `font`,
   and for pictures `picture-scheme` and `image`.
   `css-value` (Fable's round-one P3, ruled in by Chris) is `<property>:
@@ -736,8 +1200,8 @@ names a `diagnostics` directory, each reading adds five lines:
   `display: contents`, `overflow: clip`, `white-space: break-spaces`) are
   read and laid out today, so they correctly record nothing. A worker shows
   up as `MISSING global Worker`. A service worker registration is a
-  property of `navigator`, so it falls under the stated gap and is
-  `FAILED` when called unguarded.
+  property of `navigator`, so it is `MISSING member
+  Navigator.serviceWorker`, and `FAILED` when called unguarded.
 - **Every global miss is recorded, including a page's own**
   (`if (!window.myApp) window.myApp = {}` gives `MISSING global myApp`).
   At the engine's miss, a platform name and a page's name cannot be told
@@ -844,7 +1308,7 @@ file `<name>.txt`:
 
 **Each name is claimed as the load begins** (`yonder_diag_claim`): the
 record's file is made where nothing is (os64_open's `x`), no
-`<name>.html` and no `<name>.d` may be there already, kept or not, and
+`<name>.html`, no `<name>.d` and no `<name>.net` may be there already, kept or not, and
 with `keep_pages` the folder is then made; a number that fails any of
 these is passed over for the next. So two yonders writing one directory,
 a directory whose `.txt` was deleted and whose kept files were not, or a
@@ -942,7 +1406,7 @@ again at arrival with ` in <n> ms`), `zoom` (per mille), `appearance`
 animations run),
 `scripts` (`on`/`off`) and
 `script seconds`. These, `TLS`, `kept` and `kept lines` have room of their
-own (24 lines, counted apart from the 512 the other plain lines may take:
+own (28 lines, counted apart from the 512 the other plain lines may take:
 `yonder_diag_head_fact`), so
 a page with more plain lines than that never loses one of these; it does
 lose the others, and is unjudged. A replay requires every one of them its
@@ -954,6 +1418,13 @@ yonder writes ends with the line `end`, which both readers require of a
 replay's record and of a kept page's record of version 2 (one that says
 `kept:` or `kept lines:`); a kept page of version 1 may lack it, and its
 `kept: whole`, written last, stands for it.
+
+**The page's referrer policy** is a plain line each writing says again,
+`referrer policy: no-referrer (its response said)`: the policy its requests
+go under as it stands, and who said it (`its response said`, `a meta said`,
+or `nothing said`, which is the default). Read it when a server refuses
+what a page asks for: under `no-referrer` no `Referer` went. No replay
+reads it.
 
 **A script's line carries its evaluation time**: `script <address>: ran in
 1520 us`, or `failed in ...`, the time `os64_js_run` took, compiling
@@ -996,6 +1467,121 @@ way out. Leaving is the ordinary way out, so the page's record is written
 whole. Started over ssh it opens its window on the machine's desktop as any
 yonder does, and the shell has its prompt back when the record is written.
 
+### The network record (NR, 2026-12-12)
+
+**`diagnostics_network = on`** in yonder.conf, beside `diagnostics =` (it
+keeps nothing without it, and says so in the log; off by default), keeps
+each message a page's requests sent and what came back in `<name>.net/`
+beside its record. **The folder holds what went over the wire as it went:
+the Cookie a request carried, every Set-Cookie of an answer, a session's
+keys, whatever was typed into a form.** Nothing of it is written anywhere
+else: not the log, the status line or the record, which says only how
+many messages were kept and where.
+
+**What a message is.** Each request libfetch makes for the page, its
+frames and their scripts: a document's and a frame document's (a form's
+when it carries a body), a `fetch()`, an XHR, a beacon, a module, a classic
+script, a sheet, a picture, a font, and a sound's or a video's bytes. Each hop of
+a redirect is a message, and so is each CORS preflight; a request sent
+again on a fresh connection, because the one it was sent on had closed,
+is the same message, and its file says `twice`. An answer from the HTTP
+cache, a `data:` and a `blob:` address send nothing and make none. The
+tap is libfetch's (`os64_fetch_tap_t`, libfetch's fetch.h): it hears each
+hop's request as libfetch wrote it, every field of the answer as read,
+the decoded body's pieces, and how the hop ended, on the job's thread.
+
+**The files.** `<nnnn>.txt` a message, numbered in the order the requests
+began:
+
+```
+message: 2
+asked by: fetch
+asked: 412 ms after the navigation began
+method: POST
+address: https://a.test/api
+sent: 415 ms, HTTP/1.1
+answered: 470 ms, 55 ms after it was sent
+ended: 471 ms, answered whole
+> POST /api HTTP/1.1
+> Host: a.test
+> Cookie: sid=...
+> Content-Type: application/json
+> body: 12 bytes, shown whole
+>| {"name":"x"}
+< status: 200 OK
+< Set-Cookie: sid=...; HttpOnly
+< Content-Type: application/json
+< body: 11 bytes, shown whole
+<| {"ok":true}
+end
+```
+
+An `after:` line ties a message to its request: `which redirected it
+(redirect <n>)` for a hop after a redirect, `the same request asked
+again` for a second one under one job (a validation, say), `which
+redirected the request it is for` on a preflight of a redirected
+request, and `the preflight in message <n>`. A head over HTTP/2 is its
+fields, pseudo-fields first. A byte that is not text is `\xHH`, a
+backslash `\\`. The answer's body is the decoded one, shown for a
+`fetch()`, an XHR and a frame's document, and for the page's own document
+unless `keep_pages` keeps it in `<name>.html`; any other is counted and
+not shown, with the reason: a script's, a module's and a sheet's are kept
+in `<name>.d` with `keep_pages`, and a picture's, a font's and a sound's
+are not kept. The outcome is one of `answered whole`,
+`redirected; its body was not read`, `a redirect, handed back to its
+asker to follow or refuse` (a job that follows its own redirects, whose
+next hop is the next message), `cancelled`, `ended early: <why>`,
+`failed: <why>`, and, for one still out when the record is written,
+`still under way when the record was written` or `the page left first`.
+
+`index.txt` is `# yonder network record 1`, a line naming the columns,
+then one line a message kept, tab-separated: its number, who asked
+(`preflight ` before it for a preflight), the method, the address, the
+outcome in short (`200`, `302 redirect`, `failed: <why>`), the bytes
+sent and the bytes answered; and a last line, `# kept <n> of <m>; not
+kept: ...`, counting what was not kept and why.
+
+**The caps**, each counted when passed: 16 KiB shown of each body and 32
+KiB of each head, the whole length said; 2,000 messages and 16 MiB a
+folder, the index's 1 MiB room inside it (a message past them is not
+written, and the index's last line counts it); a message's storage is
+made when it begins and never grown, so no memory for it is counted too.
+
+**The record's side.** A record keeping messages carries the head fact
+`network: <n> messages kept in <name>.net, <n> not kept; it holds what
+was sent and answered: cookies, session keys and whatever was typed into
+a form` (in the head facts' room, so plain lines cannot push it out; a
+plain fact to both readers), and each `request` line of a script's
+request ends `, message <n>`, the message whose answer the page got.
+
+**When it is written.** The window writes the folder each time it writes
+the record, and between those, at most once a second, whenever a message
+has ended or one more was not kept since it last wrote (the messages'
+turn, `net_turn`, which a page that goes on asking after it arrived
+needs: an ended message's storage waits for the write, and the index
+counts what was not kept). A message whose file changed since it was
+written is written again, whole, and a message that ended, or one still
+out when the page leaves, is written a last time and its storage freed.
+A message's index row is made with its file, from the same copy, so the
+two agree; one whose write failed keeps the row of its last
+good write. The index is written again whenever a row or a number on
+its last line moved. The messages are
+one NET object (`net_record.c`) shared by the window and the job threads
+under one lock: a tap's call takes it to number a message and publish it
+in the same hold and to copy what it heard into the message's storage,
+the window takes it to copy a message out and writes the file after
+letting it go; nothing but copying runs under it. Nothing is numbered
+once the record's last write begins, so that write finds every message
+there is, and a request still out keeps nothing more. A request's tap
+outlives the request only while one of its messages is kept, so what the
+NET holds is bounded by the caps; the NET is freed by the last of the
+record and the requests to let it go.
+`tools/test_yonder_net_record_host.sh` proves the object under
+ThreadSanitizer and ASan, `test_yonder_fetch_job_host.sh` the taps through
+a job, `test_yonder_scripts_host.sh` a page's, and
+`tools/test_yonder_net_record_mutants.py` breaks each rule. A replay reads
+none of it (REPLAY.md § 1).
+
 ## Batch 1: what the first census taught the instrument
 
 Chris's first P5 census (google.com, danlegt.com, theoldnet.com and its
@@ -1017,9 +1603,11 @@ now worth trusting.
   a `status:` line, and one at 400 or above is `FAILED page: HTTP 429 Too
   Many Requests`; web.archive.org's rate-limit page read clean.
 - **A picture in a format yonder does not decode is `MISSING image
-  <format>`**, named by its first bytes (`yonder_diag_image_format`:
-  `svg`, past an XML prolog, `webp`, `avif`, `ico`, `tiff`, or
-  `unknown`), with its address on a plain line. A picture that failed
+  <format>`**, named by its first bytes (`yonder_diag_image_format`),
+  with its address on a plain line. Bytes of no known format are
+  `unknown`, never malformed; text that opens with a tag, UTF-16 or not,
+  and is no SVG by its type or its first element is `FAILED picture-fetch`,
+  `not a picture`. A picture that failed
   any other way is `FAILED picture-fetch` when its fetch decided it, and
   `FAILED picture` when it was never fetched (Batch 3; § The page kept).
 - **A script is recorded by its whole address.** The engine's source name
@@ -1103,11 +1691,47 @@ each was a page dying on something that browsers have had since the 2000s.
   body is no longer decoded as the picture: an HTML 404 page used to be
   counted as `MISSING image unknown`. A format yonder does not decode
   stays `MISSING image <format>`, with a plain line `picture <address>:
-  svg, which yonder does not decode`. One never handed to a worker is
-  `FAILED picture` too (`no worker to fetch it`, `no memory to ask for
-  it`, `the workers would not take it`), and one past the memory a page's
-  pictures may keep is named on a plain line, since that is a limit kept
-  and not a failure. A body yonder had no memory to hold reads `did not
+  svg, which yonder does not decode`. **Bytes that came and are no picture
+  yonder shows are described after the why**
+  (`yonder_picture_t.seen`): the media type the server gave them, cut at 48
+  bytes, a control byte as `?` (a `blob:` picture's own type; `no type`
+  for a file or a reply without one; left out for a `data:` picture, whose
+  address opens with it), their length, and what the first of them are,
+  whichever format failed:
+
+  ```
+  FAILED picture-fetch: https://b.test/x.png: would not decode (malformed image): type image/png, 5120 bytes, begins as webp (1)
+  FAILED picture-fetch: https://b.test/y.png: not a picture: type text/html, 812 bytes, begins as html (1)
+  picture https://b.test/z.jpg: avif, which yonder does not decode: type image/jpeg, 20480 bytes, begins as avif
+  ```
+
+  The names are `png`, `jpeg`, `gif`, `webp`, `bmp`, `ppm`, `ico`, `cur`,
+  `tiff`, `avif`, `heif`, `jxl`, `svg`, `html`, `markup` (any other text
+  that opens with a tag) and `unknown`; the bytes themselves are never in
+  the record. **A PNG says what is wrong with it**, in a file of its own or
+  inside an ICO: the decoder's word, then what the picture's header says it
+  is, when that was read. One that is shown with rows missing has a plain
+  line of its own, since its page is told that it loaded (PNG_FORMS.md):
+
+  ```
+  FAILED picture-fetch: https://b.test/x.png: would not decode (malformed image: chunk order, 16 x 16, 8-bit RGB): type image/png, 5120 bytes, begins as png (1)
+  picture https://b.test/y.png: shown, not whole (truncated after 7 of 16 rows, 16 x 16, 8-bit RGB interlaced)
+  ```
+
+  Refused: `header`, `crc`, `chunk order` (also a picture with no pixels at
+  all), `palette`, `unknown chunk`, `truncated`, `size`, `memory`,
+  `animation` (an animation's frame that is not the picture's own).
+  Not whole: `truncated` (the file ends), `deflate` (the compressed stream
+  is broken), `zlib truncated` (its chunks end before it does), `crc`,
+  `filter` (a row's first byte is none of the five filters), `too few rows`
+  (the stream ends early). An interlaced picture's rows are counted through
+  every pass. The line goes when another about the same picture (the memory
+  kept) takes its place.
+
+  One never handed to a worker is `FAILED picture` too (`no worker to
+  fetch it`, `no memory to ask for it`, `the workers would not take it`),
+  and one past the memory a page's pictures may keep is named on a plain
+  line, since that is a limit kept and not a failure. A body yonder had no memory to hold reads `did not
   fetch (no-memory)`, never `(ok)`. A picture the page or its sheets name
   that never reaches the table is on the record too, ONCE however often a
   rebuild or a layout meets it (a set of them, `unasked_first`): one in a
@@ -1115,8 +1739,10 @@ each was a page dying on something that browsers have had since the 2000s.
   and an address that was refused is `FAILED picture` as written, with
   the refusal. Met with no picture out, it writes the record then. A
   `data:` picture is decoded, not fetched, and fails as a fetched one does;
-  one longer than 200 bytes is named by its first 64 and its length, so
-  the line keeps its reason.
+  one longer than 96 bytes is named by its opening and its length, the
+  opening from 76 bytes down to 24 as what follows needs the room, so the
+  line is not cut where a long `data:` run is (one with a very long
+  frame's name may still be, in the middle).
   However the pictures settle, if one moved the page the record waits
   until the page is laid out again (`diag_pictures_in` leaves it
   `record_owed`, `pictures_settle` writes it), so it says what that
@@ -1126,3 +1752,53 @@ each was a page dying on something that browsers have had since the 2000s.
   condition, so it is one `FAILED layout` however often the file is
   written (`yonder_diag_failed_seen`). suckless.org's logo is an SVG; that
   is its "1 of 2".
+
+- **A sheet that failed.** A linked, preloaded or imported sheet that will
+  not style its page is `FAILED sheet: <address>: <why>`, the address
+  without its query or fragment (`sheet_failed_note`), and a line the
+  record did not have writes the record again:
+
+  ```
+  FAILED sheet: https://b.test/a.css: HTTP 404 (1)
+  FAILED sheet: https://b.test/b.css: text/html, not CSS (1)
+  FAILED sheet: http://b.test/c.css: refused: mixed content (1)
+  ```
+
+  The why is what the sheet's job came to (`yonder_sheet_t.why`): the
+  status, the type it came as (`no type` for none), a refusal, or the
+  fetch's own reason when nothing answered. One never handed to a worker
+  says that. A failed sheet is asked for again at each rebuild, so the
+  count is the times it failed. A preload has a line when its element is
+  told `error`; one that came and is no CSS is told `load`, and the line
+  is the sheet's that uses it. What became of a request the page itself
+  gave up is no failure and has no line: its preload or link changed or
+  removed before the answer, or the link disabled and enabled, which asks
+  for it again; nor has one cancelled by a rebuild or a departure, whose
+  answer never comes back. A file the page may not read has its
+  `FAILED file` line alone. A frame's sheet is on its page's record, as
+  its pictures are, without the frame's name.
+
+- **A frame's pictures.** The `pictures:` line counts the page's own. Each
+  frame that names a picture, one inside another included, has a line of
+  its own after `frames:`, with the same counts:
+
+  ```
+  frame 2 pictures: 2, 1 shown, 1 could not be read, 0 past the memory kept, 0 still coming, 0 not asked for, in frame 2 of https://b.test
+  FAILED picture-fetch: https://b.test/x.jpg: image fetch failed, in frame 2 of https://b.test (1)
+  ```
+
+  The number is the frame's place among all the frames the page has had,
+  in the order they were made, so it stays one frame's for the page's
+  life; a frame that is gone keeps the line it last had. The origin is its
+  document's, `null` for a sandboxed frame without `allow-same-origin`. A
+  picture of a frame's that fails or is refused is the same `FAILED` or
+  `MISSING` line a page's own is, ended `, in frame <n> of <origin>`, and
+  the badge counts it. A `FAILED` line's address is the picture's, cut as
+  the page's is; the frame's own address is not repeated. A page with more
+  than 24 such frames has lines for the first 24 and `frame pictures: <n>
+  more frames with pictures`. What a frame's pictures cost to decode and
+  keep, and a frame's sheets, are on no record (DEBTS.md). WHAT IT IS FOR:
+  a page whose frame shows no pictures. `still coming` says they were asked
+  for and did not arrive; `shown` with nothing to see says the bytes came
+  and the page's script or layout did not use them; no line at all says
+  the frame's document names none.

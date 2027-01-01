@@ -118,11 +118,14 @@ static void native_retention_cases(void (*require)(bool, const char *), void (*p
         "native retention: range association migrates independently of physical owner");
     os64_html_range_free(moved_range);
 
+    // Made in B, so its bytes are B's ledger; in A's tree when A is pinned,
+    // then moved back into B: A's pin may be reading it.
     os64_html_node_t *text = os64_html_create_text(b, "before", 6, NULL);
-    require(text && !os64_html_insert(b, b->body, text, NULL), "native retention: text fixture");
+    require(text && !os64_html_insert(a, a->body, text, NULL), "native retention: text fixture");
     os64_html_pin_t pin = os64_html_pin(a);
     const char *old_text = text->text;
-    require(pin && !os64_html_set_text(b, text, "after", 5), "native retention: sibling pin retains text");
+    require(pin && !os64_html_insert(b, b->body, text, NULL) && !os64_html_set_text(b, text, "after", 5),
+        "native retention: sibling pin retains text that left its document");
     ar = os64_html_retention_snapshot(a, SIZE_MAX); br = os64_html_retention_snapshot(b, SIZE_MAX);
     require(ar.snapshot_pins == 1 && !br.snapshot_pins && br.retired_block_bytes &&
         (br.unknown & OS64_HTML_RETENTION_UNKNOWN_GROUP_BORROWS) && !os64_memcmp(old_text, "before", 7),

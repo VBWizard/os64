@@ -48,6 +48,9 @@ fi
 # A header js_prepare.py writes beside the sources, which the patched
 # engine includes; a stand-in serves, since only os64's runtime reads it.
 [ -f "$work/os64_js_engine_id.h" ] || cp userland/obj/js/upstream/os64_js_engine_id.h "$work/" 2>/dev/null || true
+# Patch 0065's header, which is the port's: without OS64_JS_STRICT_NATIVE it
+# adds nothing to the engine measured.
+cp userland/libjs/port/strict_native.h "$work/"
 gcc -O2 -fwrapv -D_GNU_SOURCE '-DCONFIG_VERSION="2026-06-04"' -Wno-array-bounds -Wno-format-truncation \
     -o "$out" "$work"/{qjs,repl,quickjs,dtoa,libregexp,libunicode,cutils,quickjs-libc}.c -lm -lpthread -ldl
 echo "js_bench_patches: built $out"

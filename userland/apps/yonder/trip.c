@@ -3,6 +3,7 @@
 #include "trip.h"
 #include "image/image.h"
 #include "media.h"
+#include "net_record.h"
 #include "os64/gui.h"
 #include "os64/mem.h"
 #include "os64/str.h"
@@ -75,11 +76,13 @@ int64_t yonder_trip_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void
     way_leg_t leg = way_leg_as(trip->session, trip->agent, trip->identity);
     leg.metadata = trip->metadata;
     os64_strcopy(leg.referrer, sizeof(leg.referrer), trip->referrer);
+    leg.policy = trip->policy;
     leg.face = trip->frame != NULL ? (way_face_t){&r, frame_confirm, run_cancelled, NULL}
                                    : (way_face_t){&r, run_confirm, run_cancelled, run_progress};
     leg.pictures = OS64_IMAGE_ACCEPT;
     leg.sounds = trip->sounds ? yonder_media_sounds() : NULL;
     leg.frame = trip->frame;
+    leg.tap = yonder_net_tap_calls(trip->tap);
 
     yonder_verdict_t verdict;
     os64_memset(&verdict, 0, sizeof(verdict));
@@ -90,6 +93,7 @@ int64_t yonder_trip_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void
         os64_strcopy(verdict.reason, sizeof(verdict.reason), leg.status);
         verdict.cookies_short = leg.cookies_short;
         verdict.offer = leg.offer;
+        verdict.no_content = leg.no_content;
         if (trip->frame != NULL) {
             verdict.frame = trip->frame->verdict;
             os64_strcopy(verdict.frame_at, sizeof(verdict.frame_at), trip->frame->at);
@@ -143,6 +147,7 @@ void yonder_trip_release(void *job, void *product)
     if (trip != NULL) {
         os64_page_request_free(&trip->request);
         yonder_mail_drop(trip->mail);
+        yonder_net_tap_done(trip->tap);
         os64_free(trip->frame);
         os64_free(trip);
     }

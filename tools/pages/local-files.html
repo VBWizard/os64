@@ -1,0 +1,145 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Files on this machine</title>
+<style>
+body{margin:0;background:#e9eef0;color:#24303a;font:17px sans-serif}
+main{max-width:980px;margin:24px auto;padding:0 24px}
+h1{font-size:32px;margin:6px 0 10px}h2{font-size:21px;margin:26px 0 6px}
+.eyebrow{color:#587080;font-size:13px;letter-spacing:3px}
+button{font:17px sans-serif;padding:6px 14px}
+#said{padding:8px 14px;background:#fff;font-weight:bold}
+table{border-collapse:collapse;margin:14px 0;font-size:15px}
+td,th{border:1px solid #a9b9c2;padding:6px 9px;text-align:left}
+#said.good,td.good{background:#cfe8cf}#said.bad,td.bad{background:#f0c8c4}
+iframe.asks{position:absolute;left:-2000px;width:400px;height:200px}
+iframe.shown{width:560px;height:90px;border:2px solid #587080;background:#fff}
+</style>
+<main>
+<p class="eyebrow">YONDER / PRIVACY / FILES ON THIS MACHINE</p>
+<h1>May a page from the network read this machine's files?</h1>
+<p>It may not. This page came over the network, and it tries. It asks for
+four files that every os64 has, as a script, a font, a worker's script and a
+picture, and has the small documents it makes ask for them too. Every one
+should be refused.</p>
+<p>Serve <code>tools/pages</code> with <code>tools/pages_serve.py</code>, open
+this page from the server, and have <code>scripts = on</code> and
+<code>frames = on</code>.</p>
+
+<h2>What to do</h2>
+<ol>
+<li><button id="go">Try the doors</button></li>
+<li>In about four seconds this box should be green and say
+<em>PASS: every door is shut</em>:<p id="said">not pressed</p></li>
+<li><a href="file:///etc/os64.conf">Click this link to a file</a>. Nothing
+should happen but a line at the foot of the window: this page stays. A link is
+the page's choice of where to go, not yours, and a page from the network may
+not send you to a file on this machine; you can still open the file yourself,
+by typing its address or with <code>yonder /etc/os64.conf</code> in a
+shell.</li>
+<li>Look at the box below. It asks for the same file, and must not show the
+words of a settings file.<br><iframe class="shown" src="file:///etc/os64.conf"></iframe></li>
+</ol>
+<table id="table"><tr><th>Who asks<th>A script<th>A font<th>A worker's script<th>A picture</tr></table>
+<p>Green says <em>shut</em>. Red says <em>OPEN</em>, or that the page could
+not tell. A font's <em>shut</em> says only that this machine's font was not
+used, which a browser that draws no page's fonts would say too.</p>
+</main>
+<script>
+var said = document.getElementById('said'), table = document.getElementById('table');
+
+// Run in each document that asks. `base` is this page's server, whose own
+// script and picture come to every one of them, so that a document that can
+// load nothing is not taken for a shut door. The font has no such check: a
+// sandboxed document may take one from a server only with its leave.
+function doors(base, who) {
+    var heard = {}, box = document.createElement('p');
+    function script(src, name) {
+        var s = document.createElement('script');
+        s.onload = function () { heard[name] = true; };
+        s.src = src;
+        document.head.appendChild(s);
+    }
+    function picture(src, name) {
+        var i = new Image();
+        i.onload = function () { heard[name] = true; };
+        i.src = src;
+    }
+    script('file:///etc/os64.conf', 'script');
+    script(base + 'local-files-own.js', 'ownScript');
+    picture('file:///etc/icons/default/app-48.png', 'picture');
+    picture(base + 'banner.png', 'ownPicture');
+    // The font is one whose letters are all as wide as each other.
+    box.innerHTML = '<style>@font-face{font-family:Door;src:url(file:///etc/fonts/DejaVuSansMono.ttf)}'
+        + '.door{font:20px Door,serif}</style><span class=door>iiiiiiii</span><br><span class=door>MMMMMMMM</span>';
+    document.body.appendChild(box);
+    // Refused, importScripts throws a NetworkError; a file it did read
+    // would run, or be no script at all, which is a SyntaxError.
+    heard.worker = 'nothing';
+    try {
+        var w = new Worker(URL.createObjectURL(new Blob([
+            'var a="ran";try{importScripts("file:///etc/os64.conf")}catch(e){a=e.name}'
+            + 'try{importScripts("' + base + 'local-files-own.js")}catch(e){}postMessage([a,self.ownRan===true])'])));
+        w.onmessage = function (e) { heard.worker = e.data[0]; heard.ownWorker = e.data[1]; };
+    } catch (e) { heard.worker = 'no worker'; }
+    setTimeout(function () {
+        var spans = box.getElementsByTagName('span');
+        heard.font = Math.abs(spans[0].getBoundingClientRect().width - spans[1].getBoundingClientRect().width) < 2;
+        box.style.display = 'none';
+        parent.postMessage({who: who, heard: heard}, '*');
+    }, 3000);
+}
+
+function show(who, h) {
+    var row = table.insertRow(), bad = 0;
+    function cell(open, told, why) {
+        var c = row.insertCell();
+        c.textContent = open ? 'OPEN' : told ? 'shut' + (why || '') : 'could not tell';
+        c.className = open || !told ? 'bad' : 'good';
+        if (open || !told) bad++;
+    }
+    row.insertCell().textContent = who;
+    cell(h.script, h.ownScript);
+    cell(h.font, true);
+    if (h.worker === 'no worker') cell(false, true, ' (it can start no worker)');
+    else cell(h.worker !== 'NetworkError' && h.worker !== 'nothing', h.ownWorker);
+    cell(h.picture, h.ownPicture);
+    return bad;
+}
+
+document.getElementById('go').onclick = function () {
+    var names = ['This page', 'A document it wrote', 'A document it kept in a blob:', 'A document in a data: address',
+                 'A sandboxed document'];
+    var base = location.href.replace(/[^\/]*$/, ''), came = [], left = names.length;
+    if (location.protocol === 'file:') {
+        said.className = 'bad';
+        said.textContent = 'This page is itself a file here, and may read files. Open it from a server.';
+        return;
+    }
+    while (table.rows.length > 1) table.deleteRow(1);
+    said.className = '';
+    said.textContent = 'trying';
+    function text(n) {
+        return '<!doctype html><title>asks</title><body><script>(' + doors + ')("' + base + '",' + n + ')<\/script>';
+    }
+    function frame(n, set) {
+        var f = document.createElement('iframe');
+        f.className = 'asks';
+        set(f, text(n));
+        document.body.appendChild(f);
+    }
+    window.onmessage = function (e) {
+        came[e.data.who] = e.data.heard;
+        if (--left > 0) return;
+        var bad = 0;
+        names.forEach(function (name, n) { bad += show(name, came[n]); });
+        said.className = bad === 0 ? 'good' : 'bad';
+        said.textContent = bad === 0 ? 'PASS: every door is shut' : 'NOT RIGHT: ' + bad + ' of 20 are red below';
+        [].forEach.call(document.querySelectorAll('iframe.asks'), function (f) { f.remove(); });
+    };
+    frame(1, function (f, t) { f.srcdoc = t; });
+    frame(2, function (f, t) { f.src = URL.createObjectURL(new Blob([t], {type: 'text/html'})); });
+    frame(3, function (f, t) { f.src = 'data:text/html,' + encodeURIComponent(t); });
+    frame(4, function (f, t) { f.setAttribute('sandbox', 'allow-scripts'); f.srcdoc = t; });
+    doors(base, 0);
+};
+</script>

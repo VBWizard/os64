@@ -368,8 +368,8 @@ Document to 42.1% C / 90.5% scan. Each line names the state the member reads.
 - `visibilityState`, `hidden` and `onvisibilitychange`: 378, 233 and 7
   pages. They read `visible` and false.
   - A desktop minimize as `hidden`, and its event, is a later host hook.
-- `referrer`: 316 pages. It is the trip's referrer (`trip.c`, libway's
-  `way_referrer`), handed in through the options.
+- `referrer`: 316 pages. It is what the trip named (`trip.c`, libway's
+  `way_head_t.referrer`), handed in through the options.
 - `activeElement` and `hasFocus()`: 298 and 78 pages. They read yonder's
   `g.focus_node` through a host hook; the body when nothing has focus.
 - `currentScript`: 271 pages. It is the script element yonder is running,
@@ -510,9 +510,20 @@ fetched.
 Document to 64.6% C / 94.0% scan.
 
 - `document.all` (37.5%, 146 pages): an HTMLAllCollection with the engine's
-  `[IsHTMLDDA]` slot (`JS_SetIsHTMLDDA` is in the pinned QuickJS). Absent, it
-  already reads falsy as the real one does, so this serves only code that
-  indexes it.
+  `[IsHTMLDDA]` slot (`JS_SetIsHTMLDDA` is in the pinned QuickJS). **Built
+  2026-12-22, ahead of the rest of P3c, in both profiles** (`libdom/all.c`;
+  the `HTMLAllCollection` interface object with the switch, as every
+  interface object is). Absent, it read falsy as the real one does, but
+  `undefined === document.all` was true, and template libraries test a value
+  with `v || v === document.all`: every missing value was taken for the
+  collection and came back as the library's placeholder, which hid a search
+  page's results. It is a live collection on the collections' machinery, made
+  at the first read and kept on the document; its behaviours are Chrome
+  159's where the standard leaves a choice, but for a shared name's lookup,
+  which answers a new collection each time as the standard says (DEBTS).
+  Proof: the DOM host's `all` part, WPT's `htmlallcollection.html`,
+  `tools/pages/document-all.html`, and a frame's read from its parent in the
+  yonder scripts host (`document_all_frame_cases`).
 - Named access on Window (Chrome's `WindowProxyNamedGetter` is 19.0%),
   through the global-miss hook's engine patch.
 - Named access on Document, through storage.c's legacy-platform-object
@@ -678,7 +689,9 @@ The lean for each is stated. All of them are Chris's.
 3. **`window.open` to a new window.** The lean is that P3a answers `null`
    (a blocked popup) for any target but the page's own. A real new window
    needs a WindowProxy for a second browsing context, which is the iframe
-   design's territory (Tier 1).
+   design's territory (Tier 1). WINDOW_OPEN.md answers it: a second
+   yonder joined by a pipe, once the person says Yes (`popups = ask`, the
+   default), or at once under `popups = allow` on a page they have used.
 4. **Fullscreen's honest refusal before real fullscreen.** The lean is no:
    absence and refusal read the same to most pages. Without a reason to
    prefer the refusal, it waits for the real thing.
@@ -859,7 +872,7 @@ Event handler IDL attributes (`on<type>`), grouped where they share a status and
 | `onerror` 160 M15 | absent | b P2a | ErrorEvent at window for an uncaught exception: the script host already knows (the FAILED script line) |
 | `onrejectionhandled`, `onunhandledrejection` 110 M14 | absent | b P2a | PromiseRejectionEvent from the engine's rejection tracker (JS_SetHostPromiseRejectionTracker) |
 | `onmessage` 15, `onmessageerror` | absent | b P2b | same-window postMessage: a MessageEvent task to window carrying a structured clone; cross-window is (d) |
-| `onbeforeunload` 8 C59.11, `onpagehide` 39 C71.39, `onpageshow` 40 C69.15, `onunload` C2.60 | absent | b P3a | page-lifecycle events at yonder's arrival and departure (page_departs), PageTransitionEvent and BeforeUnloadEvent |
+| `onbeforeunload` 8 C59.11, `onpagehide` 39 C71.39, `onpageshow` 40 C69.15, `onunload` C2.60 | all four; every event but `beforeunload` is raised for a top document | b P3a | LEAVING.md: page-lifecycle events at yonder's arrival and departure (page_departs), PageTransitionEvent; BeforeUnloadEvent is its LV.3 |
 | `onstorage` | absent | b P3a | the storage event: another yonder window committing the same origin (slice 1a deferred it) |
 | `onauxclick`, `oncontextmenu`, `ondblclick`, `onmouseenter`, `onmouseleave`, `onscrollend` C27.02 W, `onwheel` 7 | absent | b P5 | events yonder's input path does not fire today (dblclick, contextmenu, auxclick, wheel, mouseenter/leave, scrollend), each with its handler |
 | `onformdata`, `oninvalid`, `onselect` | absent | b P5 | form events: constraint validation, FormData (slice 2), text selection in a control |
@@ -872,7 +885,7 @@ Event handler IDL attributes (`on<type>`), grouped where they share a status and
 | `oncontextlost`, `oncontextrestored` | absent | d | canvas: no slice plans it |
 | `oncopy`, `oncut`, `onpaste` | absent | d | clipboard events |
 | `ondrag`, `ondragend`, `ondragenter`, `ondragleave`, `ondragover`, `ondragstart`, `ondrop` | absent | d | drag and drop: the handlers are what pages detect DnD by |
-| `ongotpointercapture` 7, `onlostpointercapture` 7, `onpointercancel` 7, `onpointerdown` 1, `onpointerenter` 7, `onpointerleave` 1, `onpointermove` 7, `onpointerout` 7, `onpointerover` 7, `onpointerrawupdate`, `onpointerup` 8 | PE1 except rawupdate | PE1 | Mouse-backed pointer dispatch and capture are connected with the handlers; `onpointerrawupdate` remains absent (POINTER_EVENTS.md) |
+| `ongotpointercapture` 7, `onlostpointercapture` 7, `onpointercancel` 7, `onpointerdown` 1, `onpointerenter` 7, `onpointerleave` 1, `onpointermove` 7, `onpointerout` 7, `onpointerover` 7, `onpointerrawupdate`, `onpointerup` 8 | PE1; rawupdate CLICK-2 | PE1 | Mouse-backed pointer dispatch and capture are connected with the handlers; `onpointerrawupdate` and its event in a secure context since CLICK-2 (libdom `pointer.c`) |
 | `onpagereveal`, `onpageswap` | absent | d | view transitions |
 | `onselectionchange`, `onselectstart` | absent | d | Selection and Range: no slice plans them |
 | `onappinstalled` 1, `onbeforeinstallprompt` 1 C14.08 W, `onbeforexrselect` 6 | absent | e | Chromium-only or near-zero usage, meaningless for one user on one machine |
@@ -890,7 +903,7 @@ Columns as in Appendix A, without MISSING (the census hears only lookups on `win
 | `cookie` | attr | html | classic | 78.40 | 497 |  | counter `CookieGet` |
 | `prerendering` | ro attr | prerendering-revamped | absent | 61.41 | 105 | a P1-Da | false: yonder never prerenders |
 | `scripts` | ro attr | html | absent | 40.68 | 127 | a P1-Db | live HTMLCollections over the tree, the machinery images and forms already use; applets is always empty |
-| `all` | ro attr | html | absent | 37.48 | 146 | b P3c | HTMLAllCollection with the engine's [IsHTMLDDA] slot (JS_SetIsHTMLDDA is in the pinned QuickJS); absent already reads falsy, as the real one does; counter `DocumentAll` |
+| `all` | ro attr | html | classic | 37.48 | 146 | b P3c | HTMLAllCollection with the engine's [IsHTMLDDA] slot (JS_SetIsHTMLDDA is in the pinned QuickJS); built 2026-12-22 in both profiles (§ P3c); counter `DocumentAll` |
 | `fonts` | ro attr | css-font-loading | absent | 31.48 | 52 | b P6b | FontFaceSet and FontFace over yonder's webfont jobs (fonts.ready is the common use); counter `DocumentFonts` |
 | `adoptedStyleSheets` | attr | cssom | absent | 13.25 | 12 | d | CSSOM style sheets (CSSStyleSheet, CSSRule, constructable sheets) over libgarb's sheets; counter `AdoptedStyleSheets` |
 | `elementFromPoint` | method | cssom-view | absent | 11.82 | 66 | b P4b | a hit-test hook into yonder's layout (the click path's); CaretPosition needs a text offset |
@@ -944,7 +957,7 @@ Columns as in Appendix A, without MISSING (the census hears only lookups on `win
 | `removeEventListener` | method | dom | classic |  | 416 |  |  |
 | `readyState` | ro attr | html | absent |  | 378 | a P1-Da | loading/interactive/complete, moved by the host's own DOMContentLoaded and load dispatches; readystatechange fired just before each |
 | `visibilityState` | ro attr | html | absent |  | 378 | a P1-Da | 'visible'/false; visibilitychange when the desktop minimizes the window is (b) and can wait |
-| `referrer` | ro attr | html | absent |  | 316 | a P1-Da | the trip's referrer (trip.c's leg.referrer, way_referrer), handed in options |
+| `referrer` | ro attr | html | absent |  | 316 | a P1-Da | what the trip named (trip.c, way_head_t.referrer), handed in options |
 | `getElementsByClassName` | method | dom | classic |  | 301 |  |  |
 | `activeElement` | ro attr | html | absent |  | 298 | a P1-Da | yonder's g.focus_node through a host hook (body when none); hasFocus whether the page is the one on screen (yonder does not follow its window's own focus: DEBTS.md) |
 | `createEvent` | method | dom | classic |  | 295 |  |  |
@@ -1035,7 +1048,7 @@ Event handler IDL attributes (`on<type>`), grouped where they share a status and
 | `oncopy`, `oncut`, `onpaste` | absent | d | clipboard events |
 | `ondrag`, `ondragend`, `ondragenter`, `ondragleave`, `ondragover`, `ondragstart`, `ondrop` | absent | d | drag and drop: the handlers are what pages detect DnD by |
 | `onfullscreenchange`, `onfullscreenerror` | absent | d | Fullscreen (an honest refusal, fullscreenEnabled false, is possible earlier) |
-| `ongotpointercapture`, `onlostpointercapture`, `onpointercancel`, `onpointerdown`, `onpointerenter`, `onpointerleave`, `onpointermove`, `onpointerout`, `onpointerover`, `onpointerrawupdate`, `onpointerup` | PE1 except rawupdate | PE1 | Mouse-backed pointer dispatch and capture are connected with the handlers; `onpointerrawupdate` remains absent (POINTER_EVENTS.md) |
+| `ongotpointercapture`, `onlostpointercapture`, `onpointercancel`, `onpointerdown`, `onpointerenter`, `onpointerleave`, `onpointermove`, `onpointerout`, `onpointerover`, `onpointerrawupdate`, `onpointerup` | PE1; rawupdate CLICK-2 | PE1 | Mouse-backed pointer dispatch and capture are connected with the handlers; `onpointerrawupdate` and its event in a secure context since CLICK-2 (libdom `pointer.c`) |
 | `onpointerlockchange`, `onpointerlockerror` | absent | d | pointer lock (kernel mouse capture) |
 | `onselectionchange`, `onselectstart` | absent | d | Selection and Range |
 | `onbeforexrselect` | absent | e | WebXR |

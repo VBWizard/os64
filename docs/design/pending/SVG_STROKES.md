@@ -45,8 +45,12 @@ use the native ellipse/arc lowering with the current device error allowance.
 Squares are aligned with the user axes before transformation. For explicit
 zero-length dashes this follows Chromium's behavior, including on a diagonal
 path, rather than claiming a tangent-oriented square interpretation.
-Nonzero curves that collapse below the backend's working grid can still
-return `SVG_UNSUPPORTED` for non-butt caps.
+
+A nonzero dash too short for the backend's working grid is a dot as well when
+the pattern has a `pathLength` (`svg_stroke_dots`), its square turned along
+the path as in Chrome and Firefox: a ring filled by lengthening its dash
+passes through such dashes. Without one, a nonzero piece that collapses below
+the grid can still return `SVG_UNSUPPORTED` for non-butt caps.
 
 ## One paint operation for overlapping pieces
 
@@ -73,18 +77,104 @@ initial/unset, custom properties and stylesheet/attribute precedence.
 Dash lengths are resolved at the geometry consumer, not at an ancestor.
 A script mutation rebuilds the scene through the existing repaint path.
 
-Relative/calc dash values remain outside the adapter's profile. A nonempty
-`pathLength` attribute with an active nonzero dash pattern is explicitly
-refused: author-calibrated lengths need a separate metric contract. Solid or
-all-zero patterns do not need that calibration. Non-scaling stroke, markers,
-additional join modes, animation and the other static SVG feature debts are
-unchanged. See [DEBTS.md](../../../DEBTS.md).
+A dash under `pathLength` is drawn at the scale `isPointInStroke` answers
+for (§ A script's questions, **Dashes**): the adapter passes the number with
+the pattern (`svg_dash_t.path_length`) and libsvg scales it by the path's
+length before any transform. `tools/svg_captures/svg_dash_draw.html` is the
+reference, each of its cases drawn and asked about pixel by pixel in
+`tools/test_yonder_svg_dash_draw.inc`. The attribute counts on the element
+that has it, reached through a `use` too, and not on a `use`, a group or
+text. Where browsers differ we follow Chrome: a value that is no number is 0,
+so the stroke is solid, and `10,` is 10, where Firefox ignores both and draws
+the dashes as written.
+One attribute can ask for any number of dashes. Past what a geometry holds
+(`OS64_GEOMETRY_COMMAND_MAX`: about 2,000 straight dashes, or 800 square dots),
+or past the engine's work for one paint, which round caps, curves and an svg
+of many paints reach sooner, that element's stroke is not drawn, its fill and
+the rest of the svg drawn as ever; browsers draw a shade there, and nothing
+once a dash is a small enough part of a pixel. A pattern that dense without a
+`pathLength` refuses the svg. `isPointInStroke` answers false past the same
+geometry limit; its work limits are its own (DEBTS.md), so between the two a
+dense stroke can be drawn and answer false, or the reverse.
+
+A dash is 0 when a browser's float holds it as 0, once it is scaled, and a
+pattern of such dashes is a solid stroke. A dash or a gap too small to move the
+place along the path is one of no length: a dot under round and square caps,
+and no gap.
+
+A stroke is left out for a limit and never for memory. An allocator refuses with
+the command limit's own status (`OS64_GEOMETRY_LIMIT`), so each place that turns
+a result into something drawn asks what was refused, not for the status. Where a
+row says "passes up", the picture fails, and no pixel of it is used.
+
+| Place | What it draws instead | Taken | Passes up |
+|---|---|---|---|
+| `svg_stroke_geometry`, a list full (`Cut.full` for the cutter's own, `svg_geometry_t.full` for the centreline and the caps, each set from the count before any memory is asked for) | no stroke, under a `pathLength` only | the command limit | memory with either status, work, cancellation, a number that is not finite; any limit without a `pathLength` |
+| `svg_stroke_geometry`, centreline and caps too many together | no stroke, under a `pathLength` only | the command limit, both lists built | nothing is refused there |
+| `svg_stroke_dots` | a dot for a dash shorter than the engine's grid | nothing: the dash's size decides, no result does | everything `cap` is refused |
+| `stroke_outline` in `paint.c` | no stroke, under a `pathLength` only | the engine's `OS64_GEOMETRY_LIMIT`: its work, its points or its size, which it does not tell apart | the allocator's (`Render.refused`), libsvg's own work, cancellation, any other status |
+| `stroke_outline` in `measure.c` | nothing | nothing | everything, the command limit too |
+| yonder's `isPointInStroke` | the answer false | `SVG_LIMIT`, the 16 MiB its geometry is kept in included ([DEBTS.md](../../../DEBTS.md)) | no memory |
+
+`calibrated_refusals` in `tools/test_svg_paint.c` has a case for each way of the
+first four rows and `stroke_refusals` in `tools/test_svg_measure.inc` for the
+fifth, every allocation refused in turn.
+
+Relative/calc dash values remain outside the adapter's profile. Non-scaling stroke,
+markers, additional join modes, animation and the other static SVG feature
+debts are unchanged in the drawing. See [DEBTS.md](../../../DEBTS.md).
 
 The semantics are grounded in SVG2's
 [stroke dashing and shape algorithms](https://www.w3.org/TR/SVG2/painting.html#StrokeDashing)
 and [pathLength definition](https://www.w3.org/TR/SVG2/paths.html#PathLengthAttribute).
-The square-dot browser choice above and the calibration refusal are explicit
-profile boundaries.
+The square-dot browser choice above is an explicit profile boundary.
+
+## A script's questions: length, a point along, the stroke's area
+
+`getTotalLength`, `getPointAtLength`, `isPointInStroke` and `pathLength`
+(SVG 2's `SVGGeometryElement`, 2026-12-27) answer as Chrome 159 does; the
+captures in `tools/svg_captures` are the reference, and
+`tools/test_yonder_svg_outline.inc` runs their pages in yonder and names each
+row that differs.
+
+- **A length** is measured on the path's own commands or on a shape's
+  equivalent path (`svg_measure_create`, whose head comment has the rules a
+  curve is measured by: a circle's and an ellipse's are Chrome's coarse
+  ones, so a radius of 10 measures 62.427). A path answers from its `d`
+  wherever it is, a detached one too, with no layout; a shape needs its
+  style, so a detached one throws. `getPointAtLength` clamps to the path:
+  at or below 0 the first move, past the end the last point drawn.
+- **The stroke's area** is the painter's own outline read back out:
+  the backend table's optional `outline_commands` tail gives the commands of
+  a stroked outline, and the point is tested against them by the nonzero
+  rule, an edge counted in (`svg_stroke_outline`, `svg_geometry_contains`).
+  The path is first scaled by a power of two into the backend's working
+  range, so the answer does not depend on zoom. It is the stroke the style
+  describes, whether or not `stroke` paints it.
+- **Dashes** are scaled by the path's length over `pathLength`, percentages
+  and offset included. A negative `pathLength` leaves the pattern as it is
+  written, and one that is zero, empty or unreadable makes the stroke solid.
+  That length is the one the cutter lays dashes along
+  (`draw2d_stroke_length`), not `getTotalLength`'s, which is short on a
+  circle; every dash is a part in 2^20 longer besides, so that a pattern
+  filling the path a whole number of times leaves no sliver of one more
+  dash, with its caps, past the end.
+- **A dash or subpath too short** for the backend's grid is a dot under a
+  round or square cap (`svg_stroke_dots`), the square turned along the path.
+- **`non-scaling-stroke`** outlines the path as mapped to its outermost
+  svg's viewport and tests the mapped point. The map leaves out the
+  transform of a container that is not drawn (`local_ctm`'s `stroke`).
+
+The path, its measures and its stroke's outline are kept for the last
+element asked about, and compared by value at the next question
+(`KeptGeometry`), so a loop over one path parses it once. A page that asks
+two elements in turn builds each read again. On the development machine
+(`tools/test_svg_core.py --bench`) an outline is made in 0.3 to 65
+microseconds, but a curve cut into dashes takes about 4.2 milliseconds, so
+two dashed curves asked in turn cost that at every read; a path of 1,000
+cubics is measured in 1.5 milliseconds. The bench polls nothing: in yonder
+one unit of work in 256 asks the page's budget, which reads the clock
+(`KEPT_POLL`).
 
 ## Validation
 

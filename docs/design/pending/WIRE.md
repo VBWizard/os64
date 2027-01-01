@@ -42,7 +42,7 @@ every request from that browser carries. The headers come in two kinds:
 - **Per request, the request's own.** Fetch Metadata (the standard of that
   name) is computed from facts libway already holds: `Sec-Fetch-Site`
   from the request's origin against the current URL's (`same-origin`,
-  `same-site` by `way_origin_same_site`, `cross-site`, `none` for a
+  `same-site` by `way_origin_same_site` (the public-suffix list), `cross-site`, `none` for a
   typed address), `Sec-Fetch-Mode` from the request's mode (`navigate`
   for a document, else `cors`, `no-cors`, `same-origin`),
   `Sec-Fetch-Dest` from the destination the caller names (`document`,
@@ -107,17 +107,19 @@ capture or a standard disagreed with § 1 above, the build follows them:
 - **A preflight carries no client hints**
   (capture-07-chrome-win-options-fetch-cross-preflight); it does carry
   `Accept-Language`, and its Fetch Metadata is cors/empty with the
-  request's site.
+  request's site. A worker's script and the requests a worker makes carry
+  no client hints either (WORKERS.md § Fetch).
 - **`Sec-Fetch-User` stays on every hop of a person's navigation.** HTML's
   "create navigation params by fetching" sets the request's
   user-activation once, from the source's transient activation, and its
   redirects are the same request; Fetch Metadata § 2.4 reads only that
   flag. So a script's `click()`, `submit()` or `location=` run inside a
-  person's gesture carries `?1` in HTML and the browsers; yonder tracks
-  no transient activation, and every navigation a page's script asks for
-  (a refresh, `location`, `location.reload()`, `history.go()`, `click()`,
-  `submit()`) is nobody's, on every hop: it under-claims (DIVERGENCES;
-  transient activation is booked in BROWSER_DEBTS).
+  person's gesture carries `?1` in HTML and the browsers; in yonder a
+  navigation a page's script asks for in its own window (a refresh,
+  `location`, `location.reload()`, `history.go()`, `click()`, `submit()`)
+  is nobody's, on every hop: it under-claims (DIVERGENCES; booked in
+  BROWSER_DEBTS). One asked of another window carries the activation there
+  (WINDOW_OPEN.md § WO.5, as built).
 - **The browser's Reload and Back replay the entry's own asking.** Both
   browsers' Reload of the clicked link sends its `same-origin` and `?1`
   again (capture-26-chrome-win-get-clicked,
@@ -130,20 +132,41 @@ capture or a standard disagreed with § 1 above, the build follows them:
   (capture-26), and its preset does; Firefox adds nothing. Both send the
   entry's Referer again on Reload, which yonder does not yet
   (BROWSER_DEBTS).
-- **A site nobody can name says nothing.** Without the public-suffix list
-  two hosts that share their last two labels (a site's sibling
-  subdomains, or two sites under one public suffix) may be one site or
-  two, and calling a site's own CDN `cross-site` is what a
-  resource-isolation policy refuses. `way_origin_site` says only what is
-  certain (`same-origin`; `same-site` for one host on two ports;
-  `cross-site` for another scheme, an IP literal, or hosts whose last two
-  labels differ; the round's first ruling had another scheme on one host
-  as same-site, and was corrected, because HTML's "same site" is
-  schemeful and Fetch Metadata uses it) and a request whose site it
-  cannot know sends none of the four `Sec-Fetch-` lines, as a browser from
-  before Fetch Metadata would. In the kept corpus that is 11-21% of a pull's https scripts and
-  sheets (271 of 2420, 470 of 3375, 490 of 2326). The omission ends when
-  the public-suffix list lands (DEBTS).
+- **A form's POST has its own lines in the navigation's order.** Chrome 159
+  puts `Content-Length` and `Cache-Control: max-age=0` after `Connection`,
+  `Content-Type` after `Upgrade-Insecure-Requests` and `Origin` after
+  `User-Agent`; Firefox 161 puts `Content-Type`, `Content-Length` and
+  `Origin` after `Accept-Encoding` (the kit's `frames-f3/named/origin_c1`,
+  `origin_f1`). Chrome's `Cache-Control` goes on every hop of a navigation
+  that began as a POST, the GET a redirect made of it too; a form sent by
+  GET carries none, and Firefox sends none. A POST that Chrome's own
+  process starts, and not a page's, has its `Content-Type` after `Origin`:
+  a form that starts a window with no opener (`_blank`, `rel=noopener`,
+  `rel=noreferrer`), and its Reload of any form's answer; one that starts a
+  window with an opener, or goes to a window already open, has a page's
+  order (`WAY_ORDER_BROWSER`; the kit's `named/chrome_swap`, 20 of 20 loads
+  a row over HTTP/1.1 and HTTP/2, `chrome_swap_more`, `chrome_swap_twice`).
+  Two orders are left alone: after any redirect Chrome puts its client
+  hints after the `Sec-Fetch-` lines, and on a 307's hop Firefox its
+  `Referer` before `Origin`, where yonder keeps its first hop's order. What
+  `Origin` says is ORIGIN.md § 11's.
+- **The site is the public-suffix list's.** `way_origin_site` answers
+  `same-origin`, `same-site` (the same scheme and registrable domain,
+  PUBLIC_SUFFIX.md; HTML's "same site" is schemeful, and Fetch Metadata
+  uses it) or `cross-site`, so a site's own subdomain is `same-site`, as
+  Chrome for Testing 159 and Firefox 161 send it (captured for PS.2,
+  2026-12-12: a fetch, an XMLHttpRequest, a preflight and its PUT, a
+  picture). They part on one row, a redirect from one sibling to a
+  second, which Chrome calls `same-site` and Firefox `cross-site`; yonder
+  says `same-site`, as Chrome and Fetch Metadata's walk over the URL list
+  do. `tools/test_way_origin_host.c`'s `captures` holds each row, with the
+  `Origin` beside it. Every request to a trustworthy URL carries the
+  `Sec-Fetch-` lines. Until
+  PS.2 (2026-12-12) two hosts sharing their last two labels could not be
+  judged without the list, and such a request sent none of the four: in
+  the kept corpus 11-21% of a pull's https scripts and sheets (271 of
+  2420, 470 of 3375, 490 of 2326). They now take the same places in the
+  header order as any request's.
 - **Fetch Metadata and the client hints go only to a potentially
   trustworthy URL** (Fetch Metadata § 3 step 1; the hints are a
   secure-context feature). A plain-http hop carries
@@ -180,14 +203,14 @@ capture or a standard disagreed with § 1 above, the build follows them:
   are not: a typed `http://` address that redirects to `https://` must
   send nothing of Fetch Metadata on the first hop and all of it on the
   second, and `Sec-Fetch-Site` grows with every URL a redirect adds.
-  `headers_for` accepts eleven names (Accept-Language, the three
+  `headers_for` accepts twelve names (Accept-Language, the three
   `sec-ch-ua` lines, the four `Sec-Fetch-` lines,
-  `Upgrade-Insecure-Requests`, `Priority`, a Reload's `Cache-Control`)
-  beside Cookie and Referer, each once; none is a credential.
-  `OS64_FETCH_HOP_FIELDS_MAX` holds 512 bytes for them beside the Cookie
-  line and the Referer (`WAY_IDENTITY_MAX`; Chrome's longest block, its
-  Reload of a clicked link, is about 320 bytes); `OS64_FETCH_EXTRA_MAX` is
-  not involved.
+  `Upgrade-Insecure-Requests`, `Priority`, `Cache-Control`, a POST's
+  `Origin`) beside Cookie and Referer, each once; none is a credential.
+  `OS64_FETCH_HOP_FIELDS_MAX` holds 512 bytes for who is asking
+  (`WAY_IDENTITY_MAX`; Chrome's longest block, its Reload of a clicked
+  link, is about 320 bytes) and 320 for the `Origin`, beside the Cookie
+  line and the Referer; `OS64_FETCH_EXTRA_MAX` is not involved.
 - **Header order is libfetch's, not each browser's**, booked in
   BROWSER_DEBTS beside § 2, whose change to the `Connection` line touches
   the same request writer. (Paid by W2: each preset's order per kind of

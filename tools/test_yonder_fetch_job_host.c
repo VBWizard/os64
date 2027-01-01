@@ -19,6 +19,7 @@
 
 #include "fetch_job.h"
 #include "fetch_pipe.h"
+#include "net_record.h"
 #include "os64/date.h"
 #include "os64/mem.h"
 #include "os64/str.h"
@@ -161,15 +162,25 @@ typedef struct {
     const way_identity_t *identity;     // the agent's preset lines, NULL for none
     way_cache_mode_t cache_mode;        // how the request uses http_cache
     bool module;                        // a module script's fetch
+    bool script;                        // any module's: the request is for a script
+    bool classic;                       // a classic script's CORS request
+    bool beacon;                        // navigator.sendBeacon's
+    bool worker;                        // a worker's script asks (the job's token)
     bool style;                         // native stylesheet response, never script delivery
+    bool media;                         // a media element's, a <video>'s with `video`
+    bool video, range_whole;
+    yonder_net_tap_t *tap;              // the record's tap, the job's to let go; NULL for none
 } Ask;
 
 static yonder_fetch_job_t *job_of(const Ask *a)
 {
     yonder_fetch_job_t *j = os64_calloc(1, sizeof(*j));
-    if (j == NULL)
+    if (j == NULL) {
+        yonder_net_tap_done(a->tap);
         return NULL;
+    }
     j->kind = YONDER_JOB_FETCH;
+    j->tap = a->tap;
     j->agent = "yonder-test";
     j->identity = a->identity;
     j->url = os64_malloc(strlen(a->url) + 1);
@@ -206,6 +217,12 @@ static yonder_fetch_job_t *job_of(const Ask *a)
     j->cache = http_cache;
     j->cache_mode = a->cache_mode;
     j->module = a->module;
+    j->script = a->script;
+    j->classic = a->classic;
+    j->beacon = a->beacon;
+    j->video = a->video;
+    j->range_whole = a->range_whole;
+    j->worker = a->worker ? 5 : 0;
     return j;
 }
 
@@ -218,6 +235,8 @@ static yonder_fetched_t *run(const Ask *a)
     void *out = NULL;
     if (a->style)
         yonder_fetch_style_run(j, cancel_cb, NULL, &out);
+    else if (a->media)
+        yonder_fetch_media_run(j, cancel_cb, NULL, &out);
     else
         yonder_fetch_run(j, cancel_cb, NULL, &out);
     yonder_fetch_release(j, NULL);
@@ -439,6 +458,120 @@ static void preflights(void)
     g = run(&(Ask){"https://a.test/page", "https://b.test/api", .flag = true});
     expect("preflight: the flag", g != NULL && g->ok && nfake_requests == 2 && !strcmp(fake_requests[0].method, "OPTIONS"), g ? g->why : NULL);
     yonder_fetched_free(g);
+}
+
+// ── The network record: what the job's tap hears ────────────────────────
+
+#define NET_FILES 8
+static struct {
+    uint32_t number;
+    char text[24 * 1024];
+} net_files[NET_FILES];
+static int nnet_files;
+static char net_index[8192];
+
+static int64_t net_message(void *ctx, uint32_t number, const char *text, size_t len)
+{
+    (void)ctx;
+    int at = 0;
+    while (at < nnet_files && net_files[at].number != number)
+        at++;
+    if (at == NET_FILES)
+        return -1;
+    if (at == nnet_files)
+        nnet_files++;
+    net_files[at].number = number;
+    snprintf(net_files[at].text, sizeof(net_files[at].text), "%.*s", (int)len, text);
+    return 0;
+}
+
+static int64_t net_index_write(void *ctx, const char *text, size_t len)
+{
+    (void)ctx;
+    snprintf(net_index, sizeof(net_index), "%.*s", (int)len, text);
+    return 0;
+}
+
+static const char *net_file(uint32_t number)
+{
+    for (int i = 0; i < nnet_files; i++)
+        if (net_files[i].number == number)
+            return net_files[i].text;
+    return "";
+}
+
+// The page cancels once the first piece is read.
+static void net_cancel_after_first(size_t at)
+{
+    if (at > 0)
+        cancel_now = true;
+}
+
+// A preflighted PUT is two messages, the preflight's first, marked for the
+// request it was asked for; a redirected GET is a message a hop, each its
+// own request and answer; a cancelled request is one message, cancelled.
+static void net_record_messages(void)
+{
+    memset(net_files, 0, sizeof(net_files));
+    nnet_files = 0;
+    net_index[0] = '\0';
+    yonder_net_t *net = yonder_net_new(os64_micros(), os64_micros);
+    expect("net: made", net != NULL, NULL);
+    if (net == NULL)
+        return;
+
+    fresh();
+    fake_answer("OPTIONS", "https://b.test/api", 204,
+                "Access-Control-Allow-Origin: https://a.test\r\nAccess-Control-Allow-Methods: PUT\r\n"
+                "Access-Control-Allow-Headers: content-type\r\n", NULL);
+    fake_answer("PUT", "https://b.test/api", 200,
+                "Access-Control-Allow-Origin: https://a.test\r\nSet-Cookie: sid=...\r\n", "{\"done\":1}");
+    yonder_net_tap_t *put_tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL);
+    yonder_fetched_t *g = run(&(Ask){"https://a.test/page", "https://b.test/api", "PUT",
+                                     "Content-Type: application/json\r\n", "{\"a\":1}", .tap = put_tap});
+    expect("net: the PUT went", g != NULL && g->ok && nfake_requests == 2, g ? g->why : NULL);
+    yonder_fetched_free(g);
+
+    fresh();
+    fake_answer(NULL, "https://a.test/r", 302, "Location: https://a.test/final\r\n", NULL);
+    fake_answer(NULL, "https://a.test/final", 200, "Content-Type: text/plain\r\n", "end");
+    g = run(&(Ask){"https://a.test/page", "https://a.test/r", .tap = yonder_net_tap(net, YONDER_NET_XHR, NULL)});
+    expect("net: the redirect went", g != NULL && g->ok && g->redirected, g ? g->why : NULL);
+    yonder_fetched_free(g);
+
+    fresh();
+    fake_answer(NULL, "https://a.test/gone", 200, "", "abcdefgh")->piece = 4;
+    fake_read_hook = net_cancel_after_first;
+    g = run(&(Ask){"https://a.test/page", "https://a.test/gone", .tap = yonder_net_tap(net, YONDER_NET_FETCH, NULL)});
+    expect("net: the cancelled one failed", g != NULL && !g->ok, NULL);
+    yonder_fetched_free(g);
+    cancel_now = false;
+
+    yonder_net_writer_t writer = {net_message, net_index_write, NULL};
+    yonder_net_flush(net, &writer, true);
+    yonder_net_counts_t counts;
+    yonder_net_counts(net, &counts);
+    expect("net: five messages asked and kept", counts.asked == 5 && counts.kept == 5, NULL);
+
+    const char *pre = net_file(1), *put = net_file(2), *hop1 = net_file(3), *hop2 = net_file(4), *gone = net_file(5);
+    expect("net: 1 is the preflight, for a fetch", strstr(pre, "asked by: preflight, for a fetch\n") != NULL, pre);
+    expect("net: its OPTIONS", strstr(pre, "method: OPTIONS\n") != NULL, pre);
+    expect("net: its Access-Control-Request-Method went",
+           strstr(pre, "> Access-Control-Request-Method: PUT\n") != NULL, pre);
+    expect("net: 2 is the PUT, after its preflight",
+           strstr(put, "asked by: fetch\n") != NULL && strstr(put, "after: the preflight in message 1\n") != NULL, put);
+    expect("net: its body went whole", strstr(put, ">| {\"a\":1}\n") != NULL, put);
+    expect("net: its Set-Cookie came", strstr(put, "< Set-Cookie: sid=...\n") != NULL, put);
+    expect("net: and its answer's body", strstr(put, "<| {\"done\":1}\n") != NULL, put);
+    expect("net: 3 is the first hop, redirected", strstr(hop1, "asked by: xhr\n") != NULL &&
+           strstr(hop1, "< status: 302") != NULL &&
+           strstr(hop1, " ms, a redirect, handed back to its asker to follow or refuse\n") != NULL, hop1);
+    expect("net: 4 is the hop it led to", strstr(hop2, "address: https://a.test/final\n") != NULL &&
+           strstr(hop2, "after: message 3, which redirected it (redirect 1)\n") != NULL && strstr(hop2, "<| end\n") != NULL, hop2);
+    expect("net: 5 was cancelled", strstr(gone, "cancelled") != NULL, gone);
+    expect("net: the index rows", strstr(net_index, "1\tpreflight fetch\tOPTIONS\thttps://b.test/api\t") != NULL &&
+           strstr(net_index, "\n# kept 5 of 5;") != NULL, net_index);
+    yonder_net_drop(net);
 }
 
 static void redirects(void)
@@ -704,6 +837,43 @@ static void fields(void)
     g = run(&(Ask){"https://a.test/page", "https://b.test/x", .policy = WAY_POLICY_NO_REFERRER});
     expect_text("referer: none", field(1, "Referer"), "");
     yonder_fetched_free(g);
+
+    // A redirect's word is the next hop's, for the Referer and for the
+    // Origin of a request that is not cors alike.
+    fresh();
+    fake_answer(NULL, "https://a.test/r", 302, "Location: /s\r\nReferrer-Policy: origin\r\n", NULL);
+    fake_answer(NULL, "https://a.test/s", 307, "Location: /t\r\nReferrer-Policy: no-referrer\r\n", NULL);
+    fake_answer(NULL, "https://a.test/t", 200, "", "x");
+    g = run(&(Ask){"https://a.test/page", "https://a.test/r"});
+    expect_text("referer: the first hop's", field(0, "Referer"), "https://a.test/page");
+    expect_text("referer: a redirect's word", field(1, "Referer"), "https://a.test/");
+    expect_text("referer: and the next's", field(2, "Referer"), "");
+    yonder_fetched_free(g);
+    fresh();
+    fake_answer(NULL, "https://a.test/r", 307, "Location: https://b.test/s\r\nReferrer-Policy: no-referrer\r\n", NULL);
+    fake_answer(NULL, "https://b.test/s", 200, "", "x");
+    g = run(&(Ask){"https://a.test/page", "https://a.test/r", "POST", .body = "x", .mode = WAY_MODE_NO_CORS});
+    expect_text("origin: under the request's policy", field(0, "Origin"), "https://a.test");
+    expect_text("origin: off the origin asked names none", field(1, "Origin"), "null");
+    yonder_fetched_free(g);
+    // On the origin asked, the redirect's word is the next hop's policy.
+    fresh();
+    fake_answer(NULL, "https://a.test/r", 307, "Location: /s\r\nReferrer-Policy: no-referrer\r\n", NULL);
+    fake_answer(NULL, "https://a.test/s", 200, "", "x");
+    g = run(&(Ask){"https://a.test/page", "https://a.test/r", "POST", .body = "x", .mode = WAY_MODE_NO_CORS});
+    expect_text("origin: a redirect's no-referrer names none", field(1, "Origin"), "null");
+    yonder_fetched_free(g);
+
+    // A preflight carries the line its request will, and its answer's word
+    // is not the request's.
+    fresh();
+    fake_answer("OPTIONS", "https://b.test/api", 204,
+                "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: PUT\r\nReferrer-Policy: no-referrer\r\n", NULL);
+    fake_answer("PUT", "https://b.test/api", 200, "Access-Control-Allow-Origin: *\r\n", "x");
+    g = run(&(Ask){"https://a.test/page", "https://b.test/api", "PUT", .policy = WAY_POLICY_UNSAFE_URL});
+    expect_text("referer: a preflight's", field(0, "Referer"), "https://a.test/page");
+    expect_text("referer: its answer's word is nobody's", field(1, "Referer"), "https://a.test/page");
+    yonder_fetched_free(g);
 }
 
 // ── Every allocation failed in turn ─────────────────────────────────────
@@ -778,7 +948,7 @@ static void sweep_once(void)
 // ── Who is asking ───────────────────────────────────────────────────────
 
 static const way_identity_t kWho = {.hints = "sec-ch-ua: \"Fixture\";v=\"1\"\r\n", .language = "en-US,en;q=0.9",
-                                    .priority = {[WAY_DEST_EMPTY] = "u=4"}};
+                                    .priority = {[WAY_DEST_EMPTY] = "u=4", [WAY_DEST_BEACON] = "u=6"}};
 
 static void who_is_asking(void)
 {
@@ -795,6 +965,37 @@ static void who_is_asking(void)
     expect_text("who: the preset's hints", field(0, "sec-ch-ua"), "\"Fixture\";v=\"1\"");
     expect_text("who: the preset's language", field(0, "Accept-Language"), "en-US,en;q=0.9");
     expect_text("who: the preset's priority for an empty destination", field(0, "Priority"), "u=4");
+    yonder_fetched_free(g);
+
+    // A module's request is for a script.
+    fresh();
+    fake_answer(NULL, "https://a.test/m.js", 200, "", "x");
+    g = run(&(Ask){"https://a.test/page", "https://a.test/m.js", .identity = &kWho, .script = true});
+    expect_text("who: a module's dest", field(0, "Sec-Fetch-Dest"), "script");
+    expect_text("who: a module's mode", field(0, "Sec-Fetch-Mode"), "cors");
+    expect_text("who: and no empty destination's priority", field(0, "Priority"), "");
+    yonder_fetched_free(g);
+
+    // A beacon's destination is said as empty, and its priority is a row of
+    // its own; its preflight's is the empty destination's, as Firefox 161's.
+    // An answer longer than it reads is no failure.
+    fresh();
+    fake_answer("OPTIONS", "https://b.test/b", 204,
+                "Access-Control-Allow-Origin: https://a.test\r\nAccess-Control-Allow-Headers: content-type\r\n", NULL);
+    fake_answer("POST", "https://b.test/b", 200, "Access-Control-Allow-Origin: https://a.test\r\n", "a long answer");
+    g = run(&(Ask){"https://a.test/page", "https://b.test/b", "POST", "Content-Type: application/json\r\n", "{}",
+                   .identity = &kWho, .beacon = true, .max_body = 4});
+    expect("who: a beacon answered at length", g != NULL && g->ok && g->status == 200 && nfake_requests == 2,
+           g ? g->why : NULL);
+    expect("who: whose body is said to be lost", g != NULL && g->body_lost && g->body == NULL && g->body_len == 0, NULL);
+    expect_text("who: a beacon's preflight's dest", field(0, "Sec-Fetch-Dest"), "empty");
+    expect_text("who: a beacon's preflight's priority", field(0, "Priority"), "u=4");
+    expect_text("who: a beacon's dest", field(1, "Sec-Fetch-Dest"), "empty");
+    expect_text("who: a beacon's priority", field(1, "Priority"), "u=6");
+    yonder_fetched_free(g);
+    g = run(&(Ask){"https://a.test/page", "https://b.test/b", "POST", "Content-Type: application/json\r\n", "{}",
+                   .identity = &kWho, .max_body = 4});
+    expect("who: a fetch answered at length fails", g != NULL && !g->ok, NULL);
     yonder_fetched_free(g);
 
     // The modes a page may name.
@@ -828,6 +1029,47 @@ static void who_is_asking(void)
     expect_text("who: the request after it has them", field(1, "sec-ch-ua"), "\"Fixture\";v=\"1\"");
     expect_text("who: and its site", field(1, "Sec-Fetch-Site"), "cross-site");
     yonder_fetched_free(g);
+
+    // Asked by a worker: no hints on a request, on its preflight or on
+    // either hop of a redirect that leaves the origin, where the page's
+    // has them on both; the site, the mode, the language and the priority
+    // are what the page's request says.
+    fresh();
+    fake_answer(NULL, "https://a.test/api", 200, "", "x");
+    g = run(&(Ask){"https://a.test/w.js", "https://a.test/api", .identity = &kWho, .worker = true});
+    expect("who: a worker's fetch", g != NULL && g->ok, g ? g->why : NULL);
+    expect_text("who: a worker's fetch has no hints", field(0, "sec-ch-ua"), "");
+    expect_text("who: a worker's fetch has the site", field(0, "Sec-Fetch-Site"), "same-origin");
+    expect_text("who: a worker's fetch has the mode", field(0, "Sec-Fetch-Mode"), "cors");
+    expect_text("who: a worker's fetch has the language", field(0, "Accept-Language"), "en-US,en;q=0.9");
+    expect_text("who: a worker's fetch has the priority", field(0, "Priority"), "u=4");
+    yonder_fetched_free(g);
+    fresh();
+    fake_answer("OPTIONS", "https://b.test/api", 204,
+                "Access-Control-Allow-Origin: https://a.test\r\nAccess-Control-Allow-Methods: PUT\r\n"
+                "Access-Control-Allow-Headers: x-w1\r\n", NULL);
+    fake_answer("PUT", "https://b.test/api", 200, "Access-Control-Allow-Origin: https://a.test\r\n", "done");
+    g = run(&(Ask){"https://a.test/w.js", "https://b.test/api", "PUT", "X-W1: 1\r\n", .identity = &kWho,
+                   .worker = true});
+    expect("who: a worker's preflighted PUT", g != NULL && g->ok && nfake_requests == 2, g ? g->why : NULL);
+    expect_text("who: no hints with a worker's preflight", field(0, "sec-ch-ua"), "");
+    expect_text("who: nor with the PUT after it", field(1, "sec-ch-ua"), "");
+    expect_text("who: the PUT's site", field(1, "Sec-Fetch-Site"), "cross-site");
+    yonder_fetched_free(g);
+    for (int worker = 0; worker < 2; worker++) {
+        fresh();
+        fake_answer(NULL, "https://a.test/r", 302, "Location: https://b.test/final\r\n", NULL);
+        fake_answer(NULL, "https://b.test/final", 200, "Access-Control-Allow-Origin: *\r\n", "end");
+        g = run(&(Ask){"https://a.test/w.js", "https://a.test/r", .identity = &kWho, .worker = worker != 0});
+        const char *hints = worker ? "" : "\"Fixture\";v=\"1\"";
+        expect("who: a redirect to another origin", g != NULL && g->ok && nfake_requests == 2, g ? g->why : NULL);
+        expect_text(worker ? "who: a worker's redirect, no hints" : "who: a page's redirect, its hints",
+                    field(0, "sec-ch-ua"), hints);
+        expect_text(worker ? "who: nor on the hop that leaves" : "who: and on the hop that leaves",
+                    field(1, "sec-ch-ua"), hints);
+        expect_text("who: the hop that leaves is cross-site", field(1, "Sec-Fetch-Site"), "cross-site");
+        yonder_fetched_free(g);
+    }
 
     // A redirect to another site: that hop, and the URL list after it.
     fresh();
@@ -1069,7 +1311,15 @@ static void module_bytecode_cases(const char *page)
            g != NULL && g->served == WAY_SERVED_KEPT && blob_is(g, "compiled"), g ? g->why : NULL);
     yonder_fetched_free(g);
     g = run(&(Ask){page, "https://cdn.test/bc.js"});
-    expect("bytecode: a fetch that is not a module's brings none", g != NULL && g->ok && g->bytecode == NULL, NULL);
+    expect("bytecode: a fetch that is no script's brings none", g != NULL && g->ok && g->bytecode == NULL, NULL);
+    yonder_fetched_free(g);
+    // A classic script's says where the entry is, its tag and blob left for
+    // its own job, which has the decoded text.
+    g = run(&(Ask){page, "https://cdn.test/bc.js", .script = true, .classic = true});
+    expect("bytecode: a classic script's names the entry, and no tag or blob",
+           g != NULL && g->served == WAY_SERVED_KEPT && g->bytecode != NULL && g->bytecode->blob == NULL &&
+               g->bytecode->tag[0] == '\0' && !strcmp(g->bytecode->partition, "https a.test") &&
+               !strcmp(g->bytecode->url, "https://cdn.test/bc.js"), g ? g->why : NULL);
     yonder_fetched_free(g);
     g = run(&(Ask){page, "https://cdn.test/bc.js", .module = true, .cache_mode = WAY_CACHE_NO_STORE});
     expect("bytecode: nor does an answer the cache is not asked about", g != NULL && g->ok && g->bytecode == NULL,
@@ -1288,7 +1538,10 @@ static yonder_fetched_t *run_piped(const Ask *a, yonder_fetch_pipe_t **pipe)
     if (j == NULL)
         return NULL;
     void *out = NULL;
-    yonder_fetch_run(j, cancel_cb, NULL, &out);
+    if (a->media)
+        yonder_fetch_media_run(j, cancel_cb, NULL, &out);
+    else
+        yonder_fetch_run(j, cancel_cb, NULL, &out);
     yonder_fetch_release(j, NULL);
     return out;
 }
@@ -1643,6 +1896,101 @@ static void streamed_cache_cases(const char *page)
     yonder_fetched_free(g);
 }
 
+// A media element's first request, whose Range line asks for the whole
+// (`bytes=0-`), and the cache: answered from it and kept in it as a plain
+// GET is, whether the server answered 200 or with a 206 that is all of it;
+// a 206 that is not all of it is never kept, and drops what was.
+static void media_cache_cases(const char *page)
+{
+#define KEPT_FOR "Content-Type: audio/wav\r\nCache-Control: max-age=600\r\n"
+    static const struct { const char *name; int32_t status; const char *headers; bool kept; } rows[] = {
+        {"a 200", 200, KEPT_FOR, true},
+        {"a 206 for all of it", 206, KEPT_FOR "Content-Range: bytes 0-9/10\r\nX-After: 1\r\n", true},
+        {"a 206 for its first bytes", 206, KEPT_FOR "Content-Range: bytes 0-9/20\r\n", false},
+        {"a 206 for its last bytes", 206, KEPT_FOR "Content-Range: bytes 10-19/20\r\n", false},
+        {"a 206 of a length not said", 206, KEPT_FOR "Content-Range: bytes 0-9/*\r\n", false},
+        {"a 206 longer than what came", 206, KEPT_FOR "Content-Range: bytes 0-10/11\r\n", false},
+        {"a 206 that names no range", 206, KEPT_FOR, false},
+    };
+    char name[160], url[64];
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        fresh();
+        snprintf(url, sizeof(url), "https://a.test/sound%zu.wav", i);
+        fake_answer(NULL, url, rows[i].status, rows[i].headers, "ten bytes.");
+        Ask ask = {page, url, .mode = WAY_MODE_NO_CORS, .credentials = WAY_CREDENTIALS_INCLUDE,
+                   .headers = "Range: bytes=0-\r\n", .media = true, .video = i % 2 != 0, .range_whole = true};
+        yonder_fetch_pipe_t *pipe;
+        yonder_fetched_t *g = run_piped(&ask, &pipe);
+        snprintf(name, sizeof(name), "media cache: %s is the network's own answer", rows[i].name);
+        expect(name, g != NULL && g->ok && g->streamed && g->served == WAY_SERVED_NETWORK &&
+                         g->status == rows[i].status && nfake_requests == 1, g ? g->why : NULL);
+        yonder_fetched_free(g);
+        yonder_fetch_pipe_release(pipe);
+        snprintf(name, sizeof(name), "media cache: %s, asked for with its range", rows[i].name);
+        expect(name, strstr(fake_requests[0].extra, "Range: bytes=0-\r\n") != NULL && fake_requests[0].identity,
+               fake_requests[0].extra);
+        snprintf(name, sizeof(name), "media cache: %s, as the element it is for", rows[i].name);
+        expect_text(name, field(0, "Sec-Fetch-Dest"), ask.video ? "video" : "audio");
+
+        g = run(&ask);
+        snprintf(name, sizeof(name), "media cache: %s is %s", rows[i].name, rows[i].kept ? "kept" : "not kept");
+        expect(name, g != NULL && g->ok && nfake_requests == (rows[i].kept ? 1 : 2) &&
+                         g->served == (rows[i].kept ? WAY_SERVED_KEPT : WAY_SERVED_NETWORK), g ? g->why : NULL);
+        if (rows[i].kept) {
+            snprintf(name, sizeof(name), "media cache: %s is served as the whole reply", rows[i].name);
+            expect(name, g != NULL && g->status == 200 && g->body_len == 10 && !memcmp(g->body, "ten bytes.", 10) &&
+                             has_line(g, "Content-Type: audio/wav\r\n") && strstr(g->headers, "Content-Range") == NULL &&
+                             (rows[i].status == 200 || has_line(g, "X-After: 1\r\n")), g ? g->headers : NULL);
+        }
+        yonder_fetched_free(g);
+        // Any other request for the address, with no range, is answered alike.
+        g = run(&(Ask){page, url, .credentials = WAY_CREDENTIALS_INCLUDE});
+        snprintf(name, sizeof(name), "media cache: %s, to a plain GET after it", rows[i].name);
+        expect(name, g != NULL && g->ok &&
+                         (g->served == WAY_SERVED_KEPT) == rows[i].kept, g ? g->why : NULL);
+        yonder_fetched_free(g);
+    }
+
+    // A page's own request with that line is no media element's: a 206 for
+    // all of it is not kept.
+    fresh();
+    fake_answer(NULL, "https://a.test/own.wav", 206, rows[1].headers, "ten bytes.");
+    Ask own = {page, "https://a.test/own.wav", .headers = "Range: bytes=0-\r\n"};
+    yonder_fetched_free(run(&own));
+    yonder_fetched_t *g = run(&own);
+    expect("media cache: a page's own bytes=0- is as it was", g != NULL && g->served == WAY_SERVED_NETWORK &&
+           nfake_requests == 2, g ? g->why : NULL);
+    yonder_fetched_free(g);
+
+    // A stale kept sound is asked about with its validator beside the
+    // range; the 304 serves it, and a part instead drops it.
+    fresh();
+    fake_answer_t *v = fake_answer(NULL, "https://a.test/stale.wav", 200,
+                                   "Content-Type: audio/wav\r\nETag: \"s1\"\r\nCache-Control: max-age=0\r\n", "ten bytes.");
+    Ask stale = {page, "https://a.test/stale.wav", .mode = WAY_MODE_NO_CORS, .credentials = WAY_CREDENTIALS_INCLUDE,
+                 .headers = "Range: bytes=0-\r\n", .media = true, .range_whole = true};
+    yonder_fetched_free(run(&stale));
+    v->status = 304;
+    v->headers = "ETag: \"s1\"\r\nCache-Control: max-age=0\r\n";
+    v->body = NULL;
+    g = run(&stale);
+    expect("media cache: a stale one is asked about, and its 304 serves it whole",
+           g != NULL && g->ok && g->served == WAY_SERVED_CONFIRMED && g->status == 200 && g->body_len == 10 &&
+               strstr(fake_requests[1].extra, "If-None-Match: \"s1\"\r\n") != NULL &&
+               strstr(fake_requests[1].extra, "Range: bytes=0-\r\n") != NULL, g ? g->why : NULL);
+    yonder_fetched_free(g);
+    v->status = 206;
+    v->headers = "Content-Type: audio/wav\r\nETag: \"s2\"\r\nContent-Range: bytes 0-4/20\r\n";
+    v->body = "other";
+    yonder_fetched_free(run(&stale));
+    g = run(&stale);
+    expect("media cache: a part of a newer one drops the one that was kept",
+           g != NULL && g->served == WAY_SERVED_NETWORK && strstr(fake_requests[3].extra, "If-None-Match") == NULL,
+           fake_requests[3].extra);
+    yonder_fetched_free(g);
+#undef KEPT_FOR
+}
+
 static void native_styles(void)
 {
     fresh();
@@ -1799,6 +2147,53 @@ static void http_cache_cases(void)
     expect("cache: and its freshness started again", g != NULL && g->served == WAY_SERVED_KEPT &&
            nfake_requests == before + 1, NULL);
     yonder_fetched_free(g);
+
+    // What a worker needs to know of a kept reply (way/cache.h): one that
+    // named no policy may name one in its 304, which this job does not read.
+    const way_cache_key_t policed = {"https a.test", false, "https://cdn.test/v.js"};
+    uint8_t *kept_body = NULL;
+    size_t kept_len = 0;
+    way_blocks_t kept_blocks;
+    bool noted = way_cache_find(http_cache, &policed, &e, &kept_body, &kept_len, &kept_blocks, 1 << 20) &&
+                 (e.no_policy = true, way_cache_put(http_cache, &e, &kept_blocks, kept_body, kept_len));
+    os64_free(kept_body);
+    s_epoch += 1200;
+    v->headers = "ETag: \"v1\"\r\nCache-Control: max-age=600\r\n"
+                 "Content-Security-Policy: require-trusted-types-for 'script'\r\n";
+    g = run(&(Ask){page, "https://cdn.test/v.js"});
+    bool confirmed = g != NULL && g->served == WAY_SERVED_CONFIRMED;
+    yonder_fetched_free(g);
+    kept_body = NULL;
+    expect("cache: a reply said to name no policy is not said to once a 304 confirmed it here",
+           noted && confirmed &&
+               way_cache_find(http_cache, &policed, &e, &kept_body, &kept_len, &kept_blocks, 1 << 20) && !e.no_policy,
+           NULL);
+    os64_free(kept_body);
+
+    // A page and its worker ask for one address with different hints: a
+    // reply kept for one is the other's when its Vary names no hint, and is
+    // kept for neither when it does.
+    for (int first = 0; first < 2; first++) {
+        const char *plain = first ? "https://cdn.test/wk1.js" : "https://cdn.test/wk0.js";
+        const char *varied = first ? "https://cdn.test/wv1.js" : "https://cdn.test/wv0.js";
+        fake_answer(NULL, plain, 200, MODULE_HEAD "Cache-Control: max-age=600\r\n", kModule);
+        fake_answer(NULL, varied, 200, MODULE_HEAD "Vary: sec-ch-ua\r\nCache-Control: max-age=600\r\n", kModule);
+        before = nfake_requests;
+        yonder_fetched_free(run(&(Ask){page, plain, .identity = &kWho, .worker = first != 0}));
+        g = run(&(Ask){page, plain, .identity = &kWho, .worker = first == 0});
+        expect("cache: a page and its worker share a kept reply",
+               g != NULL && g->served == WAY_SERVED_KEPT && nfake_requests == before + 1, NULL);
+        yonder_fetched_free(g);
+        before = nfake_requests;
+        yonder_fetched_free(run(&(Ask){page, varied, .identity = &kWho, .worker = first != 0}));
+        g = run(&(Ask){page, varied, .identity = &kWho, .worker = first == 0});
+        expect("cache: one that varies on a hint is asked for by each",
+               g != NULL && g->served == WAY_SERVED_NETWORK && nfake_requests == before + 2, NULL);
+        yonder_fetched_free(g);
+        expect_text("cache: with the hints when the page asks", field(before + first, "sec-ch-ua"),
+                    "\"Fixture\";v=\"1\"");
+        expect_text("cache: and without when the worker does", field(before + 1 - first, "sec-ch-ua"), "");
+    }
 
     // Vary: on Origin, kept and held to it; on a header the job cannot say,
     // not kept.
@@ -2097,6 +2492,7 @@ static void http_cache_cases(void)
     fresh();
     module_bytecode_cases(page);
     streamed_cache_cases(page);
+    media_cache_cases(page);
     cache_sweep(page, SWEEP_STORE);
     cache_sweep(page, SWEEP_KEPT);
     cache_sweep(page, SWEEP_CONFIRMED);
@@ -2118,6 +2514,7 @@ int main(void)
     preflights();
     preflight_cleared_across_a_taint();
     redirects();
+    net_record_messages();
     opaque_and_refusals();
     native_images();
     data_and_limits();

@@ -10,6 +10,10 @@ typedef struct {
     JSContext *ctx[4];
     unsigned calls, expected_incumbent;
     bool nested, thenable, bound, return_thenable;
+    /* A role's realm retired before the job runs: the job still runs
+     * (job_eligible's table), and the checked query, which asks whether the
+     * realm may act, answers NULL for that role. */
+    bool entry_retired, incumbent_retired;
 } PromiseSettings;
 static PromiseSettings *promise_settings;
 
@@ -29,11 +33,12 @@ static JSValue promise_settings_probe(JSContext *ctx, JSValueConst self, int arg
 {
     (void)magic;(void)data;
     PromiseSettings *f=promise_settings;os64_js_outcome_t out;
-    check(os64_js_settings_realm(f->runtime,OS64_JS_ABI_ID,OS64_JS_SETTINGS_ENTRY,&out)==f->realm[2],
+    check(os64_js_settings_realm(f->runtime,OS64_JS_ABI_ID,OS64_JS_SETTINGS_ENTRY,&out)==(f->entry_retired?NULL:f->realm[2]),
           "promise settings: job entry follows executable C, not proxy B or settlement D");
-    check(os64_js_settings_realm(f->runtime,OS64_JS_ABI_ID,OS64_JS_SETTINGS_INCUMBENT,&out)==f->realm[f->expected_incumbent],
+    check(os64_js_settings_realm(f->runtime,OS64_JS_ABI_ID,OS64_JS_SETTINGS_INCUMBENT,&out)==
+          (f->incumbent_retired?NULL:f->realm[f->expected_incumbent]),
           "promise settings: incumbent comes from callback capture");
-    check(os64_js_settings_realm(f->runtime,OS64_JS_ABI_ID,OS64_JS_SETTINGS_CURRENT,&out)==f->realm[2]&&ctx==f->ctx[2],
+    check(os64_js_settings_realm(f->runtime,OS64_JS_ABI_ID,OS64_JS_SETTINGS_CURRENT,&out)==(f->entry_retired?NULL:f->realm[2])&&ctx==f->ctx[2],
           "promise settings: executable current and incoming job context are C");
     check(os64_js_quiescent(f->runtime,OS64_JS_ABI_ID,&out)==OS64_JS_BUSY,
           "promise settings: callback stays inside original job guard");
@@ -128,7 +133,7 @@ static os64_js_status_t promise_settings_eval(os64_js_realm_t *realm,const char 
 static void promise_settings_cases(void)
 {
     for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++)
-    for(unsigned mode=0;mode<20;mode++) {
+    for(unsigned mode=0;mode<23;mode++) {
         PromiseSettings f;if(!promise_settings_open(&f,policy,mode!=11)){promise_settings_close(&f);continue;}
         os64_js_outcome_t out;
         if(mode==10||mode==11) {
@@ -166,10 +171,19 @@ static void promise_settings_cases(void)
             if(mode==8)check(promise_settings_eval(f.realm[1],"pair.revoke()",&out)==OS64_JS_OK,"promise settings: revoke before enqueue");
             if(mode!=1&&mode!=17)check(promise_settings_eval(f.realm[3],mode==2?"reject(73)":"resolve(73)",&out)==OS64_JS_OK,"promise settings: D settles independently of capture");
             if(mode==9)check(promise_settings_eval(f.realm[1],"pair.revoke()",&out)==OS64_JS_OK,"promise settings: revoke after enqueue");
+            /* One role's realm retires: by a navigation (os64_js_realm_retire,
+             * modes 4 to 7, and 21's first step) or by its frame's removal
+             * (os64_js_realm_retire_removed, modes 20 to 22). */
             if(mode>=4&&mode<=7) {
                 unsigned which=mode==4?0:mode==5?2:mode==6?3:1;
                 check(os64_js_realm_retire(f.realm[which],OS64_JS_ABI_ID,&out)==OS64_JS_OK,"promise settings: one realm role retires");
             }
+            if(mode==21)check(os64_js_realm_retire(f.realm[2],OS64_JS_ABI_ID,&out)==OS64_JS_OK,"promise settings: the callback's realm navigated away");
+            if(mode>=20&&mode<=22)
+                check(os64_js_realm_retire_removed(f.realm[mode==22?0:2],OS64_JS_ABI_ID,&out)==OS64_JS_OK&&
+                      os64_js_realm_is_retired(f.realm[mode==22?0:2]),"promise settings: one role's frame is removed");
+            f.incumbent_retired=mode==4||mode==22;
+            f.entry_retired=mode==20;
         }
         if(mode==17) {
             check(!JS_IsJobPending(JS_GetRuntime(f.ctx[0])),"promise settings: pending reactions are not jobs");
@@ -191,9 +205,14 @@ static void promise_settings_cases(void)
         }
         os64_js_status_t ended=os64_js_task_end(f.runtime,OS64_JS_ABI_ID,&out);
         check(ended==(mode==16?OS64_JS_CANCELLED:mode==8||mode==9?OS64_JS_UNHANDLED_REJECTION:OS64_JS_OK),"promise settings: checkpoint preserves terminal or successful outcome");
-        unsigned expected=mode==4||mode==5||mode==8||mode==9||mode==15||mode==16?0:mode==19?2:1;
+        /* Chrome 159 (kit chrome_f36_nav.txt): a reaction registered by a
+         * retired realm's code runs (gthen 1, removed or navigated); one whose
+         * callback is a removed realm's runs (handler 1), a navigated realm's
+         * does not (handler 0), and a realm that navigated before its frame
+         * went stays navigated. */
+        unsigned expected=mode==5||mode==21||mode==8||mode==9||mode==15||mode==16?0:mode==19?2:1;
         check(f.calls==expected,"promise settings: role eligibility and callback count");
-        if(mode!=16&&mode!=4&&mode!=5) {
+        if(mode!=16&&mode!=5&&mode!=21) {
             JSValue result=realm_property(f.ctx[0],"result");
             check(JS_PromiseState(f.ctx[0],result)==(mode==8||mode==9?JS_PROMISE_REJECTED:JS_PROMISE_FULFILLED),"promise settings: reaction result state");
             JSValue value=JS_PromiseResult(f.ctx[0],result);

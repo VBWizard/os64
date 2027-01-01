@@ -1,0 +1,63 @@
+From f239e09ac146992c235a56479829f4ee13b9ddc9 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Behdad=20Esfahbod=20=28=D8=A8=D9=87=D8=AF=D8=A7=D8=AF=20?=
+ =?UTF-8?q?=D8=A7=D8=B3=D9=81=D9=87=D8=A8=D8=AF=29?= <behdad@behdad.org>
+Date: Sat, 26 Dec 2026 13:47:48 -0600
+Subject: [PATCH] [truetype] Fix crash after a failed reload of the 'cvt'
+ table.
+
+When the coordinates of a variable font change, `tt_set_mm_blend` freed
+`face->cvt` and loaded the table again.  If that allocation failed,
+`face->cvt` was missing while `face->cvt_size` was still set.  Loading a
+hinted glyph then dereferenced a null pointer in `tt_size_run_prep`.
+
+Reuse the array instead of allocating it again.
+
+* src/truetype/ttgxvar.c (tt_set_mm_blend): Don't free `face->cvt`.
+
+* src/truetype/ttpload.c (tt_face_load_cvt): Allocate `face->cvt` only
+if it doesn't exist yet.  Free it if there is no table.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/truetype/ttgxvar.c | 2 --
+ src/truetype/ttpload.c | 6 ++++--
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/truetype/ttgxvar.c b/src/truetype/ttgxvar.c
+index 0c2f1c414..9212866e8 100644
+--- a/src/truetype/ttgxvar.c
++++ b/src/truetype/ttgxvar.c
+@@ -3646,8 +3646,6 @@
+       case mcvt_load:
+         /* The cvt table has been loaded already; every time we change the */
+         /* blend we may need to reload and remodify the cvt table.         */
+-        FT_FREE( face->cvt );
+-
+         error = tt_face_load_cvt( face, face->root.stream );
+         break;
+ 
+diff --git a/src/truetype/ttpload.c b/src/truetype/ttpload.c
+index ec85f48ce..cbc17a129 100644
+--- a/src/truetype/ttpload.c
++++ b/src/truetype/ttpload.c
+@@ -335,8 +335,8 @@
+     {
+       FT_TRACE2(( "is missing\n" ));
+ 
++      FT_FREE( face->cvt );
+       face->cvt_size = 0;
+-      face->cvt      = NULL;
+       error          = FT_Err_Ok;
+ 
+       goto Exit;
+@@ -344,7 +344,9 @@
+ 
+     face->cvt_size = table_len / 2;
+ 
+-    if ( FT_QNEW_ARRAY( face->cvt, face->cvt_size ) )
++    /* If the table gets reloaded, reuse the array:  `face->cvt` must never */
++    /* be missing while `face->cvt_size` is set.                            */
++    if ( !face->cvt && FT_QNEW_ARRAY( face->cvt, face->cvt_size ) )
+       goto Exit;
+ 
+     if ( FT_FRAME_ENTER( face->cvt_size * 2L ) )

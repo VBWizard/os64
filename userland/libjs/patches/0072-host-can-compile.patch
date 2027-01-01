@@ -1,0 +1,179 @@
+# Whether a string may be compiled as code (Trusted Types' and CSP's
+# question, TRUSTED_TYPES.md § 5.9): ECMA-262's HostEnsureCanCompileStrings,
+# as a runtime callback. eval, direct or indirect, asks it of the string it
+# is about to compile, be that its argument or the code
+# JS_SetHostCodeForEval's callback gave for an object; the Function
+# constructor and its generator, async and async-generator kin ask it of the
+# whole function they assembled. It is asked in the realm of the function
+# called, before the parse, and may run script; nonzero, with an exception
+# pending, is what the caller throws. 0071's question moves out of
+# JS_EvalObject, which is upstream's again, into js_eval_value, the way eval
+# alone takes to it, so the constructor's call to JS_EvalObject asks nothing
+# twice. With no callback, both are as they were.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -381,6 +381,9 @@
+     /* os64: what a non-string argument to eval stands for (JS_SetHostCodeForEval) */
+     JSHostCodeForEval *host_code_for_eval;
+     void *host_code_for_eval_opaque;
++    /* os64: whether a string may be compiled as code (JS_SetHostCanCompile) */
++    JSHostCanCompile *host_can_compile;
++    void *host_can_compile_opaque;
+ 
+     JSHostPromiseRejectionTracker *host_promise_rejection_tracker;
+     void *host_promise_rejection_tracker_opaque;
+@@ -1338,6 +1341,8 @@
+                                             JSValue val, BOOL is_array_ctor);
+ static JSValue JS_EvalObject(JSContext *ctx, JSValueConst this_obj,
+                              JSValueConst val, int flags, int scope_idx);
++static JSValue js_eval_value(JSContext *ctx, JSValueConst this_obj,
++                             JSValueConst val, int flags, int scope_idx);
+ JSValue __attribute__((format(printf, 2, 3))) JS_ThrowInternalError(JSContext *ctx, const char *fmt, ...);
+ static __maybe_unused void JS_DumpAtoms(JSRuntime *rt);
+ static __maybe_unused void JS_DumpString(JSRuntime *rt, const JSString *p);
+@@ -2648,6 +2653,13 @@
+     rt->host_code_for_eval_opaque = opaque;
+ }
+ 
++/* os64 */
++void JS_SetHostCanCompile(JSRuntime *rt, JSHostCanCompile *cb, void *opaque)
++{
++    rt->host_can_compile = cb;
++    rt->host_can_compile_opaque = opaque;
++}
++
+ void JS_SetCanBlock(JSRuntime *rt, BOOL can_block)
+ {
+     rt->can_block = can_block;
+@@ -21855,7 +21867,7 @@
+                         obj = call_argv[0];
+                     else
+                         obj = JS_UNDEFINED;
+-                    ret_val = JS_EvalObject(ctx, JS_UNDEFINED, obj,
++                    ret_val = js_eval_value(ctx, JS_UNDEFINED, obj,
+                                             JS_EVAL_TYPE_DIRECT, scope_idx);
+                 } else {
+                     ret_val = JS_CallInternal(ctx, call_argv[-1], JS_UNDEFINED,
+@@ -21888,7 +21900,7 @@
+                         obj = tab[0];
+                     else
+                         obj = JS_UNDEFINED;
+-                    ret_val = JS_EvalObject(ctx, JS_UNDEFINED, obj,
++                    ret_val = js_eval_value(ctx, JS_UNDEFINED, obj,
+                                             JS_EVAL_TYPE_DIRECT, scope_idx);
+                 } else {
+                     ret_val = JS_Call(ctx, sp[-2], JS_UNDEFINED, len,
+@@ -41359,32 +41371,55 @@
+ static JSValue JS_EvalObject(JSContext *ctx, JSValueConst this_obj,
+                              JSValueConst val, int flags, int scope_idx)
+ {
+-    JSValue ret, code;
++    JSValue ret;
+     const char *str;
+     size_t len;
+ 
+-    if (!JS_IsString(val)) {
++    if (!JS_IsString(val))
++        return JS_DupValue(ctx, val);
++    str = JS_ToCStringLen(ctx, &len, val);
++    if (!str)
++        return JS_EXCEPTION;
++    ret = JS_EvalInternal(ctx, this_obj, str, len, "<input>", flags, scope_idx);
++    JS_FreeCString(ctx, str);
++    return ret;
++}
++
++/* os64: eval's own way to JS_EvalObject, direct or indirect. The Function
++   constructor goes to JS_EvalObject by itself, so each asks the host's
++   JSHostCanCompile once, by its own kind. */
++static JSValue js_eval_value(JSContext *ctx, JSValueConst this_obj,
++                             JSValueConst val, int flags, int scope_idx)
++{
++    JSRuntime *rt = ctx->rt;
++    JSValue ret, code;
++    BOOL trusted = FALSE;
++
++    if (JS_IsString(val)) {
++        code = JS_DupValue(ctx, val);
++    } else {
+         /* os64: HostGetCodeForEval. The host may say an object stands for
+            code (a TrustedScript's text); anything else it answers, and any
+            object with no host, is returned unevaluated as upstream does. */
+-        if (!JS_IsObject(val) || !ctx->rt->host_code_for_eval)
++        if (!JS_IsObject(val) || !rt->host_code_for_eval)
+             return JS_DupValue(ctx, val);
+-        code = ctx->rt->host_code_for_eval(ctx, val, ctx->rt->host_code_for_eval_opaque);
++        code = rt->host_code_for_eval(ctx, val, rt->host_code_for_eval_opaque);
+         if (JS_IsException(code))
+             return code;
+         if (!JS_IsString(code)) {
+             JS_FreeValue(ctx, code);
+             return JS_DupValue(ctx, val);
+         }
+-        str = JS_ToCStringLen(ctx, &len, code);
+-        JS_FreeValue(ctx, code);
+-    } else {
+-        str = JS_ToCStringLen(ctx, &len, val);
++        trusted = TRUE;
+     }
+-    if (!str)
++    /* It may run script: `code` is this function's own. */
++    if (rt->host_can_compile &&
++        rt->host_can_compile(ctx, code, JS_HOST_COMPILE_EVAL, trusted, rt->host_can_compile_opaque)) {
++        JS_FreeValue(ctx, code);
+         return JS_EXCEPTION;
+-    ret = JS_EvalInternal(ctx, this_obj, str, len, "<input>", flags, scope_idx);
+-    JS_FreeCString(ctx, str);
++    }
++    ret = JS_EvalObject(ctx, this_obj, code, flags, scope_idx);
++    JS_FreeValue(ctx, code);
+     return ret;
+ }
+ 
+@@ -44008,7 +44043,7 @@
+ static JSValue js_global_eval(JSContext *ctx, JSValueConst this_val,
+                               int argc, JSValueConst *argv)
+ {
+-    return JS_EvalObject(ctx, js_global_this(ctx), argv[0], JS_EVAL_TYPE_INDIRECT, -1);
++    return js_eval_value(ctx, js_global_this(ctx), argv[0], JS_EVAL_TYPE_INDIRECT, -1);
+ }
+ 
+ static JSValue js_global_isNaN(JSContext *ctx, JSValueConst this_val,
+@@ -45267,6 +45302,12 @@
+     if (JS_IsException(s))
+         goto fail1;
+ 
++    /* os64: may run script; `s` is this function's own */
++    if (ctx->rt->host_can_compile &&
++        ctx->rt->host_can_compile(ctx, s, JS_HOST_COMPILE_FUNCTION, FALSE, ctx->rt->host_can_compile_opaque)) {
++        JS_FreeValue(ctx, s);
++        goto fail1;
++    }
+     obj = JS_EvalObject(ctx, ctx->global_obj, s, JS_EVAL_TYPE_INDIRECT, -1);
+     JS_FreeValue(ctx, s);
+     if (JS_IsException(obj))
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1364,6 +1364,22 @@
+    With no callback set, both behave as upstream's. */
+ typedef JSValue JSHostCodeForEval(JSContext *ctx, JSValueConst obj, void *opaque);
+ void JS_SetHostCodeForEval(JSRuntime *rt, JSHostCodeForEval *cb, void *opaque);
++/* os64: HostEnsureCanCompileStrings. The callback is asked, before the
++   parse, whether `source`, a string, may be compiled as code, with ctx the
++   realm of the eval function or constructor called; 0 compiles it, nonzero
++   with an exception pending is what eval or the constructor throws. It may
++   run script, and cannot change the source.
++   - JS_HOST_COMPILE_EVAL: eval, direct or indirect, of a string, or of the
++     code JSHostCodeForEval gave for an object (`trusted` is then true).
++     eval of anything else compiles nothing and asks nothing.
++   - JS_HOST_COMPILE_FUNCTION: Function and the generator, async and
++     async-generator constructors; `source` is the whole function they
++     assembled and `trusted` false, whatever their arguments were.
++   JS_Eval and its kin do not ask. With no callback set, all compile. */
++enum { JS_HOST_COMPILE_EVAL, JS_HOST_COMPILE_FUNCTION };
++typedef int JSHostCanCompile(JSContext *ctx, JSValueConst source, int kind,
++                             JS_BOOL trusted, void *opaque);
++void JS_SetHostCanCompile(JSRuntime *rt, JSHostCanCompile *cb, void *opaque);
+ /* if can_block is TRUE, Atomics.wait() can be used */
+ void JS_SetCanBlock(JSRuntime *rt, JS_BOOL can_block);
+ /* select which debug info is stripped from the compiled code */

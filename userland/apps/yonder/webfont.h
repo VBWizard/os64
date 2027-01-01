@@ -1,10 +1,9 @@
 #ifndef YONDER_WEBFONT_H
 #define YONDER_WEBFONT_H
 
-// A page's font file on the work pool (PILE3.md § Web fonts): its bytes
-// fetched, or read from a file, and turned on the worker into a plain SFNT
-// — a WOFF unwrapped (font_unwrap.h) — so the window's thread, which owns
-// the text context, only opens it.
+// The worker fetches the font and returns a plain SFNT. It unwraps WOFF
+// through font_unwrap.h and WOFF2 through the backend. The window thread
+// owns the text context and opens the result (PILE3.md § Web fonts).
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -17,8 +16,8 @@
 #include "way/way.h"
 
 // What one font job may cost, declared to the pool: the file, at most
-// OS64_FONT_FILE_MAX, and the SFNT a WOFF unwraps to beside it.
-#define WEBFONT_RESERVE ((size_t)OS64_FONT_FILE_MAX + YONDER_FONT_SFNT_MAX)
+// OS64_FONT_FILE_MAX, the scratch engine and the independent SFNT copy.
+#define WEBFONT_RESERVE ((size_t)OS64_FONT_FILE_MAX + OS64_FONT_MEMORY_MAX + YONDER_FONT_SFNT_MAX)
 
 typedef struct {
     uint32_t kind;                  // YONDER_JOB_FONT
@@ -34,6 +33,10 @@ typedef struct {
     // A blob: address's entry (BLOB_URLS.md), held: the face is read from
     // its bytes in place, and yonder_webfont_release lets it go.
     struct os64_dom_blob *blob;
+    // What hears its requests for the record's messages (net_record.h),
+    // the hooks' tap; NULL for nothing. The job's own hold, which
+    // yonder_webfont_release lets go.
+    struct yonder_net_tap *tap;
 } yonder_webfont_job_t;
 
 // The file as a plain SFNT, or why there is none. `container` is what the
@@ -46,8 +49,9 @@ typedef struct {
     bool fetched;                   // bytes came, whatever they were
     size_t got;                     // how many, as fetched or read
     // Why there is no SFNT, for the page's record: "HTTP 404", "did not
-    // fetch (tls-failed)", "an empty reply", "could not be read", "a WOFF2,
-    // not read yet", "not a font", "a broken WOFF (malformed container)".
+    // fetch (tls-failed)", "an empty reply", "could not be read",
+    // YONDER_LOCAL_REFUSED_WHY for a file the page may not read,
+    // "unsupported WOFF2", "not a font", "a broken WOFF (malformed container)".
     char why[64];
 } yonder_webfont_t;
 

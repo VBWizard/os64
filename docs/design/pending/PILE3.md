@@ -172,8 +172,8 @@ is worked from the one frame outside it.
   new layout's range, and found again by `flow_scroller_for`: an
   inline-block's first box is the atom on its line, not the container.
 - **A fragment link reveals its target in every box it is in**
-  (`flow_scroll_reveal`, the door's because `scrollIntoView` will want it
-  too): innermost first, each box asked to show the TARGET where the boxes
+  (`flow_scroll_reveal`, the door's because `scrollIntoView` walks the same
+  way, `flow_scroll_reveal_aligned`): innermost first, each box asked to show the TARGET where the boxes
   inside have moved it — not the box inside it, which may be wider than
   its view (CSSOM View's walk; Quinn, #201) — its top at the box's top,
   and across as little as shows it, as Firefox and Chrome reveal a
@@ -549,7 +549,7 @@ Chrome draws it.
 | Every layer of a list | — | done in S4c, below |
 | `background-clip: text` | — | done in S7c, § The text clip, below (the canvas's background is still drawn across the canvas whatever the clip says, as § 2.11.1 says and Chrome draws it) |
 | An inline box's origin and clip boxes | a piece in the public tree is its content area — inline padding and borders are neither laid out nor drawn — so every box of a piece is the piece itself | a page whose padded inline background matters |
-| A content box with percentage padding | the tree does not carry the width a percentage padding resolved against, so it counts as none, as for an atom's content | a page whose content-box background sits wrong |
+| A content box with percentage padding | done for every box but an inline box's piece, in forms paint P3a: `yonder_box_edge` reads the content box layout placed. A piece has no content box of its own, so a percentage padding still counts as none there | a page whose padded inline background matters, as the row above |
 | A scaled picture's smoothing | — | done in § Zoom, below |
 
 ## Layers (slice S4c)
@@ -1911,12 +1911,14 @@ window's whole view, libui's one rectangle, and counting the layout
 alone let a page whose paint costs twice its layout keep the window's
 thread busy all the time):
 
-- a page whose last frame — or, before there was one, its last layout —
-  took more than MOTION_COST_MS (200) lays out for no animation: its
+- a page whose last frame — or, before there was one, its quickest layout
+  (TRANSITIONS.md § 10, What a page costs before its first animation
+  frame) — took more than MOTION_COST_MS (200) lays out for no animation: its
   animations show what they were at the last layout made for another
   reason, but for those that tick, which are held to their own cost (§
-  Animations in place, What a tick may cost). One whose layout fails is its
-  last, as though it had cost too much. A frame over the limit is the
+  Animations in place, What a tick may cost). Its transitions are
+  finished, their ends shown (TRANSITIONS.md § 10). One whose layout fails
+  is its last, as though it had cost too much. A frame over the limit is the
   page's last too: nothing measures a cheaper one after it, so its
   animations stay still until the page is left. A page the cost rule
   stops is SAID, for a page whose animations stopped looks like a page
@@ -1929,17 +1931,20 @@ thread busy all the time):
   paused: …`). It is the page's state at its tree's time, in view or
   not, and only for a half with a change still to show
   (`flow_motion_pending_in`: not one paused, over, or of nothing that
-  can show). The window loop asks before each paint and
-  after a frame's paint ends, so whatever changes it — a frame, a
-  layout, a script's rebuild, the settings — is said once, and painted.
+  can show); a page that holds none still and has ended a transition for
+  the rule says it is `TOO SLOW TO ANIMATE` in the same place
+  (TRANSITIONS.md § 10, What a stopped page says). The window loop asks
+  before each paint and after a frame's paint ends, so whatever changes
+  it — a frame, a layout, a script's rebuild, the settings — is said
+  once, and painted.
   The standing line's own notices come before the address, which takes
   what they and the modes leave, so a long address never cuts one off.
   The record follows the
   pause out: `off` when animations are turned off, `none` when none has
   a change left to show, and `running` when a layout before the page's
-  first frame came in under the limit. A page with nothing to show,
-  animations turned off, or a frame that failed (said where it failed)
-  says nothing of it;
+  first frame came in under the limit. A page with nothing to show and
+  nothing ended says nothing of it, nor does one with animations turned
+  off; and a frame that failed is said where it failed;
 - otherwise the next frame waits until twice the last one's cost has
   passed since its paint ended — at most a third of the window's time
   spent on motion — and is not due at all while a frame, a layout's or a
@@ -2133,9 +2138,13 @@ half the time — and then for a frame of the display, and a tick
 frame over MOTION_COST_MS stops the ticks as a layout over it stops the
 layouts. A frame of either half waiting for its paint is the only frame:
 no next one, of either half, is due until it is painted and its cost is
-whole, so no batch of events makes frames nobody sees. So a page whose layouts cost too much — danlegt's took 223 ms
-on the P5 — keeps its ticking animations moving. Each stopped half is
-said by the status row's mode, naming its kind of frame — `SOME
+whole, so no batch of events makes frames nobody sees. So a page whose
+layouts cost too much — danlegt's took 223 ms on the P5 — keeps its
+ticking CSS animations moving; its transitions are over at once, those
+that tick with them (TRANSITIONS.md § 10, which also has what a page says
+when it holds nothing still and only ended transitions). A stopped half
+that holds something still is said by the status row's mode, naming its
+kind of frame — `SOME
 ANIMATIONS PAUSED: a layout's frame took 223 ms, over 200 | ` while the
 other half still has changes to show and runs, `ANIMATIONS PAUSED: …`
 when nothing that has one runs (`a tick's frame took`, and before a
@@ -2298,8 +2307,9 @@ never a computed style. When transitions are built, a read N2 answers must
 leave a checkpoint of the judged elements' inline styles (or restyle them),
 so that the before-change style is the one at the read.
 
-What starts transitions in yonder today is almost nothing. `:hover`
-never matches (libgarb's `P_USER_ACTION`); scripts are off unless the
+(As this was written; transitions are TRANSITIONS.md's now, and `:hover`
+HOVER.md's.) What starts transitions in yonder is almost nothing. `:hover`
+never matches; scripts are off unless the
 person turns them on; a resize or a zoom remains. The census's
 transitions are on elements a hover restyles — a third of them at the
 least — and name the properties a hover changes (§ What the pages ask);
@@ -2312,7 +2322,7 @@ the perf slice.
 
 | Debt | Why it waits | Trigger |
 |---|---|---|
-| Transitions, and `:hover` with them | § Transitions: their trigger is hover, and hover is a restyle and a layout per move | the perf slice: they are the slice after it (Chris, 10/14: "as long as we don't forget") |
+| ~~Transitions, and `:hover` with them~~ **PAID 2026-12-21** (transitions, TRANSITIONS.md) **and 2026-12-26** (`:hover` and `:active`, HOVER.md) | — | — |
 | ~~The animation events and the Web Animations API~~ **PAID 2026-11-09** (WEB_ANIMATIONS.md slices A, B1 and B2: `animate()`, `getAnimations()` with `CSSAnimation`, and the four CSS animation events) | — | — |
 | `animation-composition`, `animation-timeline` (scroll-driven), `animation-range`, view transitions | newer levels. GitHub writes `animation-timeline: scroll(self)` 15 times, outside `@supports`, on animations of no duration that set custom properties: run on the clock they end as they start and show nothing, as in a browser without scroll timelines | a page that runs on scroll |
 | `display` in a keyframe | ignored: an animated display builds and unbuilds boxes, and browsers began animating it only lately | a page that animates it |
@@ -2484,7 +2494,7 @@ Chrome's gets WOFF2, yonder's own (`yonder/1.0 (os64)`) TrueType — so
 the Settings window's Chrome preset is a WOFF2 reader's or nothing.
 danlegt's six faces are `.ttf`.
 
-### What is there
+### Starting point before S9
 
 Nothing of web fonts, and most of what they need. libgarb reads an
 `@font-face` for its family name alone and counts it skipped
@@ -2608,10 +2618,11 @@ nothing until it does (booked below). The test is the whole document's,
 not the family's, so it fetches early, never late. Each face is fetched once a page, through
 the pool as a picture is, under the disk cache, from its first `src`
 yonder can read: a `format()` it cannot read is passed over unfetched
-(Fonts 4 § 4.3) — `woff2-variations` among them, since the backend
-refuses `fvar` — and a `url()` with no `format()` is fetched and known by
+(Fonts 4 § 4.3). The quoted variation format hints and
+`tech(variations)` select the [S9c profile](VARIABLE_FONTS.md).
+A `url()` with no `format()` is fetched and known by
 its signature (`wOFF`, `wOF2`, `0x00010000`, `OTTO`, `true`). A fetch
-that fails, or bytes refused (a variable font, a collection, a broken
+that fails, or bytes refused (an unsupported profile, a collection, a broken
 container), go on to the next `src`.
 
 **Where the bytes become a face.** On the WORKER, the one that fetched
@@ -2658,51 +2669,30 @@ two-byte header and Adler-32 — is HOISTED into libgzip as the zlib door
 beside the raw one, and libpng calls it, in this slice: the unwrapper
 does not become the tree's second private copy of it.
 
-**WOFF2.** FreeType's own reader, which reconstructs the transformed
-tables, with Google's Brotli decoder vendored beneath it. Not "beside
-it, with the option on": `woff2_decompress` calls the one-shot
-`BrotliDecoderDecompress`, whose state takes no allocator, so every
-allocation it makes goes to libc `malloc` — and libfreetype.so is a
-leaf with no `DT_NEEDED`, built `--no-undefined`, whose port POISONS
-`malloc` so that no process-wide heap reaches the engine. So the port
-carries a PATCH to `woff2_decompress`:
-`BrotliDecoderCreateInstance(alloc, free, stream->memory)` and
-`BrotliDecoderDecompressStream` over the whole input into a buffer of
-exactly the declared size, with two thunks over `FT_Memory`'s alloc and
-free. Brotli's working set is then charged to the engine's budget; a
-refused allocation surfaces as FreeType's `Out_Of_Memory`, so the
-backend's allocation accounting and the host harness's denial sweep
-reach inside the decoder; and a stream longer than `totalSfntSize`
-declares (`NEEDS_MORE_OUTPUT` with the buffer full) is `Invalid_Table`,
-which is what the one-shot's length check meant. It is the port's FIRST
-os64-authored patch — `patches/` holds upstream's own fixes by SHA, and
-the README's policy row changes with it. Brotli's `<stdlib.h>` and
-`<string.h>` map onto `ftport_*` through compat headers under `port/`
-(libwebp's and libjpeg's `port/compat/` are the precedent), built under
-the leaf's own flags (`-fno-builtin -fno-tree-loop-distribute-patterns
--fvisibility=hidden`), with nothing new in `exports.map`. Brotli is
-pinned as FreeType is — version, archive sha256 and per-file digests in
-the import tool and `manifest.json`, `--verify` re-hashing them, the
-decoder's `c/common` and `c/dec` only, no encoder — its MIT licence
-recorded beside FreeType's; its 122 KB static dictionary lands in
-`.rodata`, and the library's growth is said. The post-tag
-`sfwoff2.c` and `woff2tags.c` fixes UPSTREAM_REVIEW skipped as "modules
-this build does not compile" are walked again by the audit's own
-method, since this build compiles them. A variable face that arrives
-without its hint is refused before the decode: WOFF2's table directory
-is not compressed, and names `fvar`.
+**WOFF2.** The worker creates a scratch engine and calls the optional
+`unwrap_woff2` backend operation. FreeType's ordinary face loader keeps
+its Brotli option off. The port builds the WOFF2 reader separately in
+`port/woff2.c`, with the adapter and patches documented in
+[UPSTREAM_REVIEW.md](../../../userland/libfreetype/UPSTREAM_REVIEW.md#woff2-source-selection-2026-12-29).
+The reader checks the single-face flavor and rejects `CFF2` before Brotli.
+It retains `fvar` for the web face opener. The window opens that base at file
+defaults and shares the SFNT across the selected instances.
 
-**What it costs.** At most 256 faces a page known; each face's SFNT
-once in the text context however many sizes draw it, the containers
-unwrapped on the worker and let go there. The worker's transient for a
-WOFF2 face: the compressed bytes, Brotli's ring buffer — the smallest
-power of two holding the output when its canny allocation is on
-(`BrotliCalculateRingBufferSize`; whether `BrotliDecoderStateInit` turns
-it on by default is checked against `c/dec/state.c` when it is
-vendored), so a 40 KB Latin face is no 16 MiB window — the glyf and loca
-rebuild buffers, and the SFNT, up to `WOFF2_DEFAULT_MAX_SIZE` (30 MiB).
-The record says each face: fetched, from which `src`, its format, its
-open time, refused and why.
+The decoder uses `BrotliDecoderCreateInstance` with callbacks over
+`FT_Memory`. The stream must consume the compressed block and emit the
+sum of the directory's transformed lengths. The header's
+`totalSfntSize` estimates a different quantity, the reconstructed SFNT.
+The size of a reconstructed `glyf` table may differ from its original
+length ([WOFF2 §§3–5](https://www.w3.org/TR/WOFF2/)).
+
+**What it costs.** At most 256 faces a page known. The text context keeps
+one SFNT per content across sizes. A font job reserves 192 MiB for a
+32 MiB input, a 128 MiB scratch engine and a 32 MiB independent result.
+Within the scratch budget the reader limits transformed data to 64 MiB
+and uses `WOFF2_DEFAULT_MAX_SIZE` (30 MiB) for SFNT writes. Brotli
+enables adaptive ring-buffer sizing. The worker frees the engine before
+returning. The page owns the result until it opens or discards it.
+The record reports the source, container and failures.
 
 ### Slices
 
@@ -2725,6 +2715,101 @@ Brotli vendored and pinned, the port's patch, the backend's verb, the
 audit rows walked again; then the Chrome preset, and the 24 hosts that
 serve nothing else, draw their faces — S9b's page uses the preset.
 
+| S9b task | Status | PR |
+|---|---|---|
+| S9b WOFF2 static web fonts | Done | #1091 |
+| S9b.1 Pin Brotli, review and port the FreeType reader | Done | #1091 |
+| S9b.1a Backport dd5a2c3. ADDED 2026-12-29 because upstream corrected reconstructed glyph lengths after the pin | Done | #1091 |
+| S9b.2 Add the optional backend operation and bound scratch memory | Done | #1091 |
+| S9b.3 Select and decode sources in Yonder and its frames | Done | #1091 |
+| S9b.4 Verify licensed fixtures, allocation recovery and native build | Done | #1091 |
+| S9b.5 Check the guest gallery and live pages on hardware | Passed | #1091 |
+| S9b.6 Test transformed `hmtx` reconstruction. ADDED 2026-12-29 because the four fixtures use untransformed metrics ([review](https://github.com/VBWizard/os64/pull/1091#discussion_r5090710110)). Check advances and side bearings for flags 1, 2 and 3, and rejection of flags 0 and a truncated array. | Verified in S9c.2 | #1093 |
+
+The S9b guest checks use the Chrome on Windows preset. Open
+`tools/pages/ligatures.html` with the [three Material Icons copies](TEXT_LIGATURES.md#guest-page).
+The WOFF2 row should match the other two. Open `/tests/pages/woff2-live.html`
+in the guest or serve it over HTTP with `tools/pages_serve.py`. Both routes
+loaded Material Icons (128,352 bytes) and Inconsolata (17,664 bytes)
+as WOFF2 from Google Fonts in the December 29 QEMU run. The stylesheet's
+unsupported `direction` property was reported separately.
+
+On 2026-12-29 one QEMU guest stopped responding after closing the
+kudakurage.com WOFF 1 page. Yonder had exited with status 0. A fresh
+guest repeated the visit, exit and sync, then passed `fonttest` and
+`texttest`. The cause remains unknown.
+
+The hardware check on build `9c27f9eef` passed the local WOFF2 icon row,
+the live Google Fonts page, the [Materialize gallery](https://materializecss.com/icons.html)
+and the [MDN typography example](https://mdn.github.io/learning-area/css/web-fonts/web-font-finished.html).
+QEMU records confirmed that Materialize opened Material Icons and MDN
+opened Cicle Fina and Zantroke as WOFF2. The signed-in Google menu
+still falls back because its [Google Symbols face is variable](TEXT_LIGATURES.md#live-menu-with-woff2).
+
+The [layout benchmark](TEXT_LIGATURES.md) on `wikipedia-html.html`
+used six alternating pairs of runs with six warm layouts per process.
+Median CPU time was 53.16 ms before S9b and 52.33 ms with it.
+The middle halves overlapped (52.58–54.05 ms and 52.01–53.49 ms).
+Both produced 7,098 runs, 81,751 glyphs and 197 Latin f ligatures.
+This measures layout with an open face. Network and reconstruction
+costs are outside the timing.
+
+### S9c Variable web fonts
+
+| Task | Status | PR |
+|---|---|---|
+| S9c TrueType variable instances through layout and paint, including the signed-in profile menu | In progress | #1093 |
+| S9c.1 Define the supported axes, instance contract, bounds and acceptance checks | Design accepted | #1093 |
+| S9c.1a Capture computed settings, weight matching and capability checks. ADDED 2026-12-29 because review requested browser evidence for the CSS contract | [Chrome 159 and Firefox 161 captured](VARIABLE_FONTS_CAPTURES.md) | #1093 |
+| S9c.1b Pin WPT targets and exclusions. ADDED 2026-12-29 because the shared sparse checkout omits css-fonts | [Targets pinned](VARIABLE_FONTS_WPT.md) | #1093 |
+| S9c.2 Complete S9b.6, review the FreeType GX build and open immutable instances | [Local checks](VARIABLE_FONTS.md#s9c2-host-evidence--2026-12-29), review fixes accepted at `9da6d97e3` | #1093 |
+| S9c.2a Exercise transformed horizontal metrics and malformed streams (S9b.6) | Verified locally | #1093 |
+| S9c.2a.1 Bound transformed metrics and read plain glyph offsets correctly. ADDED 2026-12-29 because the short and extra arrays passed and the plain outline path read the wrong fields | Verified locally | #1093 |
+| S9c.2b Revisit upstream GX changes and verify the import | Verified locally | #1093 |
+| S9c.2b.1 Backport the matching blend cleanup hunk. ADDED 2026-12-29 because an allocation denial left the axis metadata absent during cleanup | Verified locally | #1093 |
+| S9c.2c Preflight variable SFNT and add the backend instance operation | Verified locally | #1093 |
+| S9c.2c.1 Handle lazy variation metrics under memory pressure. ADDED 2026-12-29 because four denied allocations still returned an outline | Verified locally | #1093 |
+| S9c.2d Add immutable text handles, coordinate queries and lifetime tests | Verified locally | #1093 |
+| S9c.2e Verify hosted and native builds, memory pressure and real font opens | Local sample passed, census unavailable | #1093 |
+| S9c.2f Raise the static ligature limits too. ADDED 2026-12-29 because a pinned static instance carries the same name set | Verified locally | #1093 |
+| S9c.2g Keep the TrueType interpreter enabled and repair autofit recovery. ADDED 2026-12-29 because review found the documented setting disagreed with the build and retries could reuse partial measurements | Verified with `f75a2d684` | #1093 |
+| S9c.2h Restore the four range tests in the mutation harness. ADDED 2026-12-29 because review found stale source matches | Verified locally | #1093 |
+| S9c.2i Accept unmapped axes and distinguish absent from malformed `gvar`. ADDED 2026-12-29 because review identified two preflight errors | Verified locally | #1093 |
+| S9c.3 Select GSUB features per instance and apply single substitutions alongside ligatures | [Local checks](VARIABLE_FONTS.md#s9c3-host-evidence--2026-12-29), accepted at `9da6d97e3` | #1093 |
+| S9c.3a Select the first supported variation record at the normalized coordinates and resolve feature replacements | Verified locally | #1093 |
+| S9c.3b Apply ordered single and ligature passes and isolate unsupported optional rclt lookups | Verified locally | #1093 |
+| S9c.3c Share bounded plans by mask and selected program, including refusal and eviction tests | Verified locally | #1093 |
+| S9c.3d Check generated cases, selection boundaries, resource limits and plan costs | Verified locally | #1093 |
+| S9c.3e Compare original Google Symbols with HarfBuzz and verify native and hosted builds | Verified locally | #1093 |
+| S9c.3f Verify the generated two-axis WOFF2 in guest texttest. ADDED 2026-12-29 to check that the native shared libraries select the same glyphs as the hosted build | Verified locally | #1093 |
+| S9c.4 Carry CSS axis settings and numeric weights through style, matching and measurement | Reviewed with S9c.5 at `9da6d97e3`, accepted | #1093 |
+| S9c.4a Parse and serialize element settings, descriptors and weight ranges | Verified locally | #1093 |
+| S9c.4b Handle inheritance, shorthand reset, style copies, invalidation and computed lists | Verified locally | #1093 |
+| S9c.4c Carry fractional weight and endpoint samples through motion and resolver requests | Verified locally | #1093 |
+| S9c.4d Test CSS, motion and supported WPT cases | 61 focused assertions passed. See [automated checks and limitations](VARIABLE_FONTS_WPT.md) | #1093 |
+| S9c.5 Enable variable sources, cache resolved instances and report the selected axes in Yonder and frames | Reviewed with S9c.4 at `9da6d97e3`, accepted | #1093 |
+| S9c.5a Resolve settings in file order and match web rules at the requested weight | Verified locally | #1093 |
+| S9c.5b Reuse immutable handles with bounded retry and fallback | Verified locally | #1093 |
+| S9c.5c Apply format and technology hints, capabilities and source selection together | Verified locally | #1093 |
+| S9c.5d Verify root and frame selection, retained runs, diagnostics and builds | Verified locally | #1093 |
+| S9c.5e Exercise bounded retries when the cache key allocation itself fails. ADDED 2026-12-29 because the owned key can be refused before a face opens | Verified locally | #1093 |
+| S9c.6 Verify reference glyphs, layout cost, guest fixtures, hardware and the live menu | In progress | #1093 |
+| S9c.6a Compare generated two-axis SFNT, WOFF and WOFF2 in a local root and frame gallery | Verified in QEMU | #1093 |
+| S9c.6b Recheck the pinned Symbols face and cost of alternating layouts and instances | Verified locally | #1093 |
+| S9c.6c Run hosted, native and guest regression checks including page exit and sync | Local suites passed, full census and extended coverage open | #1093 |
+| S9c.6d Verify the gallery and signed-in menu on hardware including actions and reopening | Gallery and visible menu icons passed again on hardware at `10aa1e092`. Retained face and axes, actions and reopening pending | #1093 |
+| S9c.6e Release process-lifetime Canvas test state before checking the gallery heap. ADDED 2026-12-29 because the resolver rebuild reproduced the same final count failure on the parent branch | Heap check passed, eight pixel buffers identical | #1093 |
+| S9c.6f Stage the three variable fonts beside both gallery documents and share the WOFF2 with texttest. ADDED 2026-12-29 because the flat pages lot omitted nested font files on hardware | LIST and GET verified, gallery and texttest passed in QEMU | #1093 |
+| S9c.6g Check gallery font routing after installation. ADDED 2026-12-29 because a local suffix rule separated the TrueType file from the two WOFF files | Shipped routing test passed, installed gallery bytes verified after copying the TrueType fixture | #1093 |
+| S9c.6h Account for retained frame font keys and their copied ranges. ADDED 2026-12-30 because review found those allocations missing from the root count | Frame checks and four key mutations passed | #1093 |
+| S9c.6i Explain both font galleries on the pages and record the feature limits. ADDED 2026-12-30 because review found invisible setup instructions and two compatibility gaps | Updated both pages and DEBTS | #1093 |
+| S9c.6j Verify the WPT runner and record remaining coverage. ADDED 2026-12-30 to separate runner checks from the focused CSS assertions after review | Runner self-test and both profiles passed their gates, one composition discrepancy recorded | #1093 |
+| S9c.6k Check the GSUB and resolver rules with targeted mutations. ADDED 2026-12-30 for the review wrap-up | Ten mutations caught | #1093 |
+| S9c.6l Respect the Modern Web switch for CSS event delivery. ADDED 2026-12-30 because the CSS Fonts WPT run with the switch off reached an absent event prototype on both the parent and integration builds | Both DOM profiles and the two WPT switch runs passed their gates | #1093 |
+| S9c.6m Check the variable WOFF2 fixture through the text API after known variation table errors. ADDED 2026-12-30 to test rejection, optional metric fallback and clean reopening together | Four recovery cases passed | #1093 |
+| S9c.6n Recheck the retry mutations after adding root accounting. ADDED 2026-12-30 because a source match still assumed the zoom check came first | Four retry mutations caught, no newly broken matches reported | #1093 |
+| S9c.6o Compare the settled guest weight pairs and references. ADDED 2026-12-30 because the runner skips font downloads | Seven viewport comparisons and 14 face selections matched. Caret constraint on pair width recorded in DEBTS | #1093 |
+
 ### Booked
 
 | Debt | Why it waits | Trigger |
@@ -2732,15 +2817,16 @@ serve nothing else, draw their faces — S9b's page uses the preset.
 | `font-variant: small-caps` | 6 declarations on 2 census hosts: a face's small capitals, or capitals made smaller, split a run by case at another size | a page whose small capitals matter |
 | Synthetic bold and oblique (04-web-faces) | a family with only a regular face draws its bold regular | a page that asks a weight its faces lack and looks wrong for it |
 | Weights between 400 and 700, and `font-stretch` | the resolver is asked bold or not; stretch, first in Fonts 4's order, is not read | a page whose 300 or 500 or condensed face matters |
-| Variable fonts (`fvar`) and collections | the backend refuses them; 12 census faces are variable | a page that serves only a variable face |
+| Variable fonts (`fvar`) | The web opener accepts the TrueType variation profile. Twelve census faces are variable. | [S9c](VARIABLE_FONTS.md) covers the Google profile menu's Google Symbols face (`FILL` axis). |
+| Font collections | The backend accepts single faces. | A page that requires a collection. |
 | `font-display` honoured — `block` and `optional` | yonder swaps every face (above) | a page that is worse for it |
-| Glyphs chosen by ligature — Google's Material Icons, where the text `menu` becomes one glyph | os64 has no shaping, so such text draws as the word whatever face arrives | the shaping slice, or a page whose icons are only words |
+| Ligatures beyond the [Western GSUB profile](TEXT_LIGATURES.md) | Static Material Icons works through `rlig`. Contextual rules, lookup flags and script-specific shaping are outside this profile | a face requiring those rules |
 | Faces kept open across pages — keyed by address and content, so a page visited again (danlegt, Chris's check-out page) neither unwraps nor opens its faces again | the disk cache already keeps the bytes across visits and boots (CACHE.md), so what repeats is milliseconds a page, not a download | a session whose page loads measure the faces' open time worth keeping |
 | A downloaded face installed for the system (`/home/fonts`, fonts.conf) | a web font is licensed to the site that serves it, and many licences forbid it: only ever the person's own act, never automatic — a ruling for Chris | Chris asks for it |
 | The text context dropping a container's copy | moot while the worker hands the window's thread an SFNT; a `face_open` contract question if it ever opens a container | a context that opens WOFF itself |
 | Icon fonts whose characters are only in `content:` (Glyphicons, Font Awesome) | nothing lays out generated content (GARB.md's G5), so neither the running set nor a run ever holds those characters | G5's generated content, which adds them to the running set |
 | The CSS Font Loading API (`document.fonts`) | scripts' surface (Platform waits for its arc) | a page whose script waits on `document.fonts.ready` |
-| `font-feature-settings`, `font-variation-settings` | not read | a page whose ligatures or figures matter |
+| Additional OpenType features and `font-variation-settings` | `font-feature-settings` acts on `liga` and `rlig`. Other valid tags are retained. Variation settings are not read | a page relying on other features or axes |
 
 ### Proof
 
@@ -2770,15 +2856,15 @@ laid out before it was shown laid out again on screen to learn its
 faces, with a linked sheet's face resolved against the sheet; style then
 weight choosing the one face each ask wants, italic falling to normal; a
 composite's latest rules all wanted, later first; a range the text does
-not meet not fetched and one it meets fetched; `format('woff2')` passed
-over; a failed file on the record and the next source wanted; bytes the
+not meet not fetched and one it meets fetched; an unknown format skipped
+and `woff2` selected; a failed file on the record and the next source wanted; bytes the
 engine refuses failing too; at most four files out; eight faces and a
 name written twice still one list a layout takes; another page drawing
 none of the shown page's faces; a stale arrival let go; leaving
 cancelling and clearing; `MISSING font` for a family nothing serves and
 not for the system's own name. The worker's own suite
 (`tools/test_webfont_host.sh`): a file read, an SFNT and a WOFF fetched,
-a broken WOFF, a WOFF2, bytes that are no font, an error's body, an empty
+a broken WOFF, valid and truncated WOFF2, bytes that are no font, an error's body, an empty
 reply, a failed and a cancelled fetch, each to its reason, and every
 allocation refused in turn with nothing leaked. WOFF's container is os64's own code, not FreeType's, so its
 walk is the unwrapper's own (`tools/test_font_unwrap_host.sh`, S9a): WOFF
@@ -2791,15 +2877,15 @@ libgzip's zlib door against Python's zlib across chunk shapes with each
 part of its container broken, and libpng's own suite on it unchanged.
 WOFF2 (S9b) is FreeType's reader, so it goes through
 `tools/test_freetype_host.py`'s own walk — truncation at its ten
-lengths, the byte-by-byte corruption sweep, and allocation denial
-requiring recovery with no leak — with WOFF2 fixtures made from the four
-licensed faces, their derivation recorded as `fixtures/FIXTURES.md`
-records the rest; the host has neither `woff2_compress` nor Python's
-`brotli`, so the fixture generator is S9b's to bring.
+lengths, byte checks of the signature and file length, transformed
+length mismatches, and allocation denial requiring recovery with no leak.
+The four licensed WOFF2 fixtures and generator are recorded in
+`userland/libfreetype/fixtures/FIXTURES.md`. Compare glyph indices,
+metrics and rendered coverage with the original faces.
 Brotli's and FreeType's fuzzing upstream (OSS-Fuzz) is support, not the
 proof. In the guest, `tools/pages/pile3-fonts.html` (its fonts put beside it by
 `tools/pages/fonts.sh`): a `.otf`, a `.woff`, a face in two
-`unicode-range` halves, a `woff2` source passed over, a face never
+`unicode-range` halves, an unknown format passed over, two WOFF2 faces, a face never
 served, a range the page never uses, a family with no face and the
 system's own family by name, each beside its name; then danlegt and a Google
 Fonts page on the P5, by yonder's own agent (S9a) and the Chrome preset

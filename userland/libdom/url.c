@@ -69,14 +69,54 @@ static bool special(const char *scheme, size_t length)
     return default_port(scheme, length) != 0 || (length == 4 && os64_memcmp(scheme, "file", 4) == 0);
 }
 
-/* libway's, the one serialization of an origin in the tree: storage files
- * are named by it, so location.origin, URL's origin and a fetch's Origin
- * header may never disagree with it. */
+/* An ADDRESS's origin in libway's serialization, the tree's one, which
+ * location.origin and URL's origin read. A document's origin is serialized
+ * the same way (d_document_origin_text), so the two read alike wherever a
+ * document's origin is its address's; where it is not (an about:blank frame
+ * inherits its creator's, a host may make one opaque), storage and cookies
+ * follow the document's (d_document_origin). */
 bool d_origin(const char *url, char *out, size_t cap)
 {
     way_origin_t origin;
     way_origin_of(url, 0, &origin);
     return way_origin_serialize(&origin, out, cap);
+}
+
+bool d_address_origin(const char *url, way_origin_t *out)
+{
+    const char *address = url != NULL ? url : "about:blank";
+    char head[OS64_DOM_URL_MAX];
+    size_t n = 0;
+    while (address[n] != '\0' && address[n] != '?' && address[n] != '#' && n + 1 < sizeof(head)) {
+        head[n] = address[n];
+        n++;
+    }
+    head[n] = '\0';
+    return way_origin_of(head, 0, out);
+}
+
+void d_document_origin(const os64_dom_t *dom, way_origin_t *out)
+{
+    *out = dom->binding_origin != NULL ? *dom->binding_origin : dom->address_origin;
+}
+
+const way_origin_t *d_document_origin_at(const os64_dom_t *dom)
+{
+    return dom->binding_origin != NULL ? dom->binding_origin : &dom->address_origin;
+}
+
+bool d_document_origin_text(const os64_dom_t *dom, char *out, size_t cap)
+{
+    way_origin_t origin;
+    d_document_origin(dom, &origin);
+    return way_origin_serialize(&origin, out, cap);
+}
+
+bool d_document_storage_refused(const os64_dom_t *dom)
+{
+    way_origin_t origin;
+    d_document_origin(dom, &origin);
+    return origin.opaque && !origin.file;
 }
 
 /* An address taken apart: each component's span in the href. The
@@ -942,12 +982,13 @@ typedef struct {
 } Replaced;
 
 /* The probes made, for the DOM host to hold record conversion to a bound;
- * a count to read, not synchronized. */
+ * a count to read, kept with relaxed atomics since a worker's binding
+ * converts records on its own thread. */
 static uint64_t s_record_probes;
 
 uint64_t d_url_record_probes(void)
 {
-    return s_record_probes;
+    return __atomic_load_n(&s_record_probes, __ATOMIC_RELAXED);
 }
 
 static uint32_t key_hash(const char *key, size_t length)
@@ -962,7 +1003,7 @@ static size_t replaced_slot(const Replaced *r, const DParams *params, const char
 {
     size_t mask = r->nslots - 1;
     for (size_t at = key_hash(key, length) & mask;; at = (at + 1) & mask) {
-        s_record_probes++;
+        __atomic_add_fetch(&s_record_probes, 1, __ATOMIC_RELAXED);
         uint32_t held = r->slots[at];
         if (held == 0) return at;
         const DPair *pair = &params->pairs[held - 1];
@@ -1155,20 +1196,6 @@ static JSValue pair_value(JSContext *ctx, const DPair *pair, int kind)
     return array;
 }
 
-static JSValue iterator_result(JSContext *ctx, JSValue value, bool done)
-{
-    if (JS_IsException(value)) return value;
-    JSValue result = JS_NewObject(ctx);
-    if (JS_IsException(result) ||
-        JS_DefinePropertyValueStr(ctx, result, "value", value, JS_PROP_C_W_E) < 0 ||
-        JS_DefinePropertyValueStr(ctx, result, "done", JS_NewBool(ctx, done), JS_PROP_C_W_E) < 0) {
-        if (JS_IsException(result)) JS_FreeValue(ctx, value);
-        JS_FreeValue(ctx, result);
-        return JS_EXCEPTION;
-    }
-    return result;
-}
-
 static JSValue params_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic,
                              JSValue *data)
 {
@@ -1178,8 +1205,8 @@ static JSValue params_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         DIterator *it = JS_GetOpaque(self, os64_js_class_id(&iterator_slot));
         if (it == NULL) return JS_ThrowTypeError(ctx, "Expected a URLSearchParams Iterator");
         DParams *params = JS_GetOpaque(it->params, os64_js_class_id(&params_slot));
-        if (params == NULL || it->index >= params->count) return iterator_result(ctx, JS_UNDEFINED, true);
-        return iterator_result(ctx, pair_value(ctx, &params->pairs[it->index++], it->kind), false);
+        if (params == NULL || it->index >= params->count) return d_iterator_result(ctx, JS_UNDEFINED, true);
+        return d_iterator_result(ctx, pair_value(ctx, &params->pairs[it->index++], it->kind), false);
     }
     DParams *params = params_of(ctx, self);
     if (params == NULL) return JS_EXCEPTION;
@@ -1228,8 +1255,9 @@ static JSValue params_member(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (!d_synchronous_capture(dom, ctx, argv[0], &callback)) return JS_EXCEPTION;
         JSValue result = JS_UNDEFINED;
         JSValueConst that = argc > 1 ? argv[1] : JS_UNDEFINED;
+        /* d_synchronous_call asks at each call whether the callback can
+         * still run. */
         for (size_t i = 0; i < params->count; i++) {
-            if (!d_require_callback(dom, ctx, argv[0])) { result = JS_EXCEPTION; break; }
             JSValue args[3] = {JS_NewStringLen(ctx, params->pairs[i].value, params->pairs[i].value_length),
                                JS_NewStringLen(ctx, params->pairs[i].name, params->pairs[i].name_length),
                                JS_DupValue(ctx, self)};
@@ -1477,10 +1505,12 @@ int d_url_parse(os64_dom_t *dom, JSContext *ctx, JSValueConst input, char **out)
         d_error(ctx, "QuotaExceededError", "URL quota exceeded");
         return -1;
     }
-    /* The document's base URL (its <base href> as the tree stands), then
-     * the API's parse against it: UTF-8, whatever the document's own
-     * encoding, which only its links' queries are written in. */
-    bool parsed = os64_dom_resolve(dom->document, dom->url != NULL ? dom->url : "about:blank", "", *out,
+    /* The document's base URL (its <base href> as the tree stands, against
+     * its fallback base), then the API's parse against it: UTF-8, whatever
+     * the document's own encoding, which only its links' queries are
+     * written in. */
+    const char *fallback = d_fallback_base(dom);
+    bool parsed = os64_dom_resolve(dom->document, fallback != NULL ? fallback : "about:blank", "", *out,
                                    OS64_DOM_URL_MAX);
     char *base = parsed ? d_alloc_kind(dom, OS64_DOM_URL_MAX, OS64_DOM_MEM_URL) : NULL;
     if (parsed && base == NULL) {

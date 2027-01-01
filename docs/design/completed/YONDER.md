@@ -93,12 +93,13 @@ remaining gates before recommending scripts for ordinary browsing.
   carry and the config file keeps: no `#`, no space at either end, under
   `OS64_FETCH_AGENT_MAX`.
 - **A preset is a whole identity**: beside its string, every request
-  carries the lines that browser sends on every request, byte for byte
+  carries the lines that browser sends on such a request, byte for byte
   as it sends them: Chrome's client hints (`sec-ch-ua`,
   `sec-ch-ua-mobile`, `sec-ch-ua-platform`, to a potentially trustworthy
-  address only), Firefox's `Priority` for each kind of request, and
-  `Accept-Language` for Chrome, Firefox and Safari. yonder's own asks for
-  English too (`en-US,en;q=0.9`), as a real browser does. A typed agent,
+  address only, and not on a preflight or a worker's requests), Firefox's
+  `Priority` for each kind of request, and `Accept-Language` for Chrome,
+  Firefox and Safari. yonder's own asks for English too
+  (`en-US,en;q=0.9`), as other browsers do. A typed agent,
   Netscape and Lynx claim nothing beyond their strings. A default saved
   as a preset's earlier string (Chrome 154, Firefox 156) is read as that
   preset's current one (`yonder_agent_current`), lines and all. Every
@@ -106,7 +107,10 @@ remaining gates before recommending scripts for ordinary browsing.
   Metadata, `way/origin.h`).
 - **Apply** changes it for this window, from the next fetch on; **Save as
   default** writes `agent =` to `yonder.conf` at the top of the
-  configuration ladder, where every yonder reads it at start. An agent
+  configuration ladder, where every yonder reads it at start. There, and in
+  the window's field, a preset's name spelled exactly as the list spells it
+  (`agent = Chrome on Windows`) is that preset, lines and all
+  (`yonder_agent_named`); any other text is the agent itself. An agent
   that is not valid there is ignored, and yonder's own is used.
 - **It is said while it is in force**: the status line ends `- asking as
   Chrome on Windows` (or `a typed agent`), so a page answering an assumed
@@ -545,14 +549,14 @@ can never be, so those go first however new. A page whose requests left cookies 
 on its record: `FAILED cookies: left out of a request to <host> (N)`,
 N the most one request left out (YONDER_DIAGNOSTICS.md).
 
-**The `Referer` is the browsers' default policy,
+**The `Referer` is by default the browsers' policy,
 strict-origin-when-cross-origin**: the whole address of the page a request
 came from (no fragment) when it goes to the same scheme, host and port;
 just its origin when it goes elsewhere; nothing when an encrypted page's
 request goes out in the clear. It goes with a link followed, a form sent,
 a refresh the page declared, and every picture the page names; not with
-an address typed, Back or Forward, or a Reload. A page's own
-`Referrer-Policy` is not read yet (booked).
+an address typed, Back or Forward, or the browser's Reload. A page, an
+element or a script's call may say another policy (ORIGIN.md § 11a).
 
 **No questions.** A cookie is a server remembering a person the way that
 person asked it to by logging in, so nothing is asked. Nothing was written
@@ -905,9 +909,9 @@ blocks past that (`kernel/include/handle_blocks.h`).
 | Debt | Why it waits | Trigger |
 |---|---|---|
 | ~~Cookies kept across restarts~~ PAID by the login slice (2026-10-25): `<profile>/cookies`, Netscape's cookies.txt, `cookies = on \| session \| off`, Clear cookies in Settings (YONDER_HONEY_DO.md § 4 has the as-built). Who may read the file waits on the filesystem having modes; it is written closed the day it does | the jar is the browser's memory of a login and lives as long as it; a file of them is a file of credentials, and wants a decision about where it lives and who may read it | Chris asks to stay logged in (reached) |
-| `SameSite`, and the public-suffix list | `SameSite` is judged by SITE, the registrable domain, which needs the list of suffixes under which anyone may register (co.uk, github.io); without it a `Domain=` on a host under such a suffix is taken as the host's own, and a form on another site sends the cookies of the site it posts to | before yonder is the browser a person logs in to their bank with |
+| `SameSite`, and ~~the public-suffix list~~ (the list PAID 2026-12-12: libway's `way/suffix.h`, which the site comparisons and the jar's `Domain=` ask, PUBLIC_SUFFIX.md's "As built" sections) | `SameSite` is judged by SITE, the registrable domain, which libway answers by the list; the filter is not built, so a form on another site sends the cookies of the site it posts to (DEBTS, "SameSite is recorded and not enforced for script requests") | before yonder is the browser a person logs in to their bank with |
 | A way to see cookies (clearing them all is built: Clear cookies in Settings) | nothing in the window lists them yet, nor clears one site's alone | the first time a site needs its own cookies cleared |
-| A page's `Referrer-Policy` | the default is the browsers' own and sends no more than they do | a page that asks for less |
+| ~~A page's `Referrer-Policy`~~ PAID 2026-12-27 (ORIGIN.md § 11a) | | |
 | A hand pointer over links | the compositor draws one fixed arrow; a pointer shape is a kernel and ABI change | somebody misses it more than the status line answers it |
 | Unequal border widths, tested | the diagonal corner rule is exercised only where sides differ, and no producer sets one side alone until the cascade (a mutation to the corner arithmetic survives today for that reason) | the cascade |
 | An inline box's borders | the public tree does not mark a span's first and last piece | a page that needs them |

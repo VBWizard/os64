@@ -609,6 +609,14 @@ int32_t os64_ui_draw_run(os64_ui_t *ui, void *run, os64_font_role_t role,
                          os64_gui_surface_t *dst, os64_gui_rect_t clip,
                          int32_t x, int32_t top_y, const char *s, size_t len,
                          uint32_t fg, uint32_t bg);
+// The same rendering with NO PAPER: each glyph's coverage, scaled by
+// `alpha` of 255, is blended over the pixels already in `dst`, which is how
+// a page draws text over whatever it painted (os64_text_draw_alpha). With
+// no face (a NULL run) nothing is drawn, since the bitmap cell has no
+// coverage to blend. Returns the x the pen ended at.
+int32_t os64_ui_draw_run_over(os64_ui_t *ui, void *run, os64_font_role_t role,
+                              os64_gui_surface_t *dst, os64_gui_rect_t clip,
+                              int32_t x, int32_t top_y, uint32_t fg, uint8_t alpha);
 
 // The set this window holds (borrowed, NULL before first use), the status
 // that explains an absent set, and the engine's live bytes — the last for
@@ -823,6 +831,28 @@ uint32_t os64_ui_render_list(os64_ui_t *ui, os64_gui_rect_t out[OS64_UI_DAMAGE_M
 // some part painted over a backdrop of its own (yonder's planes: the layer
 // of what lies over a video's picture, VIDEO_PLANE.md § 5.2).
 void os64_ui_paint_after(os64_ui_t *ui, const os64_ui_widget_t *from, os64_gui_rect_t rect);
+// `w` alone (not its children) painted onto `surf` as if its bounds were
+// `at`, cut to `clip` (both in surf's coordinates; `at` may lie partly off
+// the surface), whatever w's own clip, hidden flag or depth in the tree,
+// with the theme a paint of the tree would give it: for an app that paints
+// a widget at a place of its own choosing, such as among its own drawing.
+// Nothing outside at ∩ clip changes; w's bounds and ui, the ui's context
+// and its damage are as they were on return (a mark the paint makes is
+// dropped), and nothing is allocated. A widget not in this ui's tree is
+// not painted. A ui with no context (a headless one) paints as well as one with.
+void os64_ui_paint_widget_at(os64_ui_t *ui, os64_ui_widget_t *w, const os64_gui_surface_t *surf,
+                             os64_gui_rect_t at, os64_gui_rect_t clip);
+// The widget a press at window point (x, y) would be given: the deepest
+// shown widget holding the point, a later sibling over an earlier one, a
+// clipped widget only where it is seen; NULL for none.
+os64_ui_widget_t *os64_ui_widget_at(os64_ui_t *ui, int32_t x, int32_t y);
+// A left press the caller's own hit test found, given to `w` as the press
+// dispatch gives the widget its hit test finds: refused (false) while a
+// grab is held, or for a widget not enabled, not in this ui's tree or with
+// no event; otherwise the widget's answer, and w takes the grab when it
+// took the press. How a widget no hit test of libui's reaches (one clipped
+// to nothing) is pressed.
+bool os64_ui_press_widget(os64_ui_t *ui, os64_ui_widget_t *w, const os64_gui_event_t *ev);
 
 // The canonical L2 loop, packaged: event_wait → dispatch → paint, until the
 // window dies (event_wait error) or `*running` (may be NULL) goes false —
@@ -1034,6 +1064,41 @@ struct os64_ui_textfield
     // deleted, a cut or a paste — never after os64_ui_textfield_set. NULL
     // by default; set it after os64_ui_textfield(). Receives edit_user.
     void (*on_change)(os64_ui_textfield_t *tf, void *user);
+    // Shown in `placeholder_fg` (in a bare field that has been handed its
+    // inks, below, in theirs), in the field's own face, while the field is
+    // empty, focused or not: a web page's placeholder. Storage is the APP's,
+    // set with os64_ui_textfield_placeholder; NULL for none. The colour is
+    // laid at `placeholder_alpha` of 255 over the background each paint
+    // fills the field with, the disabled one included, or in a BARE field
+    // (below) over the pixels already there. The alpha is a
+    // field of its own because a libui colour's top byte is not its
+    // transparency (the theme's carry 0xff there).
+    const char *placeholder;
+    size_t placeholder_len;
+    uint32_t placeholder_fg;
+    uint8_t placeholder_alpha;
+    // BARE (os64_ui_textfield_bare): the app draws the field's box, and the
+    // field paints its content alone — text, placeholder, selection and
+    // caret — inside its bounds less the four insets, with no panel, well
+    // or border. Its glyphs and its placeholder are blended over the pixels
+    // already there (os64_ui_draw_run_over), as a page's own text is, so a
+    // gradient or a picture under the field shows between and around them;
+    // the selection keeps its fill. A click, the caret and the scroll are
+    // measured from the same inner box.
+    bool bare;
+    int32_t bare_left, bare_top, bare_right, bare_bottom;
+    // A bare field's INKS (os64_ui_textfield_inks): whoever paints the
+    // paper under the field decides the colour of what is written on it,
+    // so the app hands them in. Until it does (`inked` false) a bare field
+    // draws its text in the theme's field colour and its placeholder in
+    // `placeholder_fg` at `placeholder_alpha`. The selection and the caret
+    // keep the theme's colours, which carry their own contrast: the
+    // selection its fill, the caret its outline.
+    struct {
+        bool inked;
+        uint32_t fg, placeholder_fg;
+        uint8_t fg_alpha, placeholder_alpha;
+    } inks;
 };
 
 void os64_ui_textfield(os64_ui_textfield_t *tf, char *buf, size_t cap,
@@ -1044,6 +1109,25 @@ void os64_ui_textfield(os64_ui_textfield_t *tf, char *buf, size_t cap,
 // bytes is cut at the last cluster boundary that fits, never inside a letter.
 void os64_ui_textfield_set(os64_ui_t *ui, os64_ui_textfield_t *tf,
                            const char *text);
+// The text an empty field shows, its colour and how opaque the colour is
+// (255 opaque). `text` is the app's and is
+// read at every paint while it is set: it must stay alive and unchanged
+// until the next call (NULL or "" shows none). Each call repaints the field.
+void os64_ui_textfield_placeholder(os64_ui_t *ui, os64_ui_textfield_t *tf,
+                                   const char *text, uint32_t fg, uint8_t alpha);
+// Make the field BARE, its content box inset from its bounds by the four
+// pixel counts (negative counts are 0), or, with `bare` false, give its
+// own furniture back. A change repaints the field and works its scroll out
+// afresh.
+void os64_ui_textfield_bare(os64_ui_t *ui, os64_ui_textfield_t *tf, bool bare, int32_t left,
+                            int32_t top, int32_t right, int32_t bottom);
+// The colours a BARE field's text and placeholder are drawn in, each with
+// how opaque it is (255 opaque), by the paint that is drawing the field:
+// an app whose own paint lays the field's paper hands them in just before
+// it draws the field, so they are always that paint's, and nothing is
+// marked to repaint. A field that is not bare keeps its own.
+void os64_ui_textfield_inks(os64_ui_textfield_t *tf, uint32_t fg, uint8_t fg_alpha,
+                            uint32_t placeholder_fg, uint8_t placeholder_alpha);
 // Select the whole content, the caret at its end: what Ctrl+A in the field
 // does, for an app's own way into it (a browser's Ctrl+L to its address).
 // It does not move focus.

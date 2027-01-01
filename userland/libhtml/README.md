@@ -49,7 +49,8 @@ with the verbs. A page left mid-load keeps what was built with
 `os64_html_parser_write(p, utf8, len)` is its `document.write`: the text goes
 into the input just before the next character and is parsed at once, and a
 script it contains stops the parse, the next `resume` answering
-`OS64_HTML_SCRIPT` for it. The contract is in `html.h` under THE PARSE THAT
+`OS64_HTML_SCRIPT` for it, unless the host passes it by first
+(`os64_html_parser_pass`). The contract is in `html.h` under THE PARSE THAT
 STOPS.
 
 A document a script made (`os64_html_create_document`) is written by a
@@ -58,11 +59,38 @@ bits, &status)` builds in place in `doc`'s arena, beside the arena's own
 parser and those of other documents (one per document, the caller's rule), and takes UTF-8 text with
 `os64_html_parser_append` until `finish` (close) or `abandon`. It never
 stops, keeps a status block of its own (`os64_html_parser_status`) instead
-of the document's, and takes its limits from the arena's own parser. Inside,
+of the document's, and takes its limits from the arena's own parser.
+`os64_html_parser_for_document_declarative` is the same parser with
+declarative shadow roots allowed (`Document.parseHTMLUnsafe`'s). Inside,
 every parser reaches its status, document and html element through
-`p->status`, `p->root` and `p->html`, which for the arena's own parser are
-`&d->pub`, `&d->root` and `&d->html`. The contract is in `html.h` under A
-DOCUMENT OF ITS OWN, WRITTEN.
+`p->status`, `p->root` and `p->html`, which for the parser
+`os64_html_parser_new` makes are `&d->pub`, `&d->root` and `&d->html`. The
+contract is in `html.h` under A DOCUMENT OF ITS OWN, WRITTEN.
+
+An arena whose own parse is over can take another document as its own,
+which is how a frame's first window keeps its about:blank's arena for the
+document that arrives. `os64_html_parser_for_arrival(doc, options, &status)`
+makes a new document node and a parser of the same second kind for it, with
+the page parser's behaviour (sniff, prescan, scripts that stop), writing no
+status of the arena's; `os64_html_document_promote(doc, p)`, before the
+parser is fed, makes that document `doc->document`, the parser the arena's,
+and its status the arena's, leaving the about:blank in the arena as a made
+document. The promote tells the listener nothing; every change reader
+answers -1. The contract is in `html.h` under AN ARRIVAL, AND THE PROMOTE.
+
+`document.open()` on a window's document after its parse builds that
+document again in the same node: `os64_html_parser_for_reopen(doc, options,
+&status)` makes a parser of the same second kind for `doc->document`
+itself, with the page parser's stops and a document of its own's input
+(UTF-8 text by `os64_html_parser_append`, no sniff). It may be made while
+the arena's own parser is open and links nothing; the host closes that
+parser, empties the document (while it is reopening the verbs let the
+document's element go) and promotes it, which makes it the arena's parser
+and resets the status (the node and the charsets stay, and an iframe
+srcdoc document stays one, in no-quirks mode); a document that
+still has an element is refused the promote, and the host abandons the
+reopen. The
+contract is in `html.h` under A REOPEN, beside the arrival's.
 
 Nodes and attributes are read-only views. A document is changed
 through the verbs at the foot of `html.h` (create, insert, replace, remove,
@@ -223,7 +251,18 @@ its status apart from the page's both ways, its elements moved into the
 page and still written to, two parsers open at once, appends that allocate
 only what their nodes keep, the refusal when an element it may link under
 next went to another arena, the frees it guards, and every allocation failed in turn
-(`--made-cost` times a 4 KiB text write with and without a listener). Corpus snapshots can be regenerated
+(`--made-cost` times a 4 KiB text write with and without a listener), and
+in another (`--arrival`) an arrival and its promote: the arena unchanged by
+construction and given back whole by an abandon, each refusal, each field
+the promote moves, the verbs that mean the arena's document with both
+documents in the arena, and every allocation failed in turn, and in a third
+(`--reopen`) a reopen: construction beside an open page parser changing
+nothing, the emptying the verbs allow while reopening, the promote's
+refusals and resets, appends and a script's writes cut at every character
+against the page parser's tree, stops, writes and the end in each state,
+the mode, the cut at `max_bytes`, and every allocation failed in turn.
+`tools/test_html_made_mutants.py` breaks the rules of all three second
+parsers, one at a time. Corpus snapshots can be regenerated
 with `tools/test_html_corpus.py --driver <host-driver> --refresh-snapshots`.
 
 

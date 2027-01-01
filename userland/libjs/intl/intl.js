@@ -16,6 +16,8 @@
  *                    segments by kind (0 grapheme, 1 word, 2 sentence), a
  *                    uint32 each: its end in UTF-16 code units times two,
  *                    plus one when it is word-like (segment.c)
+ *   I.exec           (exec, re, string) → exec called on re with the string,
+ *                    leaving the realm's legacy RegExp statics as they were
  *
  * Because it runs before any page script, every built-in it touches is
  * the realm's own: the ones it calls while formatting are captured here,
@@ -62,6 +64,7 @@ const getPrototypeOf = Object_.getPrototypeOf, setPrototypeOf = Object_.setProto
 const ObjectPrototype = Object_.prototype;
 const RegExpProto = RegExp.prototype, r_exec = RegExpProto.exec;
 const zoneCanonical = I.zoneCanonical, zoneOffset = I.zoneOffset, zoneHost = I.zoneHost, zoneList = I.zoneList;
+const heldExec = I.exec;
 const segmentBoundaries = I.segment;
 const Uint32Array_ = Uint32Array;
 // %TypedArray%.prototype's length getter, which a page may replace on the
@@ -142,7 +145,10 @@ const pad = (s, n) => apply(s_padStart, s, [n, '0']);
 const zeros = n => n > 0 ? pad('', n) : '';      // n zeros, written natively (n may be large)
 const join = (a, sep) => apply(a_join, a, [sep]);
 const sortStrings = a => apply(a_sort, a, [(x, y) => x < y ? -1 : x > y ? 1 : 0]);
-const exec = (re, s) => apply(r_exec, re, [s]);
+// intl.js makes its own matches here: on one of its own literals, with a
+// string, under a hold of the realm's legacy RegExp statics (the C half's
+// exec), so the page's last match is left as it was.
+const exec = (re, s) => heldExec(r_exec, re, s);
 // split and a character swap written out: String.prototype.split and
 // replace ask the separator or pattern for Symbol.split or Symbol.replace,
 // which a page can put on String.prototype or RegExp.prototype.
@@ -3880,32 +3886,6 @@ function collatorSlots(locales, options) {
     const make = () => slots(COLLATORS, new Collator(locales, options));
     return locales === undefined && options === undefined ? defaultSlots('collator', make) : make();
 }
-// Array.prototype.toLocaleString (§ 19.5.1): each element's own
-// toLocaleString, given the locales and options. An array already being
-// written (one that holds itself, at any depth) writes as nothing, as V8's
-// and SpiderMonkey's do ([1, a] is "1,"), where recursing would overflow
-// the stack.
-const LOCALE_JOINS = [];
-let localeJoinDepth = 0;
-function arrayToLocaleString(locales, options) {
-    const array = ToObject(this);
-    for (let i = 0; i < localeJoinDepth; i++) if (LOCALE_JOINS[i] === array) return '';
-    put(LOCALE_JOINS, localeJoinDepth++, array);
-    try {
-        const len = ToLength(array.length), out = [];
-        for (let k = 0; k < len; k++) {
-            const element = array[k];
-            if (element === undefined || element === null) { push(out, ''); continue; }
-            const f = element.toLocaleString;
-            if (typeof f !== 'function') throw new TypeError_('toLocaleString is not a function');
-            push(out, ToString(apply(f, element, [locales, options])));
-        }
-        return join(out, ',');
-    } finally {
-        put(LOCALE_JOINS, --localeJoinDepth, undefined);
-    }
-}
-
 // ── The Intl object ─────────────────────────────────────────────────────
 const Intl = {};     // script-visible: its properties are defined, below
 defineProperty(Intl, toStringTag, {__proto__: null, value: 'Intl', writable: false, enumerable: false, configurable: true});
@@ -3937,7 +3917,6 @@ method(StringProto, 'localeCompare', methodOf(function (that, locales, options) 
     const s = ToString(this), t = ToString(that);
     return compareStrings(collatorSlots(locales, options), s, t);
 }), 1);
-method(Array_.prototype, 'toLocaleString', methodOf(arrayToLocaleString), 0);
 // toLocaleUpperCase and toLocaleLowerCase (§ 19.1.2-3): the locales are
 // validated, and every locale the data holds cases as the engine's
 // locale-free mapping does (Turkish, Azeri and Lithuanian, which case

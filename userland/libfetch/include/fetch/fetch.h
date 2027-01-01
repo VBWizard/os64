@@ -237,16 +237,62 @@ typedef struct {
 // alone is often past a kilobyte.
 #define OS64_FETCH_EXTRA_MAX    8192
 // What headers_for may write, NUL and all: the lines that say who is asking
-// (half a kilobyte), a hop's Cookie line (8 KiB, the most a common server
-// reads in one field: libway's WAY_COOKIE_LINE_MAX says which servers), and
-// its Referer (4 KiB and a line's name, the most Chrome and Firefox send).
-// libway asserts that its three parts fit here.
-#define OS64_FETCH_HOP_FIELDS_MAX (512 + 8192 + 4096 + 16)
+// (half a kilobyte), a POST's Origin (a scheme, the longest host and a
+// port), a hop's Cookie line (8 KiB, the most a common server reads in one
+// field: libway's WAY_COOKIE_LINE_MAX says which servers), and its Referer
+// (4 KiB and a line's name, the most Chrome and Firefox send). libway
+// asserts that its parts fit here.
+#define OS64_FETCH_HOP_FIELDS_MAX (512 + 320 + 8192 + 4096 + 16)
 #define OS64_FETCH_CONTENT_TYPE_MAX 256
 #define OS64_FETCH_METHOD_MAX   HTTP_METHOD_NAME_MAX
 // An order names each line a browser sends once: Chrome's longest, a
 // navigation's, is under 300 bytes.
 #define OS64_FETCH_ORDER_MAX    512
+
+// ── The tap: a record of what went and what came back ───────────────────
+//
+// For a caller that keeps a record of a fetch's conversation (yonder's
+// network record): each request as it went on the wire, and its answer as
+// it came, hop by hop. Every call runs inside the fetch, on the thread
+// calling open, read or close; everything it is handed is borrowed for
+// the call. With no tap, each place tests a pointer and does nothing else.
+//
+// A HOP is one request and its answer: the typed address's, and each
+// redirect's the library follows. For each, in order: `begin` before
+// anything is dialled; `sent` once the request's head has gone whole (a
+// request the retry rule sends again is sent again, and `sent` comes
+// again: the same hop); `field` for each field of the FINAL head, as
+// on_header hears them; `headed` once that head is read; `piece` for each
+// read's decoded bytes; and `end`, once, however the hop ended: a hop
+// whose redirect is followed ends `redirected`, its body unread; one that
+// failed before its head ends with the failure; the last ends with read's
+// final word, or at close when its body was not read to the end.
+typedef struct {
+    bool http2;
+    // HTTP/1.1: the head as written, request line first, CRLF line ends,
+    // and the blank line that ends it.
+    const char *text;
+    size_t text_len;
+    // HTTP/2: the fields of its HEADERS, pseudo-headers first, as encoded.
+    const http_field_t *fields;
+    size_t count;
+    // The body that follows it (NULL for none), whole.
+    const void *body;
+    size_t body_len;
+} os64_fetch_sent_t;
+typedef struct os64_fetch_tap {
+    void (*begin)(void *ctx, const char *url, const char *method, uint32_t hop);
+    void (*sent)(void *ctx, const os64_fetch_sent_t *sent);
+    void (*field)(void *ctx, const char *name, size_t name_len, const char *value, size_t value_len);
+    void (*headed)(void *ctx, int32_t status, const char *reason, bool http2);
+    void (*piece)(void *ctx, const void *bytes, size_t n);
+    // `status` is the fetch's word for the hop: OK for one that ended
+    // whole, that was redirected, or whose caller closed it before its
+    // body's end. `why` is NULL for one that ended whole, and otherwise a
+    // sentence: os64_fetch_reason's, or what happened to it.
+    void (*end)(void *ctx, os64_fetch_status_t status, bool redirected, const char *why);
+    void *ctx;
+} os64_fetch_tap_t;
 
 // WHAT A CLIENT SAYS FIRST ON AN HTTP/2 CONNECTION, and how it shapes its
 // requests there. A server sees all of it before it sees a header, and it
@@ -297,9 +343,11 @@ typedef struct {
     // POST redirected by 301, 302 or 303 goes on as a GET and asks with
     // this. NULL: `accept` on every hop.
     const char *accept_get;
-    // HTTPS Referer is stripped on an unencrypted connection, from either
-    // header source. Callback cookies use the actual hop URL; static cookies
-    // retain the initial-origin rule below.
+    // An https Referer here is stripped on an unencrypted connection. One
+    // `headers_for` writes is sent as written to an http address, the
+    // callback having judged it for that hop, and stripped where a plain
+    // proxy carries an https one. Callback cookies use the actual hop URL;
+    // static cookies retain the initial-origin rule below.
     // Reserved framing/routing/body headers are rejected (http.h lists them).
     const char *extra_headers;     // "Name: value\r\n" lines, already terminated. Cookie and
                                    // Authorization are sent to the TYPED origin and to hops
@@ -347,7 +395,7 @@ typedef struct {
     // request, most of which change with where a hop goes
     // (Accept-Language, Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform,
     // Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Sec-Fetch-User,
-    // Upgrade-Insecure-Requests, Priority, and a Reload's Cache-Control).
+    // Upgrade-Insecure-Requests, Priority, Cache-Control, and Origin).
     // Duplicates within this block or with retained static fields refuse
     // the hop. False or bad output is REQUEST_FAILED. encrypted describes
     // the actual transport, not just URL.
@@ -421,6 +469,9 @@ typedef struct {
     // connection is taken. For a caller that stands for a client which
     // never spoke it.
     bool http1;
+    // The record's tap (os64_fetch_tap_t), NULL for none. Borrowed: it and
+    // its ctx live until close.
+    const os64_fetch_tap_t *tap;
 } os64_fetch_options_t;
 
 // Close the connections kept for later fetches. For a caller whose identity

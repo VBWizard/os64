@@ -1,0 +1,23 @@
+From 5a0ff8f2ed3ab41f8e69f0fea5f320481c6bef86 Mon Sep 17 00:00:00 2001
+From: Werner Lemberg <wl@gnu.org>
+Date: Tue, 15 Dec 2026 07:51:30 +0100
+Subject: [PATCH] * src/sfnt/sfobjs.c (sfnt_init_face): Initialize `fvar_len`.
+
+From Alexei.
+---
+ src/sfnt/sfobjs.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/sfnt/sfobjs.c b/src/sfnt/sfobjs.c
+index e7ecb45..520c572 100644
+--- a/src/sfnt/sfobjs.c
++++ b/src/sfnt/sfobjs.c
+@@ -661,7 +661,7 @@
+     {
+       FT_Memory  memory = face->root.memory;
+ 
+-      FT_ULong  fvar_len;
++      FT_ULong  fvar_len = 0;
+ 
+       FT_ULong  version;
+       FT_ULong  offset;

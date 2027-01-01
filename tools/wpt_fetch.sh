@@ -36,6 +36,20 @@ WPT_DIRS=(
     dom/traversal
     dom/ranges
     webstorage
+    webaudio/resources
+    webaudio/js
+    webaudio/the-audio-api/the-gainnode-interface
+    webaudio/the-audio-api/the-channelmergernode-interface
+    webaudio/the-audio-api/the-channelsplitternode-interface
+    webaudio/the-audio-api/the-oscillatornode-interface
+    webaudio/the-audio-api/the-constantsourcenode-interface
+    webaudio/the-audio-api/the-dynamicscompressornode-interface
+    webaudio/the-audio-api/the-periodicwave-interface
+    webaudio/the-audio-api/the-audioparam-interface
+    webaudio/the-audio-api/the-offlineaudiocontext-interface
+    webaudio/the-audio-api/the-audiobuffer-interface
+    webaudio/the-audio-api/the-audiobuffersourcenode-interface
+    webaudio/the-audio-api/the-audionode-interface
     url
     encoding
     hr-time
@@ -66,10 +80,13 @@ WPT_DIRS=(
     html/webappapis/animation-frames
     html/webappapis/microtask-queuing
     html/webappapis/scripting
+    html/webappapis/timers
     secure-contexts
     WebCryptoAPI
     web-animations
     css/css-animations
+    css/css-fonts
+    css/css-transitions
     page-visibility
     html/interaction/focus
     dom/events
@@ -113,6 +130,20 @@ WPT_DIRS=(
     html/webappapis/dynamic-markup-insertion/document-write
     html/webappapis/dynamic-markup-insertion/document-writeln
     html/webappapis/dynamic-markup-insertion/closing-the-input-stream
+    html/semantics/embedded-content/the-img-element/decode
+    images
+    shadow-dom/declarative
+    html/resources
+    workers
+    trusted-types
+    svg/types/scripted
+    html/browsers/windows
+    html/semantics/links/following-hyperlinks
+    html/semantics/links/links-created-by-a-and-area-elements
+    html/semantics/forms/form-submission-0
+    html/semantics/forms/form-submission-target
+    beacon
+    notifications
 )
 
 top=$(git rev-parse --show-toplevel)

@@ -96,7 +96,7 @@ static void dom_observer_settings_cases(void)
         if(ready) {
             ro_refuse=false;io_reset();io_place("one",0,0,10,10);
             io_view=(ViewFake){.view={.width=800,.height=600}};
-            os64_dom_view_provider_t view={fake_view_read,fake_view_scroll,&io_view,NULL,false};
+            os64_dom_view_provider_t view={fake_view_read,fake_view_scroll,&io_view,NULL,false, NULL, NULL, NULL, NULL};
             os64_dom_set_view(bindings[3],&view);
             os64_dom_set_resizes(bindings[3],ro_provider,&target_fixture);
             os64_dom_set_intersections(bindings[3],io_provider,NULL);
@@ -142,7 +142,9 @@ static void dom_observer_settings_cases(void)
                 if(JS_IsException(value))JS_FreeValue(ctx,JS_GetException(ctx));
                 JS_FreeValue(ctx,value);
             } else if(mode==15) {
-                realm_script(observer_realms[0],"try{new D.IntersectionObserver(B.p,{get delay(){retireA();return 0}});assert(false)}catch(e){assert(e.name==='InvalidStateError')}","observer settings: options retirement prevents publication");
+                /* A callback that can never run is kept (d_capture_retired):
+                 * the observer is made, and its delivery refused. */
+                realm_script(observer_realms[0],"const o=new D.IntersectionObserver(B.p,{get delay(){retireA();return 0}});assert(typeof o.observe==='function')","observer settings: options retirement still makes the observer");
             } else if(mode==5) {
                 char raw[768];snprintf(raw,sizeof(raw),"globalThis.readOption=false;try{new D.%s(B.p,{get delay(){readOption=true;return 0}});throw Error('accepted')}catch(e){if(e.name!=='InvalidStateError')throw e}if(readOption)throw Error('late capture')",names[family]);
                 JSContext *ctx=observer_contexts[0];JSValue value=JS_Eval(ctx,raw,strlen(raw),"unprepared-observer",JS_EVAL_TYPE_GLOBAL);
@@ -153,8 +155,14 @@ static void dom_observer_settings_cases(void)
                 realm_script(observer_realms[0],source,"observer settings: unprepared Promise constructor");
                 realm_script(observer_realms[0],"assert(refused);","observer settings: Promise does not borrow host scope");
             } else if(mode==6||mode==7||mode==13||mode==14) {
-                char source[768];snprintf(source,sizeof(source),"let nt=new Proxy(function(){},{get(t,k){if(k==='prototype'){%s}return Reflect.get(t,k)}});try{Reflect.construct(D.%s,[B.p],nt);assert(false)}catch(e){assert(%s)}",mode==6?"throw 42;":mode==13?"retireA();return D.Object.prototype;":mode==14?"retireD();return D.Object.prototype;":"retireB();return D.Object.prototype;",names[family],mode==6?"e===42":"e.name==='InvalidStateError'");
-                realm_script(observer_realms[0],source,"observer settings: prototype reentry refuses without publication");
+                /* Retiring the queue's owner (D) makes the observer as a
+                 * live window's is, one that never delivers (the owner's
+                 * door's INERT answer, as Chrome makes one for a removed
+                 * frame); retiring the callback's realm (B) or the
+                 * incumbent (A) makes an observer whose delivery is
+                 * refused (d_capture_retired). */
+                char source[768];snprintf(source,sizeof(source),"let nt=new Proxy(function(){},{get(t,k){if(k==='prototype'){%s}return Reflect.get(t,k)}});let r;try{r=Reflect.construct(D.%s,[B.p],nt)}catch(e){r=e}assert(%s)",mode==6?"throw 42;":mode==13?"retireA();return D.Object.prototype;":mode==14?"retireD();return D.Object.prototype;":"retireB();return D.Object.prototype;",names[family],mode==6?"r===42":"Object.getPrototypeOf(r)===D.Object.prototype");
+                realm_script(observer_realms[0],source,"observer settings: prototype reentry answers by whose realm retired");
             } else if(mode==10) {
                 char source[768];snprintf(source,sizeof(source),"B.weak=new B.WeakRef(B.p);globalThis.o=new D.%s(B.p);B.p=null;o=null;",names[family]);
                 realm_script(observer_realms[0],source,"observer settings: unregistered observer released");

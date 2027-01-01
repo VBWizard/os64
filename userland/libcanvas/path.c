@@ -549,7 +549,11 @@ static canvas_status_t render(canvas_context_t *c,const Path *path,int mode,bool
             result=draw2d_paint_mask(&surface,coverage,clip,covered,
                 (draw2d_solid_t){mode==2?c->state.stroke_argb:c->state.fill_argb},composite,
                 c->options.max_draw_pixels,&damage);
-        if(trace)trace->paint_end=trace->now();
+        if(trace) {
+            trace->paint_end=trace->now();
+            if(image && result==DRAW2D_OK)
+                trace->route=draw2d_image_route(surface.format,image,composite,clip!=NULL);
+        }
         status=result==DRAW2D_OK?CANVAS_OK:CANVAS_BAD_ARGUMENT;
         if(status==CANVAS_OK && damage.x1>damage.x0 && damage.y1>damage.y0) {
             damage.x0+=box.x0;damage.x1+=box.x0;damage.y0+=box.y0;damage.y1+=box.y0;

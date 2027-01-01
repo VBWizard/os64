@@ -749,7 +749,7 @@ static void position_zindex_cases(void)
                                       ".a{position:absolute;top:50px;left:0}</style>"
                                       "<input name=x class=b><input name=y class=a>", 400);
         expect("a block-level control is a control, by display or by position",
-               got != NULL && strstr(got, "replaced input 0 0 100 20 control 0\n") != NULL &&
+               got != NULL && strstr(got, "replaced input 0 0 108 23 control 0\n") != NULL &&
                    strstr(got, " control 1 positioned\n") != NULL, got);
         free(got);
     }

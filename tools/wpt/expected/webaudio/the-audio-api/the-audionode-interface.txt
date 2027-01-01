@@ -1,0 +1,256 @@
+# WPT's webaudio/the-audio-api/the-audionode-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-audionode-interface --update
+# rewrites [passing].
+[required]
+audionode-channel-rules.html	  Rendered number of channels is equal to 8.
+[excluded]
+[passing]
+audionode-channel-rules.html	  Rendered number of channels is equal to 8.
+audionode-channel-rules.html	  Rendered number of frames is equal to 1360.
+audionode-channel-rules.html	  connections: 1, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 1, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 1, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 1, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 1, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 1, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 1, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 1, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 1, max, discrete is true.
+audionode-channel-rules.html	  connections: 1, max, speakers is true.
+audionode-channel-rules.html	  connections: 11, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 11, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 11, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 11, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 11, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 11, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 11, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 11, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 11, max, discrete is true.
+audionode-channel-rules.html	  connections: 11, max, speakers is true.
+audionode-channel-rules.html	  connections: 111, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 111, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 111, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 111, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 111, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 111, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 111, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 111, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 111, max, discrete is true.
+audionode-channel-rules.html	  connections: 111, max, speakers is true.
+audionode-channel-rules.html	  connections: 12, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 12, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 12, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 12, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 12, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 12, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 12, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 12, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 12, max, discrete is true.
+audionode-channel-rules.html	  connections: 12, max, speakers is true.
+audionode-channel-rules.html	  connections: 122, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 122, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 122, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 122, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 122, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 122, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 122, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 122, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 122, max, discrete is true.
+audionode-channel-rules.html	  connections: 122, max, speakers is true.
+audionode-channel-rules.html	  connections: 123, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 123, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 123, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 123, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 123, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 123, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 123, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 123, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 123, max, discrete is true.
+audionode-channel-rules.html	  connections: 123, max, speakers is true.
+audionode-channel-rules.html	  connections: 124, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 124, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 124, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 124, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 124, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 124, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 124, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 124, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 124, max, discrete is true.
+audionode-channel-rules.html	  connections: 124, max, speakers is true.
+audionode-channel-rules.html	  connections: 128, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 128, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 128, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 128, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 128, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 128, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 128, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 128, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 128, max, discrete is true.
+audionode-channel-rules.html	  connections: 128, max, speakers is true.
+audionode-channel-rules.html	  connections: 14, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 14, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 14, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 14, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 14, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 14, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 14, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 14, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 14, max, discrete is true.
+audionode-channel-rules.html	  connections: 14, max, speakers is true.
+audionode-channel-rules.html	  connections: 18, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 18, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 18, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 18, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 18, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 18, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 18, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 18, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 18, max, discrete is true.
+audionode-channel-rules.html	  connections: 18, max, speakers is true.
+audionode-channel-rules.html	  connections: 2, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 2, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 2, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 2, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 2, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 2, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 2, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 2, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 2, max, discrete is true.
+audionode-channel-rules.html	  connections: 2, max, speakers is true.
+audionode-channel-rules.html	  connections: 3, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 3, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 3, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 3, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 3, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 3, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 3, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 3, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 3, max, discrete is true.
+audionode-channel-rules.html	  connections: 3, max, speakers is true.
+audionode-channel-rules.html	  connections: 4, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 4, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 4, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 4, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 4, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 4, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 4, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 4, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 4, max, discrete is true.
+audionode-channel-rules.html	  connections: 4, max, speakers is true.
+audionode-channel-rules.html	  connections: 5, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 5, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 5, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 5, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 5, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 5, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 5, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 5, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 5, max, discrete is true.
+audionode-channel-rules.html	  connections: 5, max, speakers is true.
+audionode-channel-rules.html	  connections: 6, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 6, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 6, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 6, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 6, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 6, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 6, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 6, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 6, max, discrete is true.
+audionode-channel-rules.html	  connections: 6, max, speakers is true.
+audionode-channel-rules.html	  connections: 7, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 7, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 7, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 7, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 7, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 7, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 7, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 7, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 7, max, discrete is true.
+audionode-channel-rules.html	  connections: 7, max, speakers is true.
+audionode-channel-rules.html	  connections: 8, clamped-max(4), discrete is true.
+audionode-channel-rules.html	  connections: 8, clamped-max(4), speakers is true.
+audionode-channel-rules.html	  connections: 8, explicit(1), speakers is true.
+audionode-channel-rules.html	  connections: 8, explicit(2), speakers is true.
+audionode-channel-rules.html	  connections: 8, explicit(4), discrete is true.
+audionode-channel-rules.html	  connections: 8, explicit(4), speakers is true.
+audionode-channel-rules.html	  connections: 8, explicit(6), speakers is true.
+audionode-channel-rules.html	  connections: 8, explicit(8), discrete is true.
+audionode-channel-rules.html	  connections: 8, max, discrete is true.
+audionode-channel-rules.html	  connections: 8, max, speakers is true.
+audionode-channel-rules.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+audionode-channel-rules.html	# AUDIT TASK RUNNER STARTED.
+audionode-channel-rules.html	< [test] All assertions passed. (total 172 assertions)
+audionode-channel-rules.html	> [test] Channel mixing rules for AudioNodes
+audionode-channel-rules.html	Audit report
+audionode-channel-rules.html	Executing "test"
+audionode-connect-method-chaining.html	Test correct signal flow and output value after chaining .connect() on gain nodes
+audionode-connect-method-chaining.html	Test exceptions thrown by invalid connect() chaining
+audionode-connect-return-value.html	connect should return the node connected to.
+audionode-disconnect-audioparam.html	  Channel #0 contains all the expected values in the correct order: [2.25,1.5].
+audionode-disconnect-audioparam.html	  Channel #0 contains all the expected values in the correct order: [3,1.5].
+audionode-disconnect-audioparam.html	  Channel #1 contains all the expected values in the correct order: [6,3].
+audionode-disconnect-audioparam.html	  The index of value change in channel #0 is equal to 11136.
+audionode-disconnect-audioparam.html	  The index of value change in channel #1 is equal to 11136.
+audionode-disconnect-audioparam.html	  The index of value change is equal to 11136.
+audionode-disconnect-audioparam.html	  gain1.disconnect(gain3.gain) threw InvalidAccessError: "No such connection".
+audionode-disconnect-audioparam.html	  splitter.disconnect(gain1.gain, 1) threw InvalidAccessError: "No such connection".
+audionode-disconnect-audioparam.html	  splitter.disconnect(gain1.gain, 2) threw IndexSizeError: "No such audio port or channel".
+audionode-disconnect-audioparam.html	# AUDIT TASK RUNNER FINISHED: 3 tasks ran successfully.
+audionode-disconnect-audioparam.html	# AUDIT TASK RUNNER STARTED.
+audionode-disconnect-audioparam.html	< [disconnect(AudioParam)] All assertions passed. (total 2 assertions)
+audionode-disconnect-audioparam.html	< [disconnect(AudioParam, output)] All assertions passed. (total 4 assertions)
+audionode-disconnect-audioparam.html	< [exceptions] All assertions passed. (total 3 assertions)
+audionode-disconnect-audioparam.html	Audit report
+audionode-disconnect-audioparam.html	Executing "disconnect(AudioParam)"
+audionode-disconnect-audioparam.html	Executing "disconnect(AudioParam, output)"
+audionode-disconnect-audioparam.html	Executing "exceptions"
+audionode-disconnect.html	  Channel #0 contains only the constant 0.
+audionode-disconnect.html	  Channel #0 contains only the constant 1.
+audionode-disconnect.html	  Channel #0 contains only the constant 2.
+audionode-disconnect.html	  Channel #0 contains only the constant 3.
+audionode-disconnect.html	  Channel #0 contains only the constant 4.
+audionode-disconnect.html	  Channel #1 contains only the constant 2.
+audionode-disconnect.html	  Channel #2 contains only the constant 0.
+audionode-disconnect.html	  Disabled outputs handled correctly
+audionode-disconnect.html	  Disconnecting a connection twice did not throw an exception.
+audionode-disconnect.html	  gain1.disconnect(gain2) threw InvalidAccessError: "No such connection".
+audionode-disconnect.html	  gain1.disconnect(gain3) threw InvalidAccessError: "No such connection".
+audionode-disconnect.html	  splitter.disconnect(2) threw IndexSizeError: "No such audio port or channel".
+audionode-disconnect.html	  splitter.disconnect(gain1, 0) threw InvalidAccessError: "No such connection".
+audionode-disconnect.html	  splitter.disconnect(gain2, 2) threw IndexSizeError: "No such audio port or channel".
+audionode-disconnect.html	  splitter.disconnect(gain3, 0, 0) threw InvalidAccessError: "No such connection".
+audionode-disconnect.html	  splitter.disconnect(merger, 3, 0) threw IndexSizeError: "No such audio port or channel".
+audionode-disconnect.html	# AUDIT TASK RUNNER FINISHED: 7 tasks ran successfully.
+audionode-disconnect.html	# AUDIT TASK RUNNER STARTED.
+audionode-disconnect.html	< [disabled-outputs] All assertions passed. (total 1 assertions)
+audionode-disconnect.html	< [disconnect()] All assertions passed. (total 1 assertions)
+audionode-disconnect.html	< [disconnect(AudioNode)] All assertions passed. (total 1 assertions)
+audionode-disconnect.html	< [disconnect(AudioNode, output)] All assertions passed. (total 1 assertions)
+audionode-disconnect.html	< [disconnect(AudioNode, output, input)] All assertions passed. (total 3 assertions)
+audionode-disconnect.html	< [disconnect(output)] All assertions passed. (total 1 assertions)
+audionode-disconnect.html	< [exceptions] All assertions passed. (total 8 assertions)
+audionode-disconnect.html	Audit report
+audionode-disconnect.html	Executing "disabled-outputs"
+audionode-disconnect.html	Executing "disconnect()"
+audionode-disconnect.html	Executing "disconnect(AudioNode)"
+audionode-disconnect.html	Executing "disconnect(AudioNode, output)"
+audionode-disconnect.html	Executing "disconnect(AudioNode, output, input)"
+audionode-disconnect.html	Executing "disconnect(output)"
+audionode-disconnect.html	Executing "exceptions"
+channel-mode-interp-basic.html	  After rendering node.channelCountMode is equal to explicit.
+channel-mode-interp-basic.html	  After rendering node.channelInterpretation is equal to discrete.
+channel-mode-interp-basic.html	  node.channelCountMode is equal to explicit.
+channel-mode-interp-basic.html	  node.channelInterpretation is equal to discrete.
+channel-mode-interp-basic.html	# AUDIT TASK RUNNER FINISHED: 2 tasks ran successfully.
+channel-mode-interp-basic.html	# AUDIT TASK RUNNER STARTED.
+channel-mode-interp-basic.html	< [interp] All assertions passed. (total 2 assertions)
+channel-mode-interp-basic.html	< [mode] All assertions passed. (total 2 assertions)
+channel-mode-interp-basic.html	Audit report
+channel-mode-interp-basic.html	Executing "interp"
+channel-mode-interp-basic.html	Executing "mode"
+different-contexts.html	Test 1: Connect nodes between contexts
+different-contexts.html	Test 2: Connect AudioParam between contexts
+different-contexts.html	Test 3: Disconnect nodes between contexts
+different-contexts.html	Test 4: Disconnect AudioParam between contexts
+different-contexts.html	setup: Contexts for testing

@@ -68,6 +68,87 @@ typedef struct {
 // how many there are and writes at most `cap` of them.
 int32_t garb_sheet_imports(const garb_parsed_t *sheet, garb_import_t *out, int32_t cap);
 
+// Which rule `rule` is to the cascade: the test a cascade applies when it
+// reads a sheet's rules, the same code, so a list of a sheet's rules and the
+// cascade cannot disagree about what counts. A style rule has a block and a
+// selector list that parses; @media and @supports have a block; @layer has
+// one (a block) or none (a statement); @import has none and an address;
+// @font-face has a block and no prelude; @keyframes (and
+// @-webkit-keyframes) a block and a name. Anything else, and a style rule
+// whose selectors do not parse, is NONE. @charset is CHARSET whatever it
+// holds: the decoder read it, and no cascade reads it again.
+//
+// Deciding a style rule parses its selectors into `owner`'s arena (the
+// rule's parse, or a result of the caller's that outlives the answer); no
+// other kind allocates. SHORT: that parse ran out of memory, and `owner`
+// is marked incomplete.
+typedef enum {
+    GARB_RULE_NONE,
+    GARB_RULE_STYLE,
+    GARB_RULE_MEDIA,
+    GARB_RULE_SUPPORTS,
+    GARB_RULE_LAYER_BLOCK,
+    GARB_RULE_LAYER_STATEMENT,
+    GARB_RULE_IMPORT,
+    GARB_RULE_FONT_FACE,
+    GARB_RULE_KEYFRAMES,
+    GARB_RULE_CHARSET,
+    GARB_RULE_SHORT,
+} garb_rule_kind_t;
+garb_rule_kind_t garb_rule_kind(garb_parsed_t *owner, const garb_rule_t *rule, garb_reading_t how);
+
+// A rule as text that a cascade reads as it reads the rule, laid out as
+// CSSOM writes a rule's cssText (SHEET_RULES.md § 4): LOSSLESS TO THE
+// CASCADE, so a sheet can be read from its rules' texts in place of its
+// own. What a cascade passes over is left out: a declaration the cascade
+// drops (one it cannot read), a custom property whose value is not a
+// <declaration-value> (Syntax 3 makes it invalid; the cascade's own
+// reading of one is more lenient, DEBTS.md), one a later declaration of
+// the same name in the same rule overrides on every longhand, when that
+// later one is read and not held waiting on var() (a reader that cannot
+// replace it may fall back to the earlier, so both are kept; the one that
+// stays is where it stood; in a block of more than 1,024 declarations
+// none is left out for this, since finding them costs each declaration a
+// look at every later one, and a text holding one a later one overrides
+// is lossless), a rule a style rule holds (the cascade reads
+// a style rule's declarations alone), and a rule a grouping rule holds
+// whose kind is NONE, @import or @charset. In @font-face, every
+// declaration of a descriptor the cascade reads is written, since the
+// cascade keeps the last one it can read; in @keyframes the keyframes the
+// cascade keeps, `from` and `to` as `0%` and `100%`. Values, numbers
+// included, are written as the source wrote them (garb_write_values),
+// but for a closing bracket with nothing open, which is written as it
+// stood, not as garb_write_values's identifier: the rule's text sets
+// every value at the nesting the source had it at, so it closes nothing
+// there either. A `}` is the exception inside a block the writer writes
+// (a style rule's, a keyframe's, @font-face's): a declaration whose value
+// holds one outside every block of that value is left out, since written
+// it would close the block. No sheet's parse makes one there (the `}`
+// closes the block); a rule made by hand from parsed values can.
+// `how` is the reading a cascade of the sheet's document makes (its
+// quirks, its modern_off): what the rule's text holds is what that
+// reading keeps, so a text written for one reading is not lossless to
+// another.
+//
+// Reading the rule's blocks, selectors and declarations ALLOCATES IN
+// `owner`'S ARENA, as a cascade's readers do: `owner` is the parse the rule
+// came from, or a result of the caller's that outlives the call. Each
+// call reads them again, so a caller that writes many rules pays for each
+// (a buffer kept and grown by the caller costs one call a rule, not two).
+// The writing itself allocates nothing. `owner->incomplete` is cleared for
+// the call and set again after it to what it was or what the call made
+// it, since a read reports running short only through that mark.
+//
+// GARB_OK: `*len` is the whole text's length, and `out` has what fits in
+// `cap` and a NUL (snprintf's contract); call again with more room when
+// `*len >= cap`. GARB_NO_MEMORY: a read came back short; `*len` is 0,
+// `out` is empty, `owner` is marked incomplete. GARB_INVALID: the rule's
+// kind is NONE. GARB_TOO_BIG: grouping rules nest deeper than the
+// cascade reads (and it says it is incomplete), so no text says what it
+// read.
+garb_status_t garb_rule_write(garb_parsed_t *owner, const garb_rule_t *rule, garb_reading_t how, char *out,
+                              size_t cap, size_t *len);
+
 // One sheet, in cascade order: a parse the caller owns (it must outlive
 // the cascade, which never writes to it), and the `media` its element
 // gave, or NULL. An imported sheet comes BEFORE the sheet importing it —
@@ -202,12 +283,13 @@ bool garb_cascade_retain(garb_cascade_t *cascade);
 bool garb_cascade_update(garb_cascade_t *c);
 // The cascade brought to the document's version with nothing restyled, for
 // a caller that has judged every change since garb_cascade_version to leave
-// what it styled as it is: each one a write of an element's style attribute
-// whose winners are unchanged (garb_cascade_inline_changes lists none) and
-// which no selector can read (garb_cascade_style_may_read false). The
-// cascade keeps its parse of those attributes, whose winners are the same.
-// This checks only that each change is a style write on an element the
-// cascade styled; the judging is the caller's. The change log is read
+// what it styled as it is: a move of an element's state that nothing reads
+// (garb_cascade_state_may_read false), or a write of an element's style
+// attribute whose winners are unchanged (garb_cascade_inline_changes lists
+// none) and which no selector can read (garb_cascade_style_may_read false).
+// The cascade keeps its parse of those attributes, whose winners are the
+// same. This asks of a style write only that the cascade styled its
+// element; judging the write is the caller's. The change log is read
 // whatever the answer, so false leaves a fresh cascade owed, as a failed
 // update does, and garb_cascade_update_refusal says why until the next
 // update, which answers GARB_UPDATE_FAILED_BEFORE. Its generation and
@@ -231,7 +313,7 @@ typedef enum {
     GARB_UPDATE_BROAD,          // the changes reached more than half the elements
     GARB_UPDATE_SHORT,          // a recompute came up short
     GARB_UPDATE_NO_MEMORY,      // a record, the dirty list or the document's pin had none
-    GARB_UPDATE_ADVANCE,        // garb_cascade_advance met a change that is no style write
+    GARB_UPDATE_ADVANCE,        // garb_cascade_advance met a change it does not take
     GARB_UPDATE_REASONS
 } garb_update_refusal_t;
 garb_update_refusal_t garb_cascade_update_refusal(const garb_cascade_t *c);
@@ -293,11 +375,13 @@ garb_has_subject_work_t garb_cascade_has_subject_work(const garb_cascade_t *c);
 // turned, one whose back index turned, the siblings an unbounded front
 // form's walk and an unbounded back form's walk passed over, an :empty that
 // turned, an element brought or taken (`~` and the `+` chains), a pair of
-// siblings broken or made (`+`), and a change of an attribute by its keys
+// siblings broken or made (`+`), a change of an attribute by its keys
 // (an attribute other than these three, `class`, `id`, `style`: select.h
-// § A READER's keys). For each, the readers asked, those
+// § A READER's keys), and a change of the state bits a selector reads left
+// of a combinator (`state`). For each, the readers asked, those
 // whose filters passed, and the asks that marked a reach (one reader or
-// more passed). With the bounded front indexes counted again as
+// more passed, or for a state bit, more readers than are worth asking
+// were marked unasked). With the bounded front indexes counted again as
 // garb_cascade_back_work counts the back ones (`front_walks`,
 // `front_walked`, `front_turned`), the unbounded walks made and the
 // siblings they passed over; and, of the rules, the readers and the bare
@@ -305,7 +389,7 @@ garb_has_subject_work_t garb_cascade_has_subject_work(const garb_cascade_t *c);
 typedef enum {
     GARB_ASKED_FRONT, GARB_ASKED_BACK, GARB_ASKED_FRONT_WALK, GARB_ASKED_BACK_WALK, GARB_ASKED_EMPTY,
     GARB_ASKED_ADDED_REMOVED, GARB_ASKED_PAIRS, GARB_ASKED_ATTRIBUTE, GARB_ASKED_CLASS, GARB_ASKED_ID,
-    GARB_ASKED_STYLE, GARB_ASKERS
+    GARB_ASKED_STYLE, GARB_ASKED_STATE, GARB_ASKERS
 } garb_asker_t;
 typedef struct {
     uint64_t asked[GARB_ASKERS], passed[GARB_ASKERS], reached[GARB_ASKERS];
@@ -329,19 +413,21 @@ typedef struct {
 garb_build_cost_t garb_cascade_build_cost(const garb_cascade_t *c);
 // Which mark an update made the elements it marked by: for a change, the
 // changed element's own mark and what its readers reach for a change of an
-// attribute other than `class` and `style`, its subtree for a change of a
-// state (and of an attribute whose keys are past naming or read at an
-// ancestor), an added subtree, the siblings a changed or turned element moves (those
-// after a changed element for `+`/`~`, all of them for an `of S`; those
-// the readers of an :empty that turned reach), every child of a parent
-// whose children changed under an `of S`, or with more types of children
-// than an index walk's table keeps (the children's siblings), a
-// :has() asked again (its anchors and their reach), the parent's own state
-// (:empty where its answer turned, a <details> or <fieldset>'s first
-// child), a shadow tree's assignments; restyling itself marks nothing (an
-// element restyled alone whose custom property map came out different has
-// what inherits from it recomputed, THE RECOMPUTE), so `inherited` counts
-// none; for a change of an
+// attribute other than `class` and `style`, what the places a selector
+// reads a moved state bit from say (cascade.c mark_state: nothing, itself,
+// its readers' reach), its subtree for a state change that names no such
+// bit and for an attribute whose keys are past naming or read at an
+// ancestor, an added subtree,
+// the siblings a changed or turned element moves (those after a changed
+// element for `+`/`~`, all of them for an `of S`; those the readers of an
+// :empty that turned reach), every child of a parent whose children
+// changed under an `of S`, or with more types of children than an index
+// walk's table keeps (the children's siblings), a :has() asked again (its
+// anchors and their reach), the parent's own state (:empty where its
+// answer turned, a <details> or <fieldset>'s first child), a shadow tree's
+// assignments; restyling itself marks nothing (an element restyled alone
+// whose custom property map came out different has what inherits from it
+// recomputed, THE RECOMPUTE), so `inherited` counts none; for a change of an
 // attribute, its element and the reach of the readers of its keys, under
 // `class`, `style`, or for any other attribute the kind of an attribute or
 // a state; and, at a change
@@ -471,6 +557,15 @@ int32_t garb_cascade_inline_changes(const garb_cascade_t *c, const os64_html_nod
 // content's text). Then a write of an inline style can change which rules
 // match, or a box's text, whatever it declares.
 bool garb_cascade_reads_style_attribute(const garb_cascade_t *c);
+// Whether the cascade has read a declaration of a `transition-*` longhand,
+// in any sheet or any style attribute, matched or not: then an inline
+// style write a read flushes may start a transition, whatever element it
+// is on (TRANSITIONS.md § 6, A read between writes). An update never
+// clears it; garb_cascade_declares_transitions_from gives a cascade made
+// afresh what the one it replaces had read, so that the answer holds for
+// the document's life.
+bool garb_cascade_declares_transitions(const garb_cascade_t *c);
+void garb_cascade_declares_transitions_from(garb_cascade_t *c, const garb_cascade_t *was);
 // Narrower (BRIEF_LAYOUT_NEEDS.md N2a): whether an inline style write on
 // `element` may change what matches, because a style reader of the sheets
 // (garb_style_reader_t) may match it, or the readers narrow to no element
@@ -480,6 +575,12 @@ bool garb_cascade_reads_style_attribute(const garb_cascade_t *c);
 // counted whatever their scope, which only widens the answer.
 #define GARB_STYLE_READERS 64
 bool garb_cascade_style_may_read(const garb_cascade_t *c, const os64_html_node_t *element);
+// Whether the change `e` may change what matches or what the host's own
+// styles read: false for a move of an element's user action bits
+// (OS64_HTML_STATE_USER_ACTION) when no rule of the sheets reads a bit that
+// moved, whatever the element, and true of every other change. It is what
+// makes the pointer's moves over a page with no :hover rule cost no layout.
+bool garb_cascade_state_may_read(const garb_cascade_t *c, const os64_html_change_entry_t *e);
 bool garb_cascade_style_readers_bare(const garb_cascade_t *c);
 
 // The viewport the cascade was judged against: what a `vw` or `vh` in its
@@ -488,8 +589,9 @@ garb_env_t garb_cascade_env(const garb_cascade_t *c);
 // `element`'s winners; an element no author rule reached has none.
 garb_style_t garb_style_for(const garb_cascade_t *c, const os64_html_node_t *element);
 // The winners of `element`'s ::before or ::after (GENERATED_CONTENT.md §
-// 3), from that pseudo-element's rules alone: none when no rule for it
-// matched, and for any other pseudo-element.
+// 3), or of an <input>'s or a <textarea>'s ::placeholder (FORMS_PAINT.md),
+// from that pseudo-element's rules alone: none when no rule for it matched,
+// and for any other pseudo-element.
 garb_style_t garb_style_for_pseudo(const garb_cascade_t *c, const os64_html_node_t *element, garb_pseudo_t pseudo);
 /* True when a matched non-custom declaration needs var()/env() substitution,
  * including declarations superseded later in the cascade. Such source styles
@@ -562,10 +664,9 @@ garb_cascade_parts_t garb_cascade_parts(const garb_cascade_t *c);
 // the first of a list of strings, as written; NULL with no format()) — or
 // a local() family name, any length; the weights it covers, 1
 // to 1000 as written, fractions and all (one weight is a range of one);
-// its style; and the code points
-// it covers, as inclusive ranges, NULL and 0 for all of them. A source
-// with tech() is dropped (this engine supports no font technology), as is
-// one written wrong; a rule left with no family or no source is no face.
+// its style, ordered variation defaults and the code points it covers
+// as inclusive ranges (NULL and 0 for all code points). Unsupported
+// technology hints and invalid sources are dropped before matching.
 typedef enum { GARB_FACE_URL, GARB_FACE_LOCAL } garb_face_src_kind_t;
 typedef struct {
     garb_face_src_kind_t kind;
@@ -583,7 +684,10 @@ typedef struct {
     size_t family_len;
     const garb_face_src_t *src;
     int32_t nsrc;
-    float weight_min, weight_max;
+    double weight_min, weight_max;
+    bool weight_unclamped;      // omitted or auto selects as 400 without limiting wght
+    const garb_variation_t *variations;
+    uint32_t nvariations;
     garb_face_style_t style;
     const garb_unicode_range_t *ranges;
     int32_t nranges;
@@ -672,16 +776,16 @@ char *garb_media_text_serialized(const char *text, size_t *length, garb_grow_t g
 
 // Every element's winners as text, in shadow-including order (a host's
 // shadow tree before its children): `tag#id: prop:
-// value; ...`, its ::before's and ::after's after it (`tag#id::before:
-// ...`), for the harness and a probe. Like snprintf.
+// value; ...`, its ::before's, ::after's and ::placeholder's after it
+// (`tag#id::before: ...`), for the harness and a probe. Like snprintf.
 size_t garb_cascade_dump(const garb_cascade_t *c, const os64_html_document_t *doc, char *out,
                          size_t cap);
-// Whether two cascades of `doc` give every element, and its ::before and
-// ::after, the same winners: a diagnostic, for checking an updated cascade
-// against one built fresh. Where they differ, `why` says where first (like
-// snprintf): the element's path, the property, the value in `c` against
-// the value in `other`, and up to three rules of `other` that match there
-// and set it, as written. Those are read from the sheets `other` was built
+// Whether two cascades of `doc` give every element, and its ::before,
+// ::after and ::placeholder, the same winners: a diagnostic, for checking
+// an updated cascade against one built fresh. Where they differ, `why`
+// says where first (like snprintf): the element's path, the property, the
+// value in `c` against the value in `other`, and up to three rules of
+// `other` that match there and set it, as written. Those are read from the sheets `other` was built
 // from, which must still be alive.
 bool garb_cascade_compare(const garb_cascade_t *c, const garb_cascade_t *other, const os64_html_document_t *doc,
                           char *why, size_t cap);

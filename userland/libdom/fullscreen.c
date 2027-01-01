@@ -94,6 +94,7 @@ static void queue(os64_dom_t *dom, const os64_html_node_t *node, JSValue wrapper
     else
         f->head = t;
     f->tail = t;
+    d_view_step_owe(dom);
 }
 
 static JSValue dup_rt(os64_dom_t *dom, JSValue v)
@@ -305,6 +306,17 @@ bool d_fullscreen_step(os64_dom_t *dom, os64_js_outcome_t *outcome)
     return true;
 }
 
+bool d_fullscreen_owed(const os64_dom_t *dom)
+{
+    return dom->fullscreen != NULL && (dom->fullscreen->head != NULL || dom->fullscreen->check);
+}
+
+bool d_fullscreen_held(const os64_dom_t *dom)
+{
+    const struct DFullscreen *f = dom->fullscreen;
+    return f != NULL && (f->element != NULL || f->pending != NULL || f->head != NULL);
+}
+
 void d_fullscreen_drain(os64_dom_t *dom)
 {
     struct DFullscreen *f = dom->fullscreen;
@@ -411,7 +423,9 @@ static JSValue request(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool 
         return JS_ThrowTypeError(ctx, "Expected an element");
     os64_dom_t *owner = d_owner(dom, node);
     DFsPromise held;
-    JSValue result = answer(ctx, prefixed, &held);
+    /* The steps' promise is the element's owner window's (internal.h
+     * d_object_realm). */
+    JSValue result = answer(d_receiver_realm(owner, ctx), prefixed, &held);
     if (JS_IsException(result))
         return result;
     if (owner->fullscreen == NULL) {
@@ -421,11 +435,12 @@ static JSValue request(os64_dom_t *dom, JSContext *ctx, JSValueConst self, bool 
         if (prefixed)
             return JS_UNDEFINED;
         JS_FreeValue(ctx, result);
-        JSValue thrown = JS_ThrowTypeError(ctx, "%s", "Fullscreen is not enabled in this document");
+        JSContext *made = d_receiver_realm(owner, ctx);
+        JSValue thrown = JS_ThrowTypeError(made, "%s", "Fullscreen is not enabled in this document");
         JS_FreeValue(ctx, thrown);
         JSValue reason = JS_GetException(ctx);
         DFsPromise p;
-        JSValue rejected = promise_new(ctx, &p);
+        JSValue rejected = promise_new(made, &p);
         if (!JS_IsException(rejected)) {
             JSValue r = JS_Call(ctx, p.reject, JS_UNDEFINED, 1, &reason);
             JS_FreeValue(ctx, r);
@@ -483,12 +498,19 @@ static JSValue exit_fullscreen(os64_dom_t *dom, JSContext *ctx, const os64_html_
 {
     os64_dom_t *owner = d_owner(dom, document);
     struct DFullscreen *f = owner->fullscreen;
+    /* A document with no fullscreen element is refused before the steps:
+     * a promise of the member's realm, rejected at once with its TypeError
+     * (Chrome 159, frames-f3 kit chrome_f36b_e.txt, `E exitFullscreen`). */
+    if (f != NULL && (f->element == NULL || os64_html_node_document(f->element) != document))
+        return prefixed ? JS_UNDEFINED
+                        : d_promise_settled(ctx, JS_ThrowTypeError(ctx, "The document is not in fullscreen"));
     DFsPromise held;
-    JSValue result = answer(ctx, prefixed, &held);
+    /* The steps' promise is the document's window's (internal.h
+     * d_object_realm). */
+    JSValue result = answer(d_receiver_realm(owner, ctx), prefixed, &held);
     if (JS_IsException(result))
         return result;
-    if (f == NULL || f->element == NULL || f->leaving || f->pending != NULL ||
-        os64_html_node_document(f->element) != document) {
+    if (f == NULL || f->leaving || f->pending != NULL) {
         if (f != NULL) {
             queue(owner, NULL, JS_UNDEFINED, false, false, held, "The document is not in fullscreen");
         } else {
@@ -570,23 +592,22 @@ int d_fullscreen_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"webkitFullscreenEnabled", F_ENABLED}, {"webkitIsFullScreen", F_FULLSCREEN},
     };
     for (size_t i = 0; i < sizeof(kElement) / sizeof(kElement[0]); i++)
-        if (d_method_named(dom, ctx, element, kElement[i].name, fs_member, 0, kElement[i].magic) < 0)
+        if (d_method(dom, ctx, element, kElement[i].name, fs_member, 0, kElement[i].magic) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kDocumentMethods) / sizeof(kDocumentMethods[0]); i++)
-        if (d_method_named(dom, ctx, document, kDocumentMethods[i].name, fs_member, 0,
-                           kDocumentMethods[i].magic) < 0)
+        if (d_method(dom, ctx, document, kDocumentMethods[i].name, fs_member, 0,
+                     kDocumentMethods[i].magic) < 0)
             return -1;
     for (size_t i = 0; i < sizeof(kDocumentReads) / sizeof(kDocumentReads[0]); i++)
         if (d_accessor(dom, ctx, document, kDocumentReads[i].name, fs_member, kDocumentReads[i].magic, false) < 0)
             return -1;
-    /* onfullscreenchange and onfullscreenerror: on Element (an HTML
-     * element's content attribute too) and on Document, as the standard
-     * puts them. */
-    JSValueConst holders[] = {element, document};
-    for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-        if (d_event_handler(dom, ctx, holders[i], D_EVENT_FULLSCREENCHANGE) < 0 ||
-            d_event_handler(dom, ctx, holders[i], D_EVENT_FULLSCREENERROR) < 0)
-            return -1;
+    /* onfullscreenchange and onfullscreenerror: on Element (the content
+     * attribute an HTML, SVG or MathML element's alone, event.c's
+     * handler_element) and on Document, as the standard puts them;
+     * Document's are event.c's, in Chrome's place among its handlers. */
+    if (d_event_handler(dom, ctx, element, D_EVENT_FULLSCREENCHANGE) < 0 ||
+        d_event_handler(dom, ctx, element, D_EVENT_FULLSCREENERROR) < 0)
+        return -1;
     d_mutation_register(dom, &f->mutations, removed);
     return 0;
 }

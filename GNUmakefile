@@ -218,9 +218,9 @@ USERLAND_LIBS := userland/bin/libos64.so userland/bin/libgzip.so userland/bin/li
 # The engine's pinned notice travels with both image copies of libjs.
 QUICKJS_LICENSE := userland/libjs/upstream/LICENSE
 
-# The font fixtures /tests/fonttest reads: two TrueType faces and two
-# OpenType/CFF ones, with their licences beside them. They land in /tests
-# as test inputs. The product selection ships the complete DejaVu serif,
+# The font tests use four licensed static faces in /tests/fonts.
+# texttest shares the generated two-axis WOFF2 with the pages below.
+# The product selection ships the complete DejaVu serif,
 # sans and mono families as independent copies in /etc/fonts.
 # userland/libfreetype/fixtures/FIXTURES.md records where each file came
 # from, its digest, and what licence it travels under.
@@ -242,12 +242,17 @@ FONT_PRODUCT       := $(addprefix $(FONT_FIXTURE_DIR)/,DejaVuSerif.ttf DejaVuSer
 # machine with no network. Where each page came from is in
 # tools/html_corpus/SOURCES.json, which ships beside them. tools/pages holds
 # pages written here to show a feature beside Chrome (each says what to look
-# for), with the pictures, sounds, videos and scripts they name, and a .txt
+# for), with the pictures, sounds, videos, scripts and style sheets they name, and a .txt
 # beside any of those whose licence asks for its attribution to travel with it.
 PAGE_FIXTURES := $(wildcard tools/html_corpus/*.html tools/garb_corpus/*.css tools/garb_corpus/*.html \
                             tools/pages/*.html tools/pages/*.gif tools/pages/*.png tools/pages/*.webp tools/pages/*.jpg tools/pages/*.svg \
                             tools/pages/*.mp3 tools/pages/*.wav tools/pages/*.mp4 tools/pages/*.json tools/pages/*.txt \
-                            tools/pages/*.js)
+                            tools/pages/*.js tools/pages/*.css)
+
+# os64serve lists a flat pages lot. Keep the gallery URLs relative to
+# the documents and stage the same fixture bytes for disk and wire.
+VARIABLE_PAGE_FONTS := switch.ttf switch.woff switch.woff2
+PAGE_FIXTURES += $(addprefix $(FONT_FIXTURE_DIR)/,$(VARIABLE_PAGE_FONTS))
 
 # The same fixtures for the wire, staged alone: os64serve serves a directory
 # whole, and tools/html_corpus also holds the host harness's expected dumps,
@@ -263,6 +268,8 @@ $(PAGES_STAGE)/%: tools/html_corpus/%
 $(PAGES_STAGE)/%: tools/garb_corpus/%
 	@mkdir -p $(PAGES_STAGE) && cp $< $@
 $(PAGES_STAGE)/%: tools/pages/%
+	@mkdir -p $(PAGES_STAGE) && cp $< $@
+$(addprefix $(PAGES_STAGE)/,$(VARIABLE_PAGE_FONTS)): $(PAGES_STAGE)/%: $(FONT_FIXTURE_DIR)/%
 	@mkdir -p $(PAGES_STAGE) && cp $< $@
 .PHONY: stage-pages
 stage-pages: $(PAGES_STAGED)
@@ -546,7 +553,14 @@ userland:
 # ext2-ROOT boot (see the "/QEMU Boot (ext2 root)" Limine entry) finds the
 # same programs a FAT boot does. Rebuilds when the generator OR any binary
 # that rides it changes.
-TLS_PUBLIC_ROOTS := trust/mozilla/2026-08-13/install/roots.pem
+# The public roots come from the one dated snapshot under trust/mozilla: an
+# update adds the next directory and deletes the previous one in the same
+# change (TLS_PUBLIC_ROOTS.md), so the directory is the only place the
+# snapshot is named, and two of them is a build error, never a choice.
+TLS_PUBLIC_ROOTS := $(wildcard trust/mozilla/*/install/roots.pem)
+ifneq ($(words $(TLS_PUBLIC_ROOTS)),1)
+$(error trust/mozilla must hold exactly one snapshot with install/roots.pem; it holds: $(TLS_PUBLIC_ROOTS))
+endif
 ICON_ASSET_DIR := assets/icons/default
 ICON_ASSETS := $(sort $(wildcard $(ICON_ASSET_DIR)/*.png))
 ICON_MANIFEST := $(ICON_ASSET_DIR)/theme.conf
@@ -557,8 +571,8 @@ SYSTEM_CONFIG := $(addprefix etc/,husk.rc logd.conf os64get.conf hosts crontab \
                  mouse.conf icons.conf roam.conf file-associations.conf bootenv.conf \
                  sshd.conf vncd.conf fonts.conf porter.conf)
 BOOT_MODULES := $(wildcard external/*)
-SYSTEM_LICENSES := $(foreach n,libjpeg-turbo libwebp libpage-numeric freetype unicode \
-                     libmath speexdsp ffmpeg big-buck-bunny android-sbc,$(n).txt:license/$(n)-LICENSE) \
+SYSTEM_LICENSES := $(foreach n,libjpeg-turbo libwebp libpage-numeric freetype brotli unicode \
+                     libmath speexdsp ffmpeg big-buck-bunny android-sbc public-suffix-list v8,$(n).txt:license/$(n)-LICENSE) \
                    intel-bluetooth.txt:$(BT_FIRMWARE_LICENSE) intel-wifi.txt:$(WIFI_FIRMWARE_LICENSE) \
                    quickjs.txt:$(QUICKJS_LICENSE) \
                    DejaVu.txt:$(FONT_FIXTURE_DIR)/LICENSE-DejaVu.txt

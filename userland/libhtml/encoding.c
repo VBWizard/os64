@@ -364,6 +364,11 @@ void h_encoding_start(os64_html_parser_t *p)
             }
         }
     }
+    if (encoding < 0 && p->opt.inherited_charset) {
+        encoding = label_encoding((const unsigned char *)p->opt.inherited_charset, h_len(p->opt.inherited_charset));
+        if (encoding == E_UTF16LE || encoding == E_UTF16BE)
+            encoding = -1;
+    }
     if (encoding < 0)
         encoding = E_1252;
     p->encoding = (unsigned)encoding;
@@ -374,7 +379,7 @@ void h_encoding_start(os64_html_parser_t *p)
 void h_late_meta(os64_html_parser_t *p, HNode *n)
 {
     /* Text a script wrote has no encoding to change. */
-    if (p->fragment_context || p->made)
+    if (p->fragment_context || p->made || p->reopen)
         return;
     if (p->offset < 1024 || p->status->charset_late_meta)
         return;

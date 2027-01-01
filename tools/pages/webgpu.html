@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGPU with no adapter</title>
+<style>
+body{margin:0;background:#e8edef;color:#24303a;font:16px sans-serif}
+main{max-width:900px;margin:12px auto;padding:0 16px}
+h1{font-size:25px;margin:0 0 6px}p{margin:8px 0}
+.row{display:flex;align-items:center;gap:14px;margin:8px 0;padding:8px 12px;background:#f7fafb}
+.row p{flex:1;margin:0}
+.box{width:250px;padding:15px 10px;box-sizing:border-box;background:#f0c8c4;font-size:15px}
+.box.right{background:#cfe8cf}
+canvas{background:#9aa5ad;width:52px;height:52px}
+#said{padding:8px 12px;background:#f7fafb;font-weight:bold}
+</style>
+<main>
+<h1>WebGPU with no adapter</h1>
+<p>WebGPU lets a page use the graphics card. This browser has none to offer, and
+this page checks that it says so the way other browsers do. Nothing on this page
+is drawn by WebGPU.</p>
+<p><b>What to do:</b> open this page from the disk,
+<i>/tests/pages/webgpu.html</i>, with scripts on, and look. Then open the same
+page from a server by its <i>http://</i> address and look again.</p>
+<p><b>What you should see:</b> five green boxes within two seconds both times,
+and <i>5 of 5 are right</i> at the foot. From the disk boxes 1 to 3 say what is
+there; from the <i>http://</i> address they say <i>not here, as it should
+be</i>, because WebGPU is kept for pages that came by a safe road. In row 4 the
+grey square stays plain grey. In row 5 the square turns blue.</p>
+<div class="row"><p><b>1.</b> The page finds the way in to WebGPU.</p><div class="box">waiting</div></div>
+<div class="row"><p><b>2.</b> The page asks for a graphics card and is told there is none.</p><div class="box">waiting</div></div>
+<div class="row"><p><b>3.</b> WebGPU's names are all there.</p><div class="box">waiting</div></div>
+<div class="row"><p><b>4.</b> A canvas asked for WebGPU belongs to it, and stays blank.</p>
+<canvas id="bound" width="52" height="52"></canvas><div class="box">waiting</div></div>
+<div class="row"><p><b>5.</b> The page falls back to drawing on another canvas in the ordinary way.</p>
+<canvas id="other" width="52" height="52"></canvas><div class="box">waiting</div></div>
+<p id="said">Looking...</p>
+</main>
+<script>
+var boxes = document.querySelectorAll('.box'), right = 0;
+function end(number, good, words) {
+  var box = boxes[number - 1];
+  box.textContent = words;
+  if (good) { box.className = 'box right'; right++; }
+  document.getElementById('said').textContent = right + ' of 5 are right';
+}
+function row(number, ask) {
+  try { ask(); } catch (e) { end(number, false, e.name + ': ' + e.message); }
+}
+var AWAY = 'not here, as it should be';
+var names = ['GPU', 'GPUAdapter', 'GPUAdapterInfo', 'GPUBindGroup', 'GPUBuffer', 'GPUBufferUsage', 'GPUCanvasContext',
+  'GPUDevice', 'GPUError', 'GPUMapMode', 'GPUQueue', 'GPURenderPipeline', 'GPUShaderModule', 'GPUShaderStage',
+  'GPUTexture', 'GPUTextureUsage', 'GPUUncapturedErrorEvent', 'GPUValidationError', 'WGSLLanguageFeatures'];
+row(1, function () {
+  if (!isSecureContext) return end(1, !('gpu' in navigator), 'gpu' in navigator ? 'here, and should not be' : AWAY);
+  end(1, navigator.gpu instanceof GPU, 'here');
+});
+row(2, function () {
+  if (!isSecureContext) return end(2, !navigator.gpu, AWAY);
+  navigator.gpu.requestAdapter().then(function (adapter) {
+    end(2, adapter === null, adapter === null ? 'told: no graphics card' : 'was given one');
+  }, function (e) { end(2, false, e.name); });
+});
+row(3, function () {
+  var here = names.filter(function (name) { return name in window; }).length;
+  if (!isSecureContext) return end(3, here === 0, here === 0 ? AWAY : here + ' here, and should not be');
+  end(3, here === names.length, here + ' of the ' + names.length + ' asked for');
+});
+row(4, function () {
+  var canvas = document.getElementById('bound'), context = canvas.getContext('webgpu');
+  var blank = document.createElement('canvas');
+  blank.width = blank.height = 52;
+  if (!context) return end(4, false, 'it would not take it');
+  if (canvas.getContext('webgpu') !== context) return end(4, false, 'a second one was made');
+  if (canvas.getContext('2d') !== null) return end(4, false, 'it takes both');
+  end(4, canvas.toDataURL() === blank.toDataURL(), 'bound, and blank');
+});
+row(5, function () {
+  var pen = document.getElementById('other').getContext('2d');
+  pen.fillStyle = '#2f6fb2';
+  pen.fillRect(0, 0, 52, 52);
+  end(5, pen.getImageData(26, 26, 1, 1).data[2] === 0xb2, 'drawn');
+});
+</script>

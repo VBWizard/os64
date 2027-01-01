@@ -71,11 +71,14 @@ Under the diagnostics directory, for a page claimed as `<host>-<nnnn>`:
 | `<name>.txt` | yonder, through the claim | claimed at load start (the placeholder), replaced whole at arrival and at departure | the page record (§ 2) |
 | `<name>.html` | yonder, through the claim | a temporary during the stream, renamed at `stream_finish` | the bytes the parser was fed, after transfer decoding, before character decoding |
 | `<name>.d/index` and `<name>.d/<n>.{js,css,...}` | yonder, through the claim | each product as it reached the window; the index rewritten whole after each | the sub-resources the page fetched, as the window received them (§ 4) |
+| `<name>.net/index.txt` and `<name>.net/<nnnn>.txt` | yonder, through the claim, with `diagnostics_network` on | made at the first message kept; a message's file rewritten whole while it changes, and once more when it ends or the page leaves; the index after them | each message the page's requests sent and what came back (YONDER_DIAGNOSTICS.md § The network record). No replay reads it |
 
 The claim (`yonder_diag_claim`) is the only way any of these names is
 written: `<name>.txt` is created exclusively (os64's `"x"` open) holding
-`verdict: unwritten <nonce>`, and `.html` and `.d` must not exist by that
-name, with `keep_pages` on or off; a name that cannot be claimed is
+`verdict: unwritten <nonce>`, and `.html`, `.d` and `.net` must not exist
+by that name, with `keep_pages` and `diagnostics_network` on or off (a
+`.net` folder there when its first message comes is another's: `mkdir`
+refuses it, and the record keeps no messages); a name that cannot be claimed is
 passed over, and a placeholder not known to be whole on disk (no
 memory for it, a write or close that failed) is no claim, since its
 name is not known to be this claim's: the file is removed, or, when the
@@ -153,10 +156,14 @@ plain fact, its value any text:
 | `agent`, `tz` | text, not empty |
 | `final address`, `content-type`, `charset`, `TLS`, `cookies` | text, maybe empty |
 
-yonder writes them in a room of their own (24 lines, counted apart from
+yonder writes them in a room of their own (28 lines, counted apart from
 the 512 the plain lines may take), except `bytes`, which it writes in
 the plain room: a record that ran out of plain room may lose it, and says
-it lost lines.
+it lost lines. The room holds two plain facts as well, so that no number
+of plain lines can push them out: `frames`, and `network`, which a
+record keeping messages carries (`<n> messages kept in <name>.net, <n>
+not kept; it holds what was sent and answered: cookies, session keys and
+whatever was typed into a form`); both readers take them as plain.
 
 - The SECOND line is the verdict for a page record and the state for a
   replay record; nothing else may stand there.
@@ -222,16 +229,19 @@ the rows that say so are the whole of what a replay fakes.
 | the zone | record | `tz:` the zone in force at claim | yes (v2; v1: stated, named) |
 | the clock while the page runs | the harness | — | stated: `Date` reads the record's clock, frozen; it does not move while the page runs |
 | the window's time | the harness | — | stated: an idle turn moves the window's milliseconds a 10 ms tick; they are yonder's one clock (`yonder_now_us`), which `performance.now()`, the navigation's timing and the animations read, so those stand still within a turn; the microsecond clock that times the work (`os64_micros`) moves 1 ms each time it is read; and the replay ends at a 60 s virtual budget (`--seconds`), which every judged replay record states (`REPLAY budget: <seconds> s`) and the diff compares |
-| the window's frames | the harness | — | stated: a turn that finds frame work due (`frame_work_due`) opens a frame of the display at the window's time, and the turn closes it. Of that work the replay's turn runs the animation frame's callbacks, the Web Animations step and the pointer's re-hit (inside `script_turn`); never the CSS layouts and ticks or the resize step, which it does not call. It never paints, so a page's callbacks run in one frame and wait for a paint that does not come, as they did before frames were the display's |
+| the window's frames | the harness | — | stated: a turn that finds frame work due (`frame_work_due`) opens a frame of the display at the window's time, and the turn closes it. Of that work the replay's turn runs the animation frame's callbacks, the Web Animations step and the pointer's re-hit (inside `script_turn`); never the CSS layouts and ticks or the resize step, which it does not call. It never paints, but it ends each turn as the window ends one after its paint (`motion_painted`), so a page that asks for the next frame from a frame's callback gets it. A frame is answered no sooner than 16 ms of the window's clock after the last, and that clock moves in 10 ms ticks, so frames asked for one after another are answered 20 ms apart. A frame the page's scripts asked for (the animation frame's callbacks, the Web Animations step, a frame's own steps) keeps the replay going while it waits, so a page whose scripts ask for every next frame runs until the budget is spent; the CSS motion and the resize step, which the replay does not run, keep nothing going |
 | the fetch's end | the harness | — | stated: a page from the network is posted whole before the first turn, with a verdict of OK always; the record keeps what the parser was fed, not how the fetch ended |
 | when products arrive | the harness | — | stated: each script or sheet job is answered at the top of the next turn, in the kept order, never between the chunks of the page's own parse |
+| a page's dedicated workers | the harness | — | stated: they run on threads of their own (WORKERS.md), reading the window's millisecond clock and a microsecond clock of their own, and never move the window's. No turn is taken while one runs, nor any stage of one that could take what a worker sent (the parse, the waiting page, the page's scripts, the bodies): before each the harness waits, in the host's time and reading no clock, until every worker is at rest or waits on the window (a request for it to take, a synchronous request's or an import's answer only it can give; `yonder_workers_state`). A turn that leaves the page's scripts nothing to run moves the clock a tick; one that leaves them a task (a worker's answer to what the turn sent it) is followed by another at the same time. So a worker's answer is taken at the same time however soon its thread ran, and what two workers send at once is taken in the order their threads were made: a queued task's number (MODERN_WEB.md, "The order of the queued tasks") goes by the replay's turns, and in a turn the page's own come first, then each worker's. A replay therefore cannot show which of two threads queued first within a turn, so an order that turns on it is the live hosts' to prove (`tools/test_yonder_workers_host.c` `case_order`, `tools/test_yonder_workers_page.inc` `workers_order_case`). Two things still follow the host: a worker that answers a port's message while the turn's take is under way may be heard in that take or the next, and one the page posts to and then terminates may or may not have answered first. A page whose record turns on either can come to two records. A worker's own timer is run when the clock passes it but does not keep the replay going: a page with nothing else to wait for ends before it. A worker still running after 30 s of the host's time ends the replay UNFINISHED, `a worker never came to rest`: a wait only the host's time could end has no place in a record two runs compare. Not reproduced, and booked: a worker waiting on a synchronous request or an import polls its deadlines every 50 ms of the host's time, each poll a read of its own clock, so a wait that long moves that clock by the host's time, and a deadline that passes lets it run on while the clock moves. A synchronous request is refused within a turn; an import the corpus never kept is never answered, and makes the page incomplete already |
+| a script's requests | the harness | — | stated: an asynchronous request (`fetch()`, an asynchronous `XMLHttpRequest`), the page's or a worker's, is never answered. A synchronous `XMLHttpRequest`, the page's or a worker's, is refused at once with a network error (the harness's network has no answer for it, `FAILED request: ... (synchronous)`), because nothing else in a replay can end it: the requester waits on the answer, and a worker would wait out its script budget, which only the host's time decides |
 | the request | the harness | — | stated: a page that was the reply to a POST is fed back as a GET's |
 | the cookie jar | the harness | — | stated: read-only, and it holds the record's string and nothing more; what the page sets with `document.cookie=`, a `Set-Cookie` from any fetch the page makes after the head (one its first script waits for included), a cookie the page still on screen set, and an expiry are not seen in a replay, so a script that read the jar after any of those where the page was kept reads the head's string here |
 | the script heap | the harness | — | stated: yonder's default (`YONDER_SCRIPT_MEMORY_MB_DEFAULT`); a record does not say which `script_memory_mb` its page ran with (DEBTS.md), so a page kept under another heap replays under the default |
+| the heap a script reads (`performance.memory`) | the harness | — | not reproduced: the readings are the replaying process's own heap, so a page that draws them, or acts on them, comes to a record of its own in each process. The self-test keeps no such page (`tools/pages/performance-memory.html` is left out) |
 | the document's ceilings | the harness | — | stated: yonder's default (`YONDER_PAGE_MEMORY_MB_DEFAULT`, cut by `yonder_page_memory_split`); a record does not say which `page_memory_mb` its page ran with (DEBTS.md), so a page kept under another budget replays under the default |
 | the text face | the harness | — | stated: bitmap face, so measurements differ from the P5's |
 | pictures and fonts | not fetched | — | stated: their fetch-decided outcomes are not reproduced (§ 5) |
-| modules | not fetched | — | stated: a module's fetch, like any request the page makes, is not answered; its kept `module` line is read and not served (§ 4) |
+| modules | not fetched | — | stated: a module's fetch, like an asynchronous request a script makes, is not answered; its kept `module` line is read and not served (§ 4) |
 | the screen | the harness | — | stated: `screen`, and the device-width, device-height and device-aspect-ratio media features, answer libdom's default, 1024 × 768, not the display the page was kept on |
 | page storage | the harness | — | stated: `localStorage` and `sessionStorage` start empty and live in memory for the replay alone; no profile folder is read or written |
 | the system's randomness | the harness | — | stated: `crypto.getRandomValues` and `crypto.randomUUID` read a fixed sequence from a fixed seed, begun afresh for each page (each replays in a process of its own), not the bytes the page was given where it was kept |
@@ -365,6 +375,14 @@ A preload whose fetch succeeded with a response that was not CSS is kept
 replay answers it as a fetch that failed and the element's `load` becomes
 `error` (§ 8).
 
+A dedicated worker's script is a `script` line too (WORKERS.md), its
+identity the low 32 bits of the worker's token, `(serial << 4) | 15`
+(31, 47, ...), which carries no mark of its own: a page script at that
+place in its page's table, fetching the same address, would be one job
+with it. Both then carry that address's bytes, so the replay answers
+either alike; the preload's top bit is the precedent if it ever
+matters.
+
 ## 5. What a replay reproduces, and what it judges
 
 Reproduced and compared: every `MISSING` and `FAILED` kind except those
@@ -373,7 +391,10 @@ picture's format), `picture-fetch`, `font-fetch`. A replay record names
 them on `REPLAY not reproduced:` and a reader refuses any other word
 there. `MISSING picture-scheme`, `FAILED picture` for a refused or
 never-asked address, and `MISSING font` are decided without a fetch and
-are compared. A line the page's input produced on the machine that kept
+are compared. A sheet that failed where the page was kept fails in its
+replay too, so its `FAILED sheet` line is compared, by its address: the
+index keeps no reason, and the line's is `it failed where the page was
+kept`. A line the page's input produced on the machine that kept
 it (a click handler's `FAILED`, an event's `MISSING`) is not reproduced,
 since a replay dispatches no input; the diff compares two replays of one
 corpus with each other and never a kept record with its replay, so both
@@ -381,7 +402,8 @@ sides lack those lines alike.
 
 The page's state, decided in ONE function from the run itself (never by
 reading the record back): UNJUDGED (anything in § 2-4 refused; the kept
-record lost lines, or says settings changed during the load; a harness
+record lost lines, or says settings changed during the load; its window
+asked for a window, or was opened by one; a harness
 check failed; the window's own record lost lines; the write faulted; the
 child died) outranks UNFINISHED (no
 verdict reached: never arrived, busy for ever, a job out at the budget)
@@ -389,6 +411,24 @@ outranks INCOMPLETE (an index line unmatched either way, a navigation the
 page started) outranks VERDICT. Only VERDICT pages are judged clean or
 compared; the tally counts VERDICT records and a census record's kept
 lines whatever it lost, and names a placeholder as damage.
+
+**A replay is one window alone.** It is opened by no window, opens none
+and answers no question, and the `popups` setting that decided what a
+page's ask came to is none of its inputs. So a kept record whose
+`windows` block (WINDOW_OPEN.md § 8) says the window was opened by
+another (`windows: opened by ...`) is UNJUDGED "it is a window another
+opened, and a replay is one window alone"; one whose block counts any
+window asked for, whatever came of it (opened, found, unlinked, a
+question asked, an ask refused, one read in place), is UNJUDGED
+"its window asked for a window, and a replay is one window alone"; and
+one whose block lacks one of those counts is UNJUDGED as not counting
+what its window asked for. None is compared or counted clean. A block
+that counts nothing is judged as a record with no block is: its lines
+are plain facts, which a replay does not state and nothing compares,
+since the diff compares replays and never a kept record with its
+replay. The block counts since the window first asked, so every later
+page of a window that asked reads as asking too, and is unjudged with
+it.
 
 ## 6. One process per page
 
@@ -433,6 +473,15 @@ none rather than the old one, and one it cannot remove refuses the run.
   where it was kept: the debt below books its replay as going only as far
   as going, so it must stop at that navigation, to where the page went,
   and be incomplete for nothing else, and the self-test counts it apart.
+  Each page that started a worker is replayed once more with every thread
+  that waited for a ring slow to go on after it, and must come to the
+  same record.
+  Two kinds of fixture are written out apart from the kept pages: one
+  whose window asked for a window (§ 5), whose replay must be unjudged
+  for that, and at least one fixture does; and one that never arrived
+  waiting on a module, which the keeping run fetches no more than a
+  replay does (§ 4), so yonder kept nothing but its record, which must
+  not say `kept:`.
 - **The mutants**: the two harnesses rule 4 names apply one hand mutant
   per rule in § 1-7 between them (`tools/test_yonder_diag_mutants.py`
   yonder's own, among them § 1's placeholder that is not whole;

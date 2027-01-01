@@ -15,15 +15,16 @@
 // page. Which sheets apply in which tree is the cascade's question, not
 // this file's.
 //
-// WHAT NEVER MATCHES, and why. The user-action pseudo-classes (:hover,
-// :active, :focus, :focus-within, :focus-visible), :target and
-// :indeterminate parse, and match nothing until a face restyles when they
-// change (GARB.md § Booked); only the user-action ones may follow a
-// pseudo-element. :checked reads the tree's `checked` attribute, so a
-// person's own tick, which lives in libpage's model, restyles nothing
-// until then either. :visited matches nothing by design, as in every
-// browser: a page must not learn where you have been from the colour of
-// its own links.
+// WHAT A PERSON'S INPUT TURNS. The user action pseudo-classes (:hover,
+// :active, :focus, :focus-within, :focus-visible) read the element's
+// OS64_HTML_STATE_* bits. They alone may follow a pseudo-element, and match
+// nothing there: the pseudo-element has no state of its own.
+//
+// WHAT NEVER MATCHES, and why. :target and :indeterminate parse and match
+// nothing (GARB.md § Booked). :checked reads the tree's `checked` attribute, so a
+// person's own tick, which lives in libpage's model, restyles nothing.
+// :visited matches nothing by design, as in every browser: a page must not
+// learn where you have been from the colour of its own links.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -57,11 +58,25 @@ typedef enum {
 // rule is dropped: one selector the engine does not know takes its
 // neighbours in the list with it. NULL too when memory ran out partway,
 // and then `owner` is marked incomplete: a list read short is neither
-// valid nor invalid. `quirks` is the document's mode, which
-// makes class and id names match without regard to case. `modern_off` is
+// valid nor invalid. `quirks` is the document's mode, which makes class and
+// id names match without regard to case, and a bare `:hover` or `:active`
+// match links alone (select.c links_alone). `modern_off` is
 // the Modern Web switch, off: `:defined` then matches every element.
 garb_selectors_t *garb_selectors_parse(garb_parsed_t *owner, const garb_value_t *prelude,
                                        int32_t n, os64_html_quirks_t quirks, bool modern_off);
+
+// A parsed list as CSS text, as CSSOM writes a rule's selectorText, which
+// garb_selectors_parse reads back to a list that matches what this one
+// matches: selectors joined by `, `, combinators spaced (`a > b`), names
+// escaped where they need it, an attribute's value a string (`[a="x"]`),
+// a pseudo-class named in lowercase as libgarb knows it, a pseudo-element
+// as `::name` where it stood, An+B as Syntax 3 § 9.1 writes it (`2n+1`).
+// What the parse discarded is not written: the selectors a forgiving list
+// (:is, :where) dropped, and the `*|` of a type selector (`*|a` is `a`,
+// since no @namespace is read and so there is no default namespace). Like
+// snprintf: answers the whole length, writes what fits in `cap` and a
+// NUL. Allocates nothing.
+size_t garb_selectors_write(const garb_selectors_t *list, char *out, size_t cap);
 
 // Dependencies include nested functional selectors. `ancestors`: a :has()
 // in its rule's subject, whose match a change can turn on any ancestor of
@@ -96,18 +111,38 @@ garb_selectors_t *garb_selectors_parse(garb_parsed_t *owner, const garb_value_t 
 // that reads that attribute at an ancestor (:lang(), :dir(), :disabled and
 // :enabled and the two that read them), so its change can turn a match
 // anywhere under the element.
+// `state_subject`, `state_left`, `state_counted`, `state_has`: the
+// OS64_HTML_STATE_* bits the user action pseudo-classes read, by where
+// they are read. In a subject compound, so that a
+// change of the bit turns only the element's own match; left of a
+// combinator, so that it can turn matches under the element or beside it,
+// which the readers of the bit's key reach (§ A READER); in an nth-child's
+// `of S`, so that it can turn the siblings' counts; and inside a :has()
+// argument, so that it can turn a :has() at an ancestor. :fullscreen is in
+// none of them: the cascade restyles round a change of its bit whatever the
+// rules read. `state_slotted`: a
+// bit read in the subject compound of a `::slotted()` rule (the slot's,
+// not the argument's), which matches at the slot but styles the elements
+// assigned to it, so a change of the bit turns their match and not the
+// slot's own. `slotted_has`: a :has() in such a compound, whose turn at
+// the slot turns the same.
 #define GARB_INDEX_MAX 16
 typedef struct {
     bool following, front_unbounded, back_unbounded, parent_state, filtered;
     bool ancestors, ancestors_preceding, has_filtered, style_attribute;
-    bool up_lang, up_dir, up_disabled;
+    bool up_lang, up_dir, up_disabled, slotted_has;
     uint8_t front_child, front_type, back_child, back_type;
+    uint8_t state_subject, state_left, state_counted, state_has, state_slotted;
 } garb_selector_dependencies_t;
 garb_selector_dependencies_t garb_selectors_dependencies(const garb_selectors_t *list);
 // What `:empty` answers at `element`: no element child and no text child
 // with any characters; comments and the like do not count.
 // The cascade asks it again at a change, so the two answers are one function.
 bool garb_element_empty(const os64_html_node_t *element);
+// What `:disabled` answers at `element` (HTML's disabled: the attribute, a
+// disabled optgroup, a disabled fieldset outside its first legend), for
+// a reader that styles a control by it outside a selector.
+bool garb_element_disabled(const os64_html_node_t *element);
 // Whether two elements are of one type as the -of-type pseudo-classes count
 // it: the same namespace and the same name.
 bool garb_element_same_type(const os64_html_node_t *a, const os64_html_node_t *b);
@@ -213,22 +248,27 @@ bool garb_has_subject_children_may_turn(const garb_anchor_t *anchor, const os64_
 // :not() a subject's own filters are not kept (`own` false), and what it
 // reads there is `untested`: the reader passes every element for it. A
 // compound left of a combinator anywhere names another element and keeps
-// its own filters alone. `bare`: no filter at all.
+// its own filters alone. `host`: the compound can match a shadow host
+// alone: it holds :host itself, or it is a subject of :host()'s argument,
+// or of an :is(), :where() or :not() a compound of either kind holds. A
+// reader marked so passes no element that hosts no shadow tree. `bare`: no
+// filter at all, and not `host`.
 //
 // `reads` says what turns its match (GARB_READS_*). An nth-child with
 // `of S` and what is inside a :has() argument are no readers: `filtered`
 // and the anchors carry those.
 //
-// ITS KEYS (garb_reader_keys): what a change of an attribute at an element
-// can turn its match by: its classes, its ids, the attributes it tests by
-// their local names, and those its pseudo-classes read (`href` for :link,
+// ITS KEYS (garb_reader_keys): what a change at an element can turn its
+// match by: its classes, its ids, the attributes it tests by their local
+// names, and those its pseudo-classes read (`href` for :link,
 // `checked`, `selected` and `type` for :checked, `required`, `readonly`
 // and `type` for :read-only and :read-write;
 // `disabled`, `lang`, `xml:lang` and `dir` read at an ancestor too, `up`);
-// those of the subjects of the :is(), :where() and :not() it holds, and of
-// the compounds holding it (`keys_from`; past as many as are kept it reads
-// every key, `keys_any`). GARB_READS_KEYS: it has keys and a reach past its
-// own element (a change of a key marks its element anyway).
+// the element state bits its user action pseudo-classes read (GARB_KEY_STATE,
+// garb_state_keys); those of the subjects of the :is(), :where() and :not()
+// it holds, and of the compounds holding it (`keys_from`; past as many as
+// are kept it reads every key, `keys_any`). GARB_READS_KEYS: it has keys and
+// a reach past its own element (a change of a key marks its element anyway).
 enum {
     GARB_READS_FRONT = 1 << 0,          // a bounded front form, among element siblings
     GARB_READS_FRONT_TYPE = 1 << 1,     // a bounded front form, among those of its type
@@ -249,20 +289,34 @@ typedef struct {
     int32_t nouter, nkeys_from;
     uint16_t reads, untested;
     uint8_t reach;
-    bool own, down, bare, keys_any;
+    bool own, down, bare, keys_any, host;
 } garb_reader_t;
 // A key a reader reads (ITS KEYS): an attribute by local name, a class, or
-// an id, named by the selector's own text (valid while the list is).
-enum { GARB_KEY_ATTR, GARB_KEY_CLASS, GARB_KEY_ID };
+// an id, named by the selector's own text (valid while the list is); or a
+// state bit, named by garb_state_keys.
+enum { GARB_KEY_ATTR, GARB_KEY_CLASS, GARB_KEY_ID, GARB_KEY_STATE };
 typedef struct {
     uint8_t kind;
     bool up;
     const char *name;
     size_t len;
 } garb_key_t;
+// Writes the keys of the OS64_HTML_STATE_* bits in `bits` that a selector
+// can read to out[0..cap) and answers how many there are; more than `cap`
+// means the rest were not written. A reader of a bit holds the same key.
+int32_t garb_state_keys(uint8_t bits, garb_key_t *out, int32_t cap);
 // Writes the reader's keys to out[0..cap) and answers how many it has;
 // more than `cap` means the rest were not written.
 int32_t garb_reader_keys(const garb_reader_t *reader, garb_key_t *out, int32_t cap);
+// ITS TOKEN: one thing an element must have for the reader's filters to
+// pass, so the readers that can pass at an element are found by what the
+// element has. The narrowest kind the filters test: an id, else a class, else
+// a type, by the selector's own text (`name`, valid while the list is);
+// else being a shadow host (`host`); else none (a bare reader, or one
+// filtered by attributes alone), which any element may pass. The reader
+// passes no element without its token; one with it may still fail a filter.
+typedef enum { GARB_TOKEN_ID, GARB_TOKEN_CLASS, GARB_TOKEN_TYPE, GARB_TOKEN_HOST, GARB_TOKEN_NONE } garb_token_t;
+garb_token_t garb_reader_token(const garb_reader_t *reader, const char **name, size_t *len);
 // Whether the reader's filters pass at `element` with every test of a key
 // in `changed[0..n)` left out (a class among them, any id when an id is
 // among them, an attribute by name): a change of those keys can have

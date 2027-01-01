@@ -45,4 +45,19 @@ typedef struct {
     void (*release)(void *job);
 } os64_dom_audio_decode_t;
 
+// A graph provider owns the render cursor and fences borrowed inputs and
+// output planes at close. length zero selects live output. poll consumes a
+// transition (0 pending, 1 finished, 2 paused, negative on failure).
+struct os64_media_graph_change;
+typedef struct {
+    void *(*open)(double rate, uint32_t channels, uint32_t length);
+    void (*close)(void *);
+    double (*time)(void *);
+    void (*run)(void *, bool);
+    int (*edit)(void *, struct os64_media_graph_change *);
+    bool (*render)(void *, float *const *planes);
+    int (*poll)(void *);
+    bool (*pause_at)(void *, double seconds);
+} os64_dom_audio_graph_t;
+
 #endif

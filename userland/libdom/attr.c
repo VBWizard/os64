@@ -361,6 +361,12 @@ static JSValue attr_get(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t 
 static int64_t door(os64_dom_t *dom, const os64_html_node_t *node, const os64_html_attr_t *a, bool by_ns,
                     const char *ns, const char *name, const char *value, size_t length, bool remove)
 {
+    /* HTML's attribute change steps are for the attribute the change
+     * touches, so whether it is in no namespace is taken before the
+     * change retires it: the one found, whatever namespace a qualified
+     * name found it in, or the one a set adds. A removal that finds
+     * nothing changes nothing, and DOM runs no change steps for it. */
+    bool steps = a != NULL ? a->ns == NULL : !remove && (!by_ns || ns == NULL);
     DAttr *rec = remove && a != NULL ? record_for(dom, node, a) : NULL;
     size_t kept_length = rec != NULL ? os64_strlen(a->value) : 0;
     char *kept = rec != NULL ? copy_bytes(dom, a->value, kept_length) : NULL;
@@ -372,6 +378,7 @@ static int64_t door(os64_dom_t *dom, const os64_html_node_t *node, const os64_ht
         return status;
     }
     if (rec != NULL) detach(dom, rec, kept, kept_length);
+    if (steps) d_members_attr_changed(dom, node, name);
     return status;
 }
 
@@ -466,7 +473,9 @@ enum {
     A_NAME, A_LOCAL_NAME, A_PREFIX, A_NAMESPACE, A_VALUE, A_OWNER_ELEMENT, A_SPECIFIED,
     A_NODE_TYPE, A_NODE_VALUE, A_TEXT_CONTENT, A_NO_NODE, A_OWNER_DOCUMENT, A_CHILD_NODES,
     A_CONNECTED, A_APPEND, A_INSERT, A_REPLACE, A_REMOVE_CHILD, A_CLONE, A_HAS_CHILDREN, A_CONTAINS,
-    A_ROOT, A_BASE_URI, A_NORMALIZE
+    A_ROOT, A_BASE_URI, A_NORMALIZE,
+    /* Node's namespace lookups, each D_NS_* added to the first. */
+    A_NAMESPACE_LOOKUP
 };
 
 static JSValue empty_child_nodes(os64_dom_t *dom, JSContext *ctx, DAttr *rec)
@@ -536,6 +545,28 @@ int d_attr_adopt(os64_dom_t *dom, JSContext *ctx, JSValueConst value, const os64
     return 0;
 }
 
+/* `text`, about to be `element`'s attribute `rec`'s value, judged as that
+ * attribute's (d_trusted_attribute_text), and what is answered put in its
+ * place. False with an exception pending. The judging may have given the
+ * Attr to another element, or to none. */
+static bool attr_text_judged(os64_dom_t *dom, JSContext *ctx, const DAttr *rec, const os64_html_node_t *element,
+                             DString *text, const DTrustedSink *sink)
+{
+    os64_dom_t *judge = d_owner(dom, element);
+    if (!d_trusted_asks(judge)) return true;
+    JSValue string = JS_NewStringLen(ctx, text->data != NULL ? text->data : "", text->length);
+    if (JS_IsException(string)) return false;
+    JSValue given = d_trusted_attribute_text(dom, ctx, element, rec->ns, d_attr_local(rec->name, rec->ns), string,
+                                             sink);
+    JS_FreeValue(ctx, string);
+    if (JS_IsException(given)) return false;
+    d_string_free(dom, text);
+    *text = (DString){0};
+    bool converted = d_string(dom, ctx, given, text);
+    JS_FreeValue(ctx, given);
+    return converted;
+}
+
 static JSValue attr_member(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv,
                            int magic, JSValue *data)
 {
@@ -547,12 +578,29 @@ static JSValue attr_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (set) {
         /* The value converted first (it may run page code), then the Attr
          * looked at: `value` is a DOMString, and nodeValue and textContent
-         * are nullable ones, null and undefined the empty string. */
+         * are nullable ones, null and undefined the empty string.
+         * textContent, Node's, takes a TrustedScript too. On an element
+         * each is a sink of the attribute's kind, whatever it was given,
+         * since the text is all an Attr keeps (TRUSTED_TYPES.md § 3.1, row
+         * 12). */
         if (JS_GetOpaque(self, dom->attr_class) == NULL) return JS_ThrowTypeError(ctx, "Expected an Attr");
         DString text = {0};
         bool empty = magic != A_VALUE && (JS_IsNull(arg) || JS_IsUndefined(arg));
-        if (!empty && !d_string(dom, ctx, arg, &text)) return JS_EXCEPTION;
+        if (!empty && !(magic == A_TEXT_CONTENT
+                        ? d_trusted_string(dom, NULL, ctx, arg, D_TRUSTED_SCRIPT, NULL, &text)
+                        : d_string(dom, ctx, arg, &text)))
+            return JS_EXCEPTION;
         DAttr *rec = attr_receiver(ctx, self);
+        if (rec != NULL && rec->entry->target != NULL) {
+            const DTrustedSink *sink = magic == A_VALUE ? D_SINK_OF("Attr", "value", D_SINK_SET, D_EMPTY_NONE)
+                : magic == A_NODE_VALUE ? D_SINK_OF("Node", "nodeValue", D_SINK_SET, D_EMPTY_NONE)
+                                        : D_SINK_OF("Node", "textContent", D_SINK_SET, D_EMPTY_NONE);
+            if (!attr_text_judged(dom, ctx, rec, rec->entry->target, &text, sink)) {
+                d_string_free(dom, &text);
+                return JS_EXCEPTION;
+            }
+            rec = attr_receiver(ctx, self);
+        }
         JSValue result = rec == NULL ? JS_EXCEPTION : attr_value_set(dom, ctx, rec, &text);
         d_string_free(dom, &text);
         return result;
@@ -610,6 +658,10 @@ static JSValue attr_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         if (JS_IsNull(arg) || JS_IsUndefined(arg)) return JS_FALSE;
         if (node_argument(dom, ctx, arg, false) < 0) return JS_EXCEPTION;
         return JS_NewBool(ctx, JS_VALUE_GET_PTR(arg) == JS_VALUE_GET_PTR(self));
+    /* DOM § 4.4: an Attr's lookups are its element's, none while detached. */
+    case A_NAMESPACE_LOOKUP + D_NS_LOOKUP_PREFIX: case A_NAMESPACE_LOOKUP + D_NS_LOOKUP_URI:
+    case A_NAMESPACE_LOOKUP + D_NS_IS_DEFAULT:
+        return d_namespace_lookup(dom, ctx, element, magic - A_NAMESPACE_LOOKUP, argc, argv);
     default: return JS_ThrowTypeError(ctx, "Unknown Attr member");
     }
 }
@@ -690,16 +742,11 @@ static JSValue create_attribute(os64_dom_t *dom, JSContext *ctx, const os64_html
     return JS_DupValue(ctx, rec->entry->value);
 }
 
-/* setAttributeNode(attr), setAttributeNodeNS, setNamedItem and
- * setNamedItemNS (DOM § 4.9, "set an attribute"). */
-static JSValue set_attribute_node(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
-                                  JSValueConst value)
+/* `rec`, the Attr `value` is, set on `element`, its text `judged` when a
+ * check answered one, else its own. */
+static JSValue attribute_node_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
+                                  JSValueConst value, DAttr *rec, const DString *judged)
 {
-    DAttr *rec = d_is_attr(dom, value) ? attr_receiver(ctx, value) : NULL;
-    if (rec == NULL) {
-        if (!JS_HasException(ctx)) JS_ThrowTypeError(ctx, "Expected an Attr");
-        return JS_EXCEPTION;
-    }
     const os64_html_node_t *at = rec->entry->target;
     if (at != NULL && at != element)
         return d_error(ctx, "InUseAttributeError", "That Attr belongs to another element");
@@ -730,8 +777,9 @@ static JSValue set_attribute_node(os64_dom_t *dom, JSContext *ctx, const os64_ht
         JS_FreeValue(ctx, previous);
         return JS_EXCEPTION;
     }
-    int64_t status = d_set_attr_ns(dom, element, rec->ns, rec->name, rec->value != NULL ? rec->value : "",
-                                   rec->length, false);
+    const char *text = judged != NULL ? judged->data : rec->value;
+    size_t length = judged != NULL ? judged->length : rec->length;
+    int64_t status = d_set_attr_ns(dom, element, rec->ns, rec->name, text != NULL ? text : "", length, false);
     if (status < 0) {
         d_free(dom, kept);
         JS_FreeValue(ctx, previous);
@@ -740,6 +788,36 @@ static JSValue set_attribute_node(os64_dom_t *dom, JSContext *ctx, const os64_ht
     if (gone != NULL) detach(dom, gone, kept, kept_length);
     attach(dom, rec, element);
     return previous;
+}
+
+/* setAttributeNode(attr), setAttributeNodeNS, setNamedItem and
+ * setNamedItemNS (DOM § 4.9, "set an attribute"). An Attr whose name the
+ * Trusted Types table has is a sink, its text judged first: what is judged
+ * is what is set, and everything about the Attr and the element is read
+ * after. One already on this element is asked about too, and what the
+ * policy answers is dropped, as in Chrome (chrome_hand_several.txt). */
+static JSValue set_attribute_node(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element,
+                                  JSValueConst value, const DTrustedSink *sink)
+{
+    DAttr *rec = d_is_attr(dom, value) ? attr_receiver(ctx, value) : NULL;
+    if (rec == NULL) {
+        if (!JS_HasException(ctx)) JS_ThrowTypeError(ctx, "Expected an Attr");
+        return JS_EXCEPTION;
+    }
+    DString judged = {0};
+    bool asked = d_trusted_asks(d_owner(dom, element));
+    if (asked) {
+        attr_live(dom, rec);
+        JSValue own = attr_value(ctx, rec);
+        bool converted = !JS_IsException(own) && d_string(dom, ctx, own, &judged);
+        JS_FreeValue(ctx, own);
+        if (!converted) return JS_EXCEPTION;
+        rec = attr_text_judged(dom, ctx, rec, element, &judged, sink) ? attr_receiver(ctx, value) : NULL;
+    }
+    JSValue result = rec == NULL ? JS_EXCEPTION
+        : attribute_node_set(dom, ctx, element, value, rec, asked ? &judged : NULL);
+    d_string_free(dom, &judged);
+    return result;
 }
 
 /* removeAttributeNode(attr): this element's own, removed and answered,
@@ -790,8 +868,20 @@ static JSValue set_attribute_ns(os64_dom_t *dom, JSContext *ctx, const os64_html
     bool has_ns = !JS_IsNull(argv[0]) && !JS_IsUndefined(argv[0]);
     if (has_ns && !d_string(dom, ctx, argv[0], &ns)) return JS_EXCEPTION;
     JSValue result = JS_UNDEFINED;
-    if (!d_string(dom, ctx, argv[1], &name) || !d_string(dom, ctx, argv[2], &value)) result = JS_EXCEPTION;
+    if (!d_string(dom, ctx, argv[1], &name)) result = JS_EXCEPTION;
     if (has_ns && ns.length == 0) has_ns = false;
+    if (JS_IsUndefined(result)) {
+        /* The value of an attribute the Trusted Types table names is a
+         * sink (TRUSTED_TYPES.md § 3.1, row 12), looked up by its local
+         * name. */
+        const char *colon = os64_strchr(name.data, ':');
+        JSValue given = d_trusted_attribute_text(dom, ctx, element, has_ns ? ns.data : NULL,
+                                                 colon != NULL ? colon + 1 : name.data, argv[2],
+                                                 D_SINK_OF("Element", "setAttributeNS", D_SINK_CALL,
+                                                           D_EMPTY_NONE));
+        if (JS_IsException(given) || !d_string(dom, ctx, given, &value)) result = JS_EXCEPTION;
+        JS_FreeValue(ctx, given);
+    }
     if (JS_IsUndefined(result)) result = attribute_extract(ctx, has_ns, &ns, &name);
     if (JS_IsUndefined(result) && !has_ns && d_handler_attribute_set(dom, ctx, element, name.data) < 0)
         result = JS_EXCEPTION;
@@ -808,12 +898,18 @@ static JSValue set_attribute_ns(os64_dom_t *dom, JSContext *ctx, const os64_html
 
 /* The verbs, on an element (Element's methods, and the map's, whose
  * element is its own). */
-static JSValue element_verb(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element, int magic,
+static JSValue element_verb(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *element, bool map, int magic,
                             int argc, JSValueConst *argv)
 {
     if (magic == M_SET || magic == M_SET_NS) {
         if (argc < 1) return JS_ThrowTypeError(ctx, "Missing Attr argument");
-        return set_attribute_node(dom, ctx, element, argv[0]);
+        static const DTrustedSink kSets[2][2] = {
+            {{"", "Element", "setAttributeNode", D_SINK_CALL, D_EMPTY_NONE},
+             {"", "Element", "setAttributeNodeNS", D_SINK_CALL, D_EMPTY_NONE}},
+            {{"", "NamedNodeMap", "setNamedItem", D_SINK_CALL, D_EMPTY_NONE},
+             {"", "NamedNodeMap", "setNamedItemNS", D_SINK_CALL, D_EMPTY_NONE}},
+        };
+        return set_attribute_node(dom, ctx, element, argv[0], &kSets[map][magic == M_SET_NS]);
     }
     if (magic == M_REMOVE_NODE) {
         if (argc < 1) return JS_ThrowTypeError(ctx, "Missing Attr argument");
@@ -915,7 +1011,7 @@ static JSValue node_verb(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     }
     if (node->kind != OS64_HTML_ELEMENT) return JS_ThrowTypeError(ctx, "Attribute method requires an element");
     if (magic == M_ATTRIBUTES) return attributes_of(dom, ctx, node);
-    return element_verb(dom, ctx, node, magic, argc, argv);
+    return element_verb(dom, ctx, node, false, magic, argc, argv);
 }
 
 /* ── NamedNodeMap ─────────────────────────────────────────────────────── */
@@ -1263,7 +1359,7 @@ static JSValue map_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
         const os64_html_attr_t *a = attr_at(entry->dom, element, index);
         return a != NULL ? attr_get(entry->dom, ctx, element, a) : JS_NULL;
     }
-    return element_verb(entry->dom, ctx, element, magic, argc, argv);
+    return element_verb(entry->dom, ctx, element, true, magic, argc, argv);
 }
 
 int d_attr_classic(os64_dom_t *dom, JSContext *ctx)
@@ -1354,6 +1450,9 @@ int d_attr_nodes_install(os64_dom_t *dom, JSContext *ctx)
     JSValueConst attr = dom->prototypes[D_PROTO_ATTR]->value;
     return d_method(dom, ctx, attr, "getRootNode", attr_member, 0, A_ROOT) < 0 ||
            d_method(dom, ctx, attr, "normalize", attr_member, 0, A_NORMALIZE) < 0 ||
+           d_method(dom, ctx, attr, "lookupPrefix", attr_member, 1, A_NAMESPACE_LOOKUP + D_NS_LOOKUP_PREFIX) < 0 ||
+           d_method(dom, ctx, attr, "lookupNamespaceURI", attr_member, 1, A_NAMESPACE_LOOKUP + D_NS_LOOKUP_URI) < 0 ||
+           d_method(dom, ctx, attr, "isDefaultNamespace", attr_member, 1, A_NAMESPACE_LOOKUP + D_NS_IS_DEFAULT) < 0 ||
            d_accessor(dom, ctx, attr, "baseURI", attr_member, A_BASE_URI, false) < 0 ? -1 : 0;
 }
 

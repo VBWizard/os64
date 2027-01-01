@@ -250,6 +250,15 @@ static int request_error(os64_dom_t *dom, JSContext *ctx, JSValueConst self, con
 
 /* ── The answer ──────────────────────────────────────────────────────── */
 
+/* The event a failed answer ends with: a network error's, or, for a
+ * request its window cut when it kept that window for its next document
+ * (window_keep.inc), the abort steps' event, which other browsers fire
+ * there. */
+static const char *request_failure(const DRequest *request)
+{
+    return request->cut ? "abort" : "error";
+}
+
 static char *engine_copy(JSContext *ctx, const char *s, size_t n)
 {
     char *copy = js_malloc(ctx, n + 1);
@@ -471,6 +480,7 @@ static void xhr_part(os64_dom_t *dom, JSContext *ctx, DRequest *request, const u
                      os64_js_outcome_t *outcome)
 {
     uint32_t token = request->token;
+    const char *failure = request_failure(request);
     JSValue self = JS_DupValue(ctx, request->held[0]);
     DXhr *x = xhr_state(self);
     if (x == NULL) {
@@ -484,7 +494,7 @@ static void xhr_part(os64_dom_t *dom, JSContext *ctx, DRequest *request, const u
          * the response's failure, as a piece it refuses is. */
         bool kept = !ok || x->body == NULL || d_kept_join(x->body);
         if (!kept) dom->bodies_refused++;
-        if (!ok || !kept) (void)request_error(dom, ctx, self, "error", outcome);
+        if (!ok || !kept) (void)request_error(dom, ctx, self, ok ? "error" : failure, outcome);
         else (void)end_of_body(dom, ctx, self, outcome);
         JS_FreeValue(ctx, self);
         return;
@@ -528,6 +538,7 @@ static void xhr_answered(os64_dom_t *dom, JSContext *ctx, DRequest *request, con
 {
     bool headed = request->headed;
     uint32_t token = request->token;
+    const char *failure = request_failure(request);
     JSValue self = JS_DupValue(ctx, request->held[0]);
     DXhr *x = xhr_state(self);
     if (x == NULL) {
@@ -543,7 +554,7 @@ static void xhr_answered(os64_dom_t *dom, JSContext *ctx, DRequest *request, con
     }
     uint32_t generation = x->generation;
     if (!response->ok) {
-        (void)request_error(dom, ctx, self, "error", outcome);
+        (void)request_error(dom, ctx, self, failure, outcome);
         JS_FreeValue(ctx, self);
         return;
     }
@@ -602,7 +613,9 @@ static void xhr_answered(os64_dom_t *dom, JSContext *ctx, DRequest *request, con
 }
 
 /* An asynchronous request's timeout: data[1] is the object, magic its
- * generation when the timer was set. */
+ * generation when the timer was set. A request a kept window cut
+ * (d_requests_cut) is left to its queued failure, which takes the abort
+ * steps, so its timeout does nothing. */
 static JSValue timeout_fired(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv, int magic, JSValue *data)
 {
     (void)self; (void)argc; (void)argv;
@@ -611,6 +624,8 @@ static JSValue timeout_fired(JSContext *ctx, JSValueConst self, int argc, JSValu
     DXhr *x = xhr_state(data[1]);
     if (x == NULL || x->generation != (uint32_t)magic || !x->send_flag) return JS_UNDEFINED;
     x->timer = 0;
+    DRequest *request = x->token != 0 ? d_request_find(dom, x->token) : NULL;
+    if (request != NULL && request->cut) return JS_UNDEFINED;
     x->timed_out = true;
     terminate(dom, x);
     return request_error(dom, ctx, data[1], "timeout", NULL) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
@@ -626,14 +641,17 @@ static int timer_set(os64_dom_t *dom, JSContext *ctx, JSValueConst self)
         x->timer = 0;
     }
     if (x->timeout == 0 || x->sync || !x->send_flag) return 0;
-    if (!d_require_active(dom, ctx)) return -1;
+    /* A retired window's request can never time out: it has no timer. */
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) return owner.is == D_OWNER_INERT ? 0 : -1;
     uint64_t now = now_ms(dom), due = x->send_time + x->timeout;
-    if (!d_require_active(dom, ctx)) return -1;
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) return owner.is == D_OWNER_INERT ? 0 : -1;
     JSValue data[2] = {dom->anchor->value, (JSValue)self};
     JSValue fired = JS_NewCFunctionData(ctx, timeout_fired, 0, (int)x->generation, 2, data);
     if (JS_IsException(fired)) return -1;
-    uint32_t timer = d_timer_add(dom, ctx, fired, due > now ? due - now : 0);
-    if (timer == 0) return -1;
+    uint32_t timer = 0;
+    owner = d_timer_add(dom, ctx, fired, due > now ? due - now : 0, &timer);
+    if (owner.is != D_OWNER_LIVE) return owner.is == D_OWNER_INERT ? 0 : -1;
     xhr_state(self)->timer = timer;
     return 0;
 }
@@ -686,12 +704,19 @@ static JSValue xhr_open(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int 
             JS_FreeCString(ctx, text);
         }
     DXhr *x = xhr_state(self);
-    if (!async && (x->timeout != 0 || x->response_type != RT_EMPTY)) {
+    /* A window's synchronous request may have neither (XHR § open); a
+     * worker's may have both. */
+    if (!async && !d_is_worker(dom) && (x->timeout != 0 || x->response_type != RT_EMPTY)) {
         d_free(dom, parsed);
         return d_dom_exception(dom, ctx, "InvalidAccessError",
                                "A synchronous request cannot have a timeout or a response type");
     }
-    if (!d_require_active(dom, ctx)) { d_free(dom, parsed); return JS_EXCEPTION; }
+    /* A retired window's request opens as a live one's does (Chrome's
+     * does); its send() is what is refused. */
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) {
+        d_free(dom, parsed);
+        return JS_EXCEPTION;
+    }
     char *url = engine_copy(ctx, parsed, os64_strlen(parsed));
     d_free(dom, parsed);
     if (url == NULL) return JS_EXCEPTION;
@@ -833,45 +858,74 @@ static void request_of(const DXhr *x, os64_dom_t *dom, const char *headers, size
         .body_length = has_body ? body->length : 0,
         .mode = WAY_MODE_CORS,
         .credentials = x->with_credentials ? WAY_CREDENTIALS_INCLUDE : WAY_CREDENTIALS_SAME_ORIGIN,
-        .redirect = WAY_REDIRECT_FOLLOW, .policy = WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+        .redirect = WAY_REDIRECT_FOLLOW, .policy = dom->referrer_policy,
         .preflight = x->upload_listener, .referrer = dom->url != NULL ? dom->url : "",
-        .blob = x->blob,
+        .blob = x->blob, .initiator = OS64_DOM_BY_XHR,
     };
 }
 
-/* A synchronous request's stop: the script task's own budget. libjs's
- * check answers no once the task's deadline has passed or the runtime was
- * cancelled, and latches it, so a request that outlives the task ends the
- * task the way any script out of time ends: one mechanism, not two. */
+/* What a synchronous request's wait asks between its waits: the task's
+ * own stop, and its timeout once that has passed (a worker's alone may
+ * have one, xhr_open). */
+typedef struct {
+    os64_dom_t *dom;
+    uint64_t due;               /* 0: no timeout */
+    bool timed_out;
+} SyncStop;
+
 static bool sync_stop(void *ctx)
 {
-    os64_dom_t *dom = ctx;
-    os64_js_outcome_t outcome;
-    return !d_delivery_active(dom) || os64_js_check_budget(dom->runtime, OS64_JS_ABI_ID, &outcome) != OS64_JS_OK;
+    SyncStop *s = ctx;
+    if (d_task_stop(s->dom)) return true;
+    if (s->due != 0 && now_ms(s->dom) >= s->due) s->timed_out = true;
+    return s->timed_out;
 }
 
-/* A synchronous request: run by the host to its end, then the events a
+/* What send() throws for a door that did not say LIVE: a retired window's
+ * request is its inert row's NetworkError, as Chrome's is. JS_EXCEPTION. */
+static JSValue send_refused(JSContext *ctx, d_owner_t owner)
+{
+    return d_owner_refusal(ctx, owner, D_INERT_XMLHTTPREQUEST_SEND);
+}
+
+/* A synchronous request: run by the host to its end (asking sync_stop
+ * between its waits), then the events a
  * synchronous request fires (none before; readystatechange, load and
- * loadend after), or a NetworkError thrown. */
+ * loadend after), or a NetworkError, or a TimeoutError once its timeout
+ * passed, thrown with no event (the kit's workers/capture13). */
 static JSValue send_sync(os64_dom_t *dom, JSContext *ctx, JSValueConst self, const os64_dom_request_t *request)
 {
-    if (!d_provider_begin(dom, ctx)) return JS_EXCEPTION;
+    d_owner_t owner = d_owner_borrow(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) {
+        xhr_state(self)->send_flag = false;
+        return send_refused(ctx, owner);
+    }
     os64_dom_network_t network = dom->network;
     os64_dom_response_t response = {0};
-    bool ran = network.run != NULL && network.run(network.opaque, request, sync_stop, dom, &response);
+    uint32_t timeout = xhr_state(self)->timeout;
+    SyncStop stop = {.dom = dom, .due = timeout != 0 ? now_ms(dom) + timeout : 0};
+    /* A document being left does not wait for the network. */
+    bool ran = !dom->leaving && network.run != NULL && network.run(network.opaque, request, sync_stop, &stop, &response);
     DXhr *x = xhr_state(self);
+    /* An answer that came after the timeout, between two of the host's
+     * asks, is a timeout too. */
+    if (ran && stop.due != 0 && now_ms(dom) >= stop.due) stop.timed_out = true;
+    if (stop.timed_out && ran) {
+        if (network.release != NULL) network.release(network.opaque, &response);
+        ran = false;
+    }
     int taken = d_delivery_active(dom) && ran && response.ok ? response_take(dom, ctx, x, &response) : -1;
     if (ran && network.release != NULL) network.release(network.opaque, &response);
     d_provider_leave(dom);
-    if (!d_require_active(dom, ctx)) {
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
         x->send_flag = false;
         response_reset(JS_GetRuntime(ctx), x);
-        return JS_EXCEPTION;
+        return send_refused(ctx, owner);
     }
     x->upload_complete = true;
     if (taken < 0) {
-        (void)request_error(dom, ctx, self, "error", NULL);
-        return d_dom_exception(dom, ctx, "NetworkError", "Failed to load");
+        (void)request_error(dom, ctx, self, stop.timed_out ? "timeout" : "error", NULL);
+        return d_dom_exception(dom, ctx, stop.timed_out ? "TimeoutError" : "NetworkError", "Failed to load");
     }
     x->state = HEADERS_RECEIVED;
     return end_of_body(dom, ctx, self, NULL) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
@@ -880,6 +934,14 @@ static JSValue send_sync(os64_dom_t *dom, JSContext *ctx, JSValueConst self, con
 static JSValue xhr_send(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     DXhr *x = xhr_state(self);
+    /* The door is asked before the request's own state, so a retired
+     * window's send answers its row even for a request never opened, as
+     * Chrome's does (frames-f3 kit chrome_f36w.txt: R xhr send()). */
+    d_owner_t door = d_owner_look(dom, ctx);
+    if (door.is != D_OWNER_LIVE) {
+        if (door.is == D_OWNER_INERT) d_quiet_act(dom);
+        return send_refused(ctx, door);
+    }
     if (x->state != OPENED || x->send_flag)
         return d_dom_exception(dom, ctx, "InvalidStateError", "The request is not open, or has been sent");
     JSValueConst value = argc > 0 ? argv[0] : JS_UNDEFINED;
@@ -888,7 +950,11 @@ static JSValue xhr_send(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int 
     DBytes body = {0};
     bool has_type = false;
     if (has_body && d_body_extract(dom, ctx, value, &body, &has_type) < 0) return JS_EXCEPTION;
-    if (!d_require_active(dom, ctx)) { d_bytes_free(ctx, &body); return JS_EXCEPTION; }
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) {
+        d_bytes_free(ctx, &body);
+        return send_refused(ctx, owner);
+    }
     x = xhr_state(self);            /* extracting ran page code */
     if (x->state != OPENED || x->send_flag) {
         d_bytes_free(ctx, &body);
@@ -929,20 +995,34 @@ static JSValue xhr_send(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int 
         goto done;
     }
     x = xhr_state(self);
-    if (!d_require_active(dom, ctx)) { x->send_flag = false; result = JS_EXCEPTION; goto done; }
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
+        x->send_flag = false;
+        result = send_refused(ctx, owner);
+        goto done;
+    }
     if (!x->upload_complete && x->upload_listener && upload_target(x) != NULL &&
         fire(dom, ctx, upload_target(x), "loadstart", true, 0, (double)x->request_length, NULL) < 0) {
         result = JS_EXCEPTION;
         goto done;
     }
     x = xhr_state(self);
-    if (!d_require_active(dom, ctx)) { x->send_flag = false; result = JS_EXCEPTION; goto done; }
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
+        x->send_flag = false;
+        result = send_refused(ctx, owner);
+        goto done;
+    }
     if (x->state != OPENED || !x->send_flag || x->generation != generation) goto done;
     /* The URL and method the request names are the object's, which page
      * code during the events above could not have changed without open(). */
     request_of(x, dom, headers, headers_length, &body, has_body, &request);
-    DRequest *out = d_request_start(dom, ctx, &request, xhr_answered);
-    if (out == NULL) {
+    DRequest *out = NULL;
+    owner = d_request_start(dom, ctx, &request, xhr_answered, &out);
+    if (owner.is == D_OWNER_INERT) {
+        x->send_flag = false;
+        result = send_refused(ctx, owner);
+        goto done;
+    }
+    if (owner.is != D_OWNER_LIVE) {
         if (!d_delivery_active(dom)) { x->send_flag = false; result = JS_EXCEPTION; goto done; }
         /* Refused before it began: a network error, which fires as one. */
         JSValue error = JS_GetException(ctx);
@@ -955,8 +1035,22 @@ static JSValue xhr_send(os64_dom_t *dom, JSContext *ctx, JSValueConst self, int 
     out->depart = xhr_depart;
     dom->requests_held++;
     x->send_time = now_ms(dom);
-    if (!d_require_active(dom, ctx)) { terminate(dom, x); result = JS_EXCEPTION; goto done; }
+    if ((owner = d_owner_live(dom, ctx)).is != D_OWNER_LIVE) {
+        terminate(dom, x);
+        x->send_flag = false;
+        result = send_refused(ctx, owner);
+        goto done;
+    }
     if (timer_set(dom, ctx, self) < 0) result = JS_EXCEPTION;
+    /* A window that retired while its clock was read answers as one
+     * retired before the send (timer_set counted it), its request not
+     * sent, so a later abort() fires nothing. */
+    else if ((owner = d_owner_look(dom, ctx)).is != D_OWNER_LIVE) {
+        terminate(dom, x);
+        x = xhr_state(self);
+        x->send_flag = false;
+        result = send_refused(ctx, owner);
+    }
     if (!d_delivery_active(dom)) terminate(dom, x);
 done:
     js_free(ctx, headers);
@@ -1144,7 +1238,7 @@ static JSValue xhr_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
         uint32_t ms;
         if (JS_ToUint32(ctx, &ms, arg) < 0) return JS_EXCEPTION;
         x = xhr_state(self);
-        if (x->sync && x->state == OPENED)
+        if (x->sync && x->state == OPENED && !d_is_worker(dom))
             return d_dom_exception(dom, ctx, "InvalidAccessError", "A synchronous request cannot have a timeout");
         x->timeout = ms;
         return timer_set(dom, ctx, self) < 0 ? JS_EXCEPTION : JS_UNDEFINED;
@@ -1216,12 +1310,13 @@ static JSValue xhr_member(JSContext *ctx, JSValueConst self, int argc, JSValueCo
         for (int i = 0; i < 6 && found < 0; i++)
             if (os64_streq(text, kResponseTypes[i])) found = i;
         JS_FreeCString(ctx, text);
-        /* WebIDL: a value the enumeration does not name is ignored. */
-        if (found < 0) return JS_UNDEFINED;
+        /* WebIDL: a value the enumeration does not name is ignored; so is
+         * "document" outside a window (XHR § responseType). */
+        if (found < 0 || (d_is_worker(dom) && found == RT_DOCUMENT)) return JS_UNDEFINED;
         x = xhr_state(self);
         if (x->state == LOADING || x->state == DONE)
             return d_dom_exception(dom, ctx, "InvalidStateError", "The response is already arriving");
-        if (x->sync && x->state == OPENED)
+        if (x->sync && x->state == OPENED && !d_is_worker(dom))
             return d_dom_exception(dom, ctx, "InvalidAccessError", "A synchronous request cannot have a response type");
         x->response_type = found;
         return JS_UNDEFINED;
@@ -1313,12 +1408,15 @@ int d_xhr_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"response", X_RESPONSE, 0, 0}, {"responseText", X_RESPONSE_TEXT, 0, 0},
         {"responseXML", X_RESPONSE_XML, 0, 0},
     };
-    for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++)
+    for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++) {
+        /* responseXML is [Exposed=Window]. */
+        if (kMembers[i].magic == X_RESPONSE_XML && d_is_worker(dom)) continue;
         if ((kMembers[i].kind == 1
                  ? d_method(dom, ctx, xhr->value, kMembers[i].name, xhr_member, kMembers[i].argc, kMembers[i].magic)
                  : d_accessor(dom, ctx, xhr->value, kMembers[i].name, xhr_member, kMembers[i].magic,
                               kMembers[i].kind == 2)) < 0)
             return -1;
+    }
     JSValue base_interface = d_interface_new(ctx, "XMLHttpRequestEventTarget", 0, NULL, base->value, JS_UNDEFINED);
     if (JS_IsException(base_interface)) return -1;
     JSValue upload_interface = d_interface_new(ctx, "XMLHttpRequestUpload", 0, NULL, upload->value, base_interface);

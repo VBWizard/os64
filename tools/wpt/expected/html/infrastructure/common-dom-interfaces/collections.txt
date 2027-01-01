@@ -62,9 +62,50 @@ detached-root-gc.html	table.rows
 detached-root-gc.html	table.tBodies
 detached-root-gc.html	tbody.rows
 detached-root-gc.html	tr.cells
+historical.html	HTMLAllCollection legacycaller with two arguments should not be supported
 historical.html	HTMLFormControlsCollection legacycaller should not be supported
 historical.html	HTMLOptionsCollection legacycaller should not be supported
+htmlallcollection.html	collections are new live HTMLCollection instances
+htmlallcollection.html	document.all is an HTMLAllCollection
+htmlallcollection.html	indexed property getter
+htmlallcollection.html	indexed property getter out of range
+htmlallcollection.html	item method
+htmlallcollection.html	item method returning collection
+htmlallcollection.html	item method with "array index property name"
+htmlallcollection.html	item method with "array index property name" as number
+htmlallcollection.html	item method with invalid "array index property name"
+htmlallcollection.html	item method with invalid name
+htmlallcollection.html	item method with no argument
+htmlallcollection.html	item method with null
+htmlallcollection.html	item method with undefined
+htmlallcollection.html	legacy caller
 htmlallcollection.html	legacy caller is not a constructor
+htmlallcollection.html	legacy caller returning collection
+htmlallcollection.html	legacy caller with "array index property name"
+htmlallcollection.html	legacy caller with "array index property name" as number
+htmlallcollection.html	legacy caller with arbitrary this value
+htmlallcollection.html	legacy caller with invalid "array index property name"
+htmlallcollection.html	legacy caller with invalid name
+htmlallcollection.html	legacy caller with no argument
+htmlallcollection.html	legacy caller with null
+htmlallcollection.html	legacy caller with undefined
+htmlallcollection.html	length attribute
+htmlallcollection.html	named property getter
+htmlallcollection.html	named property getter returning collection
+htmlallcollection.html	named property getter with "array index property name"
+htmlallcollection.html	named property getter with dot syntax
+htmlallcollection.html	named property getter with invalid "array index property name"
+htmlallcollection.html	named property getter with invalid name
+htmlallcollection.html	named property getter with null
+htmlallcollection.html	named property getter with undefined
+htmlallcollection.html	namedItem method
+htmlallcollection.html	namedItem method returning collection
+htmlallcollection.html	namedItem method with "array index property name"
+htmlallcollection.html	namedItem method with invalid "array index property name"
+htmlallcollection.html	namedItem method with invalid name
+htmlallcollection.html	namedItem method with no argument
+htmlallcollection.html	namedItem method with null
+htmlallcollection.html	namedItem method with undefined
 htmlformcontrolscollection.html	Controls can be indexed by id or name attribute
 htmlformcontrolscollection.html	HTMLFormControlsCollection is not callable
 htmlformcontrolscollection.html	HTMLFormControlsCollection.item(index) must return the indexed item

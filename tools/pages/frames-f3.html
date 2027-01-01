@@ -1,0 +1,258 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - the pages to try</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}h2{font-size:22px;margin:22px 0 6px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+li{margin:6px 0}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES</p>
+<h1>Frames: the pages to try</h1>
+<p>Every page linked here wants <code>frames = on</code> and
+<code>scripts = on</code> in <code>yonder.conf</code>. Each in the first
+two lists prints numbered lines (the pages you press say what to do
+instead), and every line should read <code>pass</code>, as it does
+in other browsers; the title says how many passed. A line reading
+<code>FAIL</code> says what it saw in brackets, which is the thing to
+report. A line that never appears means the page's script stopped before
+it got there, or a frame it waits for never answered: report that too,
+with what the page shows. The lines go to the console as well.</p>
+<p>Some pages read differently opened as a local file (from
+<code>/tests/pages</code>) than served over http, because each local file
+is an origin of its own; each says so below. A line that begins with
+dashes was not checked, and says why. The ones marked
+<i>served</i> want <code>tools/pages</code> served by
+<code>tools/pages_serve.py</code> and the page opened from it.</p>
+
+<h2>Documents a frame is given</h2>
+<ul>
+<li><a href="frames-srcdoc.html">frames-srcdoc.html</a>: frames whose
+documents come from their <code>srcdoc</code> attribute, one nested, one
+changed by the script and one touched before its document arrives.</li>
+<li><a href="frames-written.html">frames-written.html</a>: frames whose
+parent opens, writes and closes their documents, one written twice and
+one never closed.</li>
+<li><a href="frames-blank.html">frames-blank.html</a>: an
+<code>about:blank</code> a script asks a frame for, whose base, referrer
+and origin are the asker's, then reloaded. Opened as a local file only
+the empty frame's two lines run, and read what other browsers do there
+(the about:blank a local file asks for is a new origin).</li>
+<li><a href="frames-sandbox.html">frames-sandbox.html</a>: a frame
+sandboxed without <code>allow-scripts</code> runs nothing, one without
+<code>allow-same-origin</code> has no origin and may not move the page,
+and two forms you press Send in, one without <code>allow-forms</code>
+(nothing submits) and one with it, and two fields you press Enter in,
+whose buttons answer though nothing may submit. Opened as a local file the first frame
+is another origin, which the page may not read, so its first two lines
+say they are not checked (the frame's own text says what it did) and the
+title counts the other lines.</li>
+<li><a href="frames-csp-sandbox.html">frames-csp-sandbox.html</a>
+(<i>served</i>): frames and pages sandboxed by their response's
+<code>Content-Security-Policy: sandbox</code> line rather than by an
+attribute. After about two seconds it shows six lines; below them are
+three links to pages sandboxed by themselves, each saying what it should
+show. As a local file no line is sent, and its one line says it was not
+checked.</li>
+<li><a href="frames-data-blob.html">frames-data-blob.html</a>
+(<i>served</i>): frames given <code>data:</code> and <code>blob:</code>
+addresses, read from the address or from this page's own bytes instead of
+a server. After about three seconds it shows ten lines. As a local file
+it shows two of them and two lines saying what was not checked; with
+<code>frames = off</code> one line says nothing was checked.</li>
+<li><a href="frame-file.html">frame-file.html</a> and
+<a href="frame-embed.html">frame-embed.html</a> (<i>served</i>): a file
+sent to a frame. The first is of files somebody or some script sends to a
+frame that shows a page, which the browser asks about; the second of files a
+page embeds, which the frame's own box offers. Each has its steps on
+it. <a href="attachment.html">attachment.html</a> (<i>served</i>) is of
+pages their server sends to be saved, by a link of this window's and in
+a frame; its steps are on it too.</li>
+<li><a href="frames-javascript.html">frames-javascript.html</a>
+(<i>served</i>): three frames given <code>javascript:</code> addresses.
+The first shows the green line its code's text made, the second (code
+ending with a number) and the third (sandboxed, no scripts) stay empty.
+After about two seconds it shows five lines; then press <b>Change the
+first frame</b> and its text counts your presses. As a local file
+one line says the first frame's text was not checked, and three lines are
+checked; with <code>frames = off</code>
+one line says nothing was checked.</li>
+<li><a href="frames-born-load.html">frames-born-load.html</a>: an
+iframe with no address (none, empty, spaces or <code>about:blank</code>)
+hears its blank document's load where it is inserted, one inserted with an
+address the script then removes hears its one load later, and a frame no
+script touched runs its body's <code>onload</code>. The left frame at the
+foot turns green; the right one stays plain. It reads the same served or
+as a file.</li>
+<li><a href="frames-name.html">frames-name.html</a>: the window's
+<code>name</code> outlives its pages. Press <b>Begin</b>: the page moves
+the window on five times by itself (a link, a reload, a replace, a second
+page and back) and ends with seven lines; the last one asks a frame for
+its own name, and says it was not checked with <code>frames = off</code>.
+Served on port 8768 with a second server on 8769, the second page is
+another origin; as a local file it is too.</li>
+<li><a href="frames-nocontent.html">frames-nocontent.html</a>
+(<i>served</i>): a navigation answered <code>204</code> or
+<code>205</code> makes no document. The page sends itself and its frame
+to such answers by itself, staying where it is, and after about twenty
+seconds shows twelve lines. As a local file every line says it was not
+checked.</li>
+<li><a href="frames-abort.html">frames-abort.html</a>
+(<i>served</i>): a frame's navigation aborts the document it shows. Two
+frames navigate to <code>204</code> answers by themselves and keep their
+aborted documents: the left one shows a green line, a picture and a
+small frame, and nothing after the cut; the right one shows "the second
+navigation". After about ten seconds it shows seven lines, the last
+one for a third frame it removes. As a local file every line says it was
+not checked.</li>
+<li><a href="frames-release.html">frames-release.html</a>
+(<i>served</i>): what a frame's document, kept by a <code>204</code>,
+still holds the page's <code>load</code> for. Four small pages each send
+their frame to a <code>204</code> by themselves and report when their own
+<code>load</code> came: late, at about four seconds, where a late sheet
+of a parsed document or a frame inside a written one holds it (lines 1
+and 4), and at about one second where the document was written by
+<code>document.open()</code> and only its sheet is late (lines 2 and 3).
+After about fifteen seconds it shows four lines. With
+<code>frames = off</code>, or as a local file, every line says it was
+not checked.</li>
+<li><a href="frames-storage.html">frames-storage.html</a>
+(<i>served</i>): the page and its frames of its origin share one
+<code>localStorage</code>, read in the same task, and each hears the
+others' writes as a <code>storage</code> event; a frame without an origin
+has no storage and hears nothing, and a removed frame's storage refuses.
+It shows eleven lines within about six seconds. As a local file two of
+them say they are not checked, and the title counts nine.</li>
+</ul>
+
+<h2>Beside the frames</h2>
+<ul>
+<li><a href="frames-pictures.html">frames-pictures.html</a>: pictures inside
+two frames, one of them sandboxed, each shown only once the frame's script
+has heard that it came. Nothing to press: after about five seconds each frame
+has six tiles with a green word under every one. It reads the same served or
+as a file.</li>
+<li><a href="console-quiet.html">console-quiet.html</a>
+(<i>served</i>): a console call runs a page's own functions only where
+Chrome runs them. The page makes Chrome's console calls with arguments
+whose every hook counts itself and compares the counts with Chrome's,
+which it fetches; after some seconds, its two hook lines should read 0
+and its calls lost 0, with the calls the JavaScript engine answers
+otherwise listed apart. When the fetch fails, as it does from a local
+file in other browsers, it compares nothing and says so.</li>
+<li><a href="svg-measure.html">svg-measure.html</a>: SVG's
+<code>getBBox()</code>. Every shape is outlined in magenta by the box it
+answers, and each outline should hug its shape's geometry, inside a thick
+stroke and around a curve's real top; the rotated group's outline turns
+with it. The frame on the right is measured from the page. Below, a table
+puts each box beside Chrome 159's, and a row that differs is pink; a
+second table does the same for what the drawing refuses, each row marked
+Chrome's or booked. It reads the same served or as a file.</li>
+<li><a href="svg-path-length.html">svg-path-length.html</a>: a point along a
+path and the area of a stroke. Press <b>Send the dot</b>: the red dot rides
+the curved line to its right end in about four seconds and stops there. Then
+move the pointer over the four thick shapes: each turns orange exactly while
+the tip is on its paint, and not inside the ring, between the dashes or past
+the sharp corner. Below, sixteen answers beside Chrome 159's; a row that
+differs is pink. It reads the same served or as a file.</li>
+<li><a href="svg-dash-length.html">svg-dash-length.html</a>: dashes given as
+parts of the path's length. Press <b>Draw the line</b>: a blue line draws
+itself along the grey one in about three seconds and stays. The rest is to
+look at: four rings covered a quarter, a half, three quarters and all the way
+round, four shapes with five dashes each, and a yellow square with no edge
+beside one with a blue edge. It reads the same served or as a file.</li>
+<li><a href="svg-view.html">svg-view.html</a>: svgs whose <code>viewBox</code>
+or <code>preserveAspectRatio</code> is not one a browser can read. Nothing to
+do but look: four rows of two pictures, and the two in a row should look the
+same. It reads the same served or as a file.</li>
+<li><a href="performance-memory.html">performance-memory.html</a>:
+<code>performance.memory</code>'s three numbers, live, climbing and
+falling as the page builds a pile of objects and lets it go, with eight
+lines checking its shape, that its numbers move, and that a same-origin
+and a sandboxed frame read it. Served: other browsers round its numbers
+for a local file, and its line saying the used number grows fails
+there.</li>
+</ul>
+
+<h2>The frames these build on</h2>
+<ul>
+<li><a href="frames-birth.html">frames-birth.html</a>: frames touched,
+removed and left alone, and the windows they have.</li>
+<li><a href="frames-names.html">frames-names.html</a>: elements and frames
+found by name on the window.</li>
+<li><a href="frames-turns.html">frames-turns.html</a>: a frame's timers,
+interval, animation frame and message, each in the frame's own turn.</li>
+<li><a href="frames-console.html">frames-console.html</a>: a frame's
+window is born with its own <code>console</code> and
+<code>Intl</code>.</li>
+<li><a href="frames-realm.html">frames-realm.html</a>: a frame's members
+answer in the frame's realm. Served: opened as a local file six lines say
+the frame may not be reached, as other browsers do.</li>
+<li><a href="frames-port.html">frames-port.html</a>: a frame hands this
+page a <code>MessagePort</code>; it reads the same served or as a
+file.</li>
+<li><a href="frames-scripts.html">frames-scripts.html</a>: a frame's own
+scripts, storage and load events, beside a frame of another origin.
+Served, on two ports.</li>
+<li><a href="frames-load.html">frames-load.html</a>: frames' load events
+and this page's, a failing frame and a slow one. Served.</li>
+<li><a href="frames-nav.html">frames-nav.html</a>: which frame may
+navigate which, across two origins. Served, on ports 8768 and 8769.</li>
+</ul>
+
+<h2>Pages you press</h2>
+<ul>
+<li><a href="frames-input.html">frames-input.html</a>: clicks and keys
+reach the frame they are in; it says what to press.</li>
+<li><a href="frames-forms.html">frames-forms.html</a>: form controls
+inside frames, typed in and tabbed through; it says what to press.</li>
+<li><a href="frames-named.html">frames-named.html</a> (<i>served</i>): a
+page inside a page follows its own links and sends its own forms, and moves
+the page round it where that is allowed; and a link or a form meant for a
+window by its name opens it, or goes to it when it is open. It says what to
+press and what to see. <a href="form-window.html">form-window.html</a>
+(<i>served</i>) is of forms that post what they hold to a window; its steps
+are on it.</li>
+<li><a href="click-events.html">click-events.html</a>: what a person's
+click makes: trusted events from a checkbox and a form, the target over
+the page's margin, the windows' focus, the buttons a move reports; it says
+what to do.</li>
+<li><a href="enter-events.html">enter-events.html</a>: what a person's
+Enter makes at a field, a held Enter, a checkbox, a textarea, a button and
+a link, and where a key's click says it is; it says what to press.</li>
+<li><a href="scripts-later.html">scripts-later.html</a>: empty scripts
+filled after the page was read, outerHTML set, and markup that may run its
+scripts; one button to press.</li>
+<li><a href="hover.html">hover.html</a>: styles that follow the pointer: a
+menu that opens, a press held and dragged off, a label's tick box, a fade,
+a list under the wheel, a box that comes to a still pointer, and a frame;
+it says what to do and what to see.</li>
+<li><a href="trusted-types.html">trusted-types.html</a>: a button that turns
+the markup you type into a trusted value and shows it, and twelve checks of
+its own at the foot; it says what to press and what to see.</li>
+<li><a href="referrer-policy.html">referrer-policy.html</a> (<i>served</i>,
+on two ports): what a server is told about the page a link, a form and a
+picture came from, under five policies, beside what other browsers send; it
+says what to press and what to see.</li>
+<li><a href="crossorigin-scripts.html">crossorigin-scripts.html</a>
+(<i>served</i>, on two ports): what a page is told when another server's
+script goes wrong, whether that server is sent a cookie, and what
+<code>crossorigin</code> changes; it says what to press and what to see.</li>
+<li><a href="media-asks.html">media-asks.html</a> (<i>served</i>, on two
+ports): what a server hears when a page has a sound, a video or a video's
+first picture, beside what it hears from other browsers; it says what to
+press and what to see.</li>
+<li><a href="slow-page.html">slow-page.html</a>: a page too slow to
+animate still shows its style: the bar turns red at once and rows appear at
+once; it says what to press and what to see.</li>
+<li><a href="slow-load.html">slow-load.html</a>: a page slow only to load:
+the bar turns red at once the first time and fades from then on; it says
+what to do and what is wrong to see.</li>
+<li><a href="local-files.html">local-files.html</a> (<i>served</i>): a page
+from the network tries to read four files of this machine, by itself and by
+the documents it makes, and every door should be shut; it says what to press
+and what to see.</li>
+</ul>
+</main>

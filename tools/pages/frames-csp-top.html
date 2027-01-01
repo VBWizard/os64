@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0;url=frames-f3.html">
+<title>Frames - a response's sandbox, the page that refreshes</title>
+<!-- frames-csp-sandbox.html's page by itself: it refreshes to the frames
+     list at once and has a javascript: link. Served with
+     ?csp=sandbox%20allow-same-origin its sandbox refuses both, as it
+     refuses its script; sent no line, it moves on at once. -->
+<body style="margin:0;background:#e8dcc0;font:17px sans-serif">
+<main style="max-width:900px;margin:24px auto;padding:0 24px">
+<h1 style="font-size:30px">Still here</h1>
+<p id="said">If you can read this the refresh was refused, as it should be
+when this page is sandboxed without <code>allow-scripts</code>.</p>
+<p><a href="javascript:document.getElementById('said').textContent='the javascript: link ran (it should not have)'">Press
+this javascript: link</a>: the line above should not change.</p>
+<noscript><p>noscript shown: scripts are off here</p></noscript>
+<p><a href="frames-csp-sandbox.html">Back to the page of a response's sandbox</a></p>
+</main>

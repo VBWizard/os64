@@ -108,11 +108,14 @@ const char *way_frame_verdict_name(way_frame_verdict_t verdict)
     case WAY_FRAME_ANCESTORS:       return "frame-ancestors";
     case WAY_FRAME_UNREADABLE:      return "policy-unreadable";
     case WAY_FRAME_BLANK:           return "about-blank";
+    case WAY_FRAME_SRCDOC:          return "about-srcdoc";
     case WAY_FRAME_JAVASCRIPT:      return "javascript-address";
     case WAY_FRAME_LOCAL:           return "local-file";
-    case WAY_FRAME_LOCAL_REFUSED:   return "local-file-under-web-page";
+    case WAY_FRAME_LOCAL_REFUSED:   return "local-file-refused";
     case WAY_FRAME_RECURSION:       return "recursion";
     case WAY_FRAME_UNSUPPORTED:     return "unsupported-scheme";
+    case WAY_FRAME_DATA:            return "data-address";
+    case WAY_FRAME_BLOB:            return "blob-address";
     }
     return "unknown";
 }
@@ -173,24 +176,16 @@ static bool same_address(const char *a, const os64_url_t *pa, bool a_parsed, con
            effective_port(pa) == effective_port(pb) && os64_streq(pa->path, pb->path);
 }
 
-// Whether `url`, an address of a document of the chain, is positively a
-// local file's.
-static bool local_address(const char *url)
+// Whether `rest`, what follows "about:", is the path `path` exactly,
+// whatever query or fragment follows: HTML's "matches about:blank" and
+// "matches about:srcdoc".
+static bool about_path(const char *rest, const char *path)
 {
-    char scheme[OS64_URL_SCHEME_MAX];
-    return url != NULL && os64_url_scheme_of(url, scheme, sizeof(scheme)) && os64_streq(scheme, "file");
-}
-
-// HTML's "matches about:blank": scheme about and path "blank", whatever
-// query or fragment follows. `rest` is what follows "about:".
-static bool blank_path(const char *rest)
-{
-    static const char kBlank[] = "blank";
-    for (size_t i = 0; i < sizeof(kBlank) - 1; i++)
-        if (rest[i] != kBlank[i])
+    size_t i = 0;
+    for (; path[i] != '\0'; i++)
+        if (rest[i] != path[i])
             return false;
-    char after = rest[sizeof(kBlank) - 1];
-    return after == '\0' || after == '?' || after == '#';
+    return rest[i] == '\0' || rest[i] == '?' || rest[i] == '#';
 }
 
 static bool web_scheme(const char *scheme)
@@ -208,8 +203,12 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
         return WAY_FRAME_UNSUPPORTED;
     // os64_url_scheme_of lowercases what it hands back; the colon follows
     // the scheme's own bytes in `url`, whatever their case.
-    if (os64_streq(scheme, "about") && blank_path(url + os64_strlen(scheme) + 1))
+    if (os64_streq(scheme, "about") && about_path(url + os64_strlen(scheme) + 1, "blank"))
         return WAY_FRAME_BLANK;
+    // Before the recursion test: a frame in a srcdoc document has
+    // about:srcdoc in its chain, and an about:srcdoc frame fetches nothing.
+    if (os64_streq(scheme, "about") && about_path(url + os64_strlen(scheme) + 1, "srcdoc"))
+        return WAY_FRAME_SRCDOC;
     // The frame's address, parsed once; each ancestor's in turn into one
     // scratch record.
     os64_url_t mine, theirs;
@@ -219,15 +218,14 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
             return WAY_FRAME_RECURSION;
     if (os64_streq(scheme, "javascript"))
         return WAY_FRAME_JAVASCRIPT;
-    // A file is LOCAL only under documents that are each positively local,
-    // their address present and a file's, and whose origin is no web
-    // page's; anything the caller did not say counts against it.
+    if (os64_streq(scheme, "data"))
+        return WAY_FRAME_DATA;
+    if (os64_streq(scheme, "blob"))
+        return WAY_FRAME_BLOB;
     if (os64_streq(scheme, "file")) {
-        for (size_t i = 0; i < n; i++) {
-            bool web_origin = !ancestors[i].opaque && web_scheme(ancestors[i].scheme);
-            if (urls == NULL || !local_address(urls[i]) || web_origin)
+        for (size_t i = 0; i < n; i++)
+            if (way_file_refused(&ancestors[i], url))
                 return WAY_FRAME_LOCAL_REFUSED;
-        }
         return WAY_FRAME_LOCAL;
     }
     if (web_scheme(scheme))
@@ -237,9 +235,9 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
 
 // ── Mixed content (Mixed Content § 4.3, § 4.4) ──────────────────────────
 
-way_frame_verdict_t way_frame_mixed(const char *url, const way_origin_t *ancestors, size_t n)
+way_frame_verdict_t way_frame_mixed(const char *url, const way_origin_t *ancestors, size_t n, bool prohibited)
 {
-    bool prohibited = false;
+    prohibited = prohibited && n > 0;       // no chain is no frame
     for (size_t i = 0; i < n && !prohibited; i++)
         prohibited = way_origin_prohibits_mixed(&ancestors[i]);
     if (!prohibited || way_url_trustworthy(url))

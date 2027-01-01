@@ -157,8 +157,8 @@ static bool keep_read(const os64_fetch_keep_t *f, int64_t now, way_keep_t *out, 
                 out->no_cache = true;
     }
     // A reply that varies by what the request said is kept only when what
-    // it varies by is the encoding, which libfetch asks for the same way
-    // every time — or, `varied`, by headers the caller records; never by
+    // it varies by is the encoding, which makes no difference here (a body
+    // is kept decoded) — or, `varied`, by headers the caller records; never by
     // `*`, which no request's lines can stand for.
     Members v = {f->vary, 0, os64_strlen(f->vary)};
     while (member(&v, &name, &nlen, &value, &vlen))
@@ -456,12 +456,13 @@ static size_t entry_head(const way_entry_t *e, const way_blocks_t *b, size_t len
     const way_keep_t *k = &e->keep;
     int n = os64_snprintf(out, cap,
                           ENTRY_MAGIC "\npartition %s\ncredentials %d\nurl %s\nfrom %s\nstatus %d\n"
-                          "type %s\ncharset %s\n"
+                          "type %s\ncharset %s\nno-policy %d\nreferrer-policy %s\n"
                           "stored %ld\ndate %ld\nexpires %ld\nmodified %ld\nage %ld\n"
                           "max-age %ld\nno-cache %d\nmust-revalidate %d\netag %s\n"
                           "last-modified %s\nheaders %lu\nomitted %lu\nvary %lu\nlength %lu\n\n",
                           e->partition, e->credentials ? 1 : 0, e->url, e->final, (int)e->status,
-                          e->content_type, e->charset,
+                          e->content_type, e->charset, e->no_policy ? 1 : 0,
+                          way_policy_name(e->referrer_policy),
                           (long)k->stored, (long)k->date, (long)k->expires,
                           (long)k->last_modified, (long)k->age, (long)k->max_age,
                           k->no_cache ? 1 : 0, k->must_revalidate ? 1 : 0, k->etag,
@@ -500,6 +501,7 @@ static bool entry_parse(char *head, way_entry_t *e, Lengths *len)
 {
     os64_memset(e, 0, sizeof(*e));
     os64_memset(len, 0, sizeof(*len));
+    e->referrer_policy = WAY_POLICY_UNSAID;
     char *line = head;
     char *nl = find_char(line, '\n');
     if (nl == NULL)
@@ -542,6 +544,10 @@ static bool entry_parse(char *head, way_entry_t *e, Lengths *len)
             os64_strcopy(e->content_type, sizeof(e->content_type), v);
         } else if (os64_streq(line, "charset")) {
             os64_strcopy(e->charset, sizeof(e->charset), v);
+        } else if (os64_streq(line, "no-policy")) {
+            e->no_policy = x != 0;
+        } else if (os64_streq(line, "referrer-policy")) {
+            e->referrer_policy = way_policy_written(WAY_POLICY_WRITER_PLAIN, v);
         } else if (os64_streq(line, "stored") && is_num) {
             k->stored = x;
             have |= 8;

@@ -20,15 +20,30 @@ no-start.any.html	without start()
 [excluded]
 [passing]
 basics.any.html	basic messagechannel test
+basics.any.worker.html	basic messagechannel test
 close.any.html	Close in onmessage should not cancel inflight messages.
 close.any.html	Inflight messages should be delivered even when sending port is closed afterwards.
 close.any.html	Message sent from closed port should not arrive.
 close.any.html	Message sent to closed port from transferred port should not arrive.
 close.any.html	Message sent to closed port should not arrive.
 close.any.html	close() detaches a MessagePort (but not the one its entangled with)
+close.any.worker.html	Close in onmessage should not cancel inflight messages.
+close.any.worker.html	Inflight messages should be delivered even when sending port is closed afterwards.
+close.any.worker.html	Message sent from closed port should not arrive.
+close.any.worker.html	Message sent to closed port from transferred port should not arrive.
+close.any.worker.html	Message sent to closed port should not arrive.
+close.any.worker.html	close() detaches a MessagePort (but not the one its entangled with)
 dictionary-transferrable.any.html	basic messagechannel with transfer
+dictionary-transferrable.any.worker.html	basic messagechannel with transfer
 historical.any.html	MessagePort should not have an onclose event handler IDL attribute
 historical.any.html	No close event should be fired on a port when it is closed
 historical.any.html	No close event should be fired when an entangled port is closed
+historical.any.worker.html	MessagePort should not have an onclose event handler IDL attribute
+historical.any.worker.html	No close event should be fired on a port when it is closed
+historical.any.worker.html	No close event should be fired when an entangled port is closed
 implied-start.any.html	onmessage implied start()
+implied-start.any.worker.html	onmessage implied start()
 no-start.any.html	without start()
+no-start.any.worker.html	without start()
+worker-post-after-close.any.html	MessageChannel/MessagePort should not work after a worker self.close()
+worker.any.html	MessageChannel/MessagePort created and used after a worker self.close()

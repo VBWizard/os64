@@ -61,7 +61,7 @@ that the properties libflow lays out can reach.
 | Module | Level | Pile | How much |
 |---|---|---|---|
 | CSS Syntax | 3 | 1 | Whole: the tokenizer, the parser, error recovery exactly as written (an invalid declaration is dropped and parsing goes on — the rule that lets a 2026 sheet run in a browser that knows 1998's properties) |
-| Selectors | 3, and 4's `:is()`, `:where()`, `:not(<list>)`, `:has()`, `nth-child(… of S)` | 1 | Whole for Level 3; `:hover`, `:focus`, `:active`, `:focus-within`, `:focus-visible`, `:target` and `:indeterminate` never match, and `:checked` follows the page's attribute and not a person's tick, until a face restyles on them (booked); `:visited` never matches, by privacy as the browsers do; `:has()` matched by brute force; a namespace prefix other than `*` or none needs `@namespace` (booked) |
+| Selectors | 3, and 4's `:is()`, `:where()`, `:not(<list>)`, `:has()`, `nth-child(… of S)` | 1 | Whole for Level 3; `:hover`, `:active` and the `:focus` three follow the element's state bits (HOVER.md, FOCUS.md); `:target` and `:indeterminate` never match, and `:checked` follows the page's attribute and not a person's tick, until a face restyles on them (booked); `:visited` never matches, by privacy as the browsers do; `:has()` matched by brute force; a namespace prefix other than `*` or none needs `@namespace` (booked) |
 | CSS Cascading and Inheritance | 4 | 1 | Origins (user agent = libflow's chapter, author), importance, specificity, order of appearance, `style` attributes, `inherit`/`initial`/`unset`/`revert`, shorthands expanding to longhands, `@import`; Level 5's `@layer` booked |
 | CSS Custom Properties | 1 | 1 | Whole: `--name` inherited, `var()` with fallback, cycles invalid at computed-value time |
 | Environment Variables | 1 | 1 | `env()` replaced as `var()` is; this machine defines none of the variables, so its fallback is what a page gets |
@@ -399,7 +399,7 @@ center`, a 400px line cut at its 120px `overflow: hidden` box, and a
 
 | Debt | Why it waits | Trigger |
 |---|---|---|
-| `:hover`, `:focus`, `:active`; `:target`, `:indeterminate`; `:checked` after a click | a restyle on every pointer move is a relayout, and the face does not relayout on hover; a tick a person makes lives in libpage's model, which `:checked` does not read, so `input:checked + label` does not follow a click | pile 1 proven, and a page whose menus only exist on hover |
+| ~~`:hover`, `:focus`, `:active`~~ (paid: FOCUS.md, HOVER.md); `:target`, `:indeterminate`; `:checked` after a click | a tick a person makes lives in libpage's model, which `:checked` does not read, so `input:checked + label` does not follow a click | a page that shows a part only by one of them |
 | `@layer` (Cascade 5) | Level 4 first; a layer is an order within an origin | the first page whose sheets use it |
 | `:has()` by brute force | each candidate scans its subtree or its following siblings, a whole page for `:root:has(…)` | a page whose cascade is slow, measured |
 | A bound on a page's sheets together | each sheet's parse is held to `GARB_ARENA_MAX` and its text to `GARB_SHEET_MAX`, and a face keeps as many sheets as it takes (yonder, 64), so what a page's parses hold has no bound of its own; what a cascade reads of them has (`GARB_CASCADE_READ_MAX`) | the next sheet work in yonder, or a page measured holding too much in its sheets |
@@ -407,7 +407,7 @@ center`, a 400px line cut at its 120px `overflow: hidden` box, and a
 | `@namespace` | a prefix other than `*` or none makes a selector invalid, so its rule drops | a page whose sheets declare one |
 | wend honouring `display: none` | libgarb proven in one face before a second leans on it | pile 1 proven |
 | User stylesheets | a person's own sheet is the user origin; nobody has asked | a person who asks |
-| CSS Nesting | a style rule's nested rules are parsed (G1) and not cascaded; only its declarations count | the first page whose sheets nest |
+| CSS Nesting | a style rule's nested rules are parsed (G1) and not cascaded; only its declarations count. `garb_rule_write` leaves them out too, nested style rules and nested at-rules (`@media` inside a style rule) alike, and must follow the day the cascade reads them | the first page whose sheets nest |
 | `@layer`'s order | a layer's rules are cascaded as if unlayered, so a layered rule may beat an unlayered one it should lose to | a page whose sheets use layers against each other |
 | Pseudo-elements' styles | rules for `::before` and the rest are matched and set aside: nothing generates their boxes yet | G5's generated content |
 | `unicode-range` | the draft reads it from component values, in `@font-face`, not as a token | pile 3's web fonts |
@@ -428,5 +428,5 @@ center`, a 400px line cut at its 120px `overflow: hidden` box, and a
 | A string list marker, and counter styles beyond the ten | libflow draws its ten marker kinds; any other name is decimal, as Counter Styles 3 says of an undefined one, and a string is ignored | G5's generated content |
 | A table column's `calc()` width | a column keeps a percentage's share of the table and no fixed part, so `calc(20% + 10px)` on a cell is 20% | a page whose tables are sized that way |
 | `font-variant: small-caps` | read by libgarb and not drawn: it needs a face's small capitals, or capitals made smaller, and yonder has one face today | brief 04's faces |
-| `background-attachment` (size, origin and clip are drawn since PILE3.md's S4b) | a sheet's picture scrolls with the page, `fixed` and `local` alike | a page whose fixed background matters |
+| `background-attachment` (size, origin and clip are drawn since PILE3.md's S4b) | read since 2026-12-22, a word a layer, and drawn as `scroll`: a picture is placed against its own box and scrolls with it, `fixed` and `local` alike, and `@supports` answers no to both (DEBTS.md); marked `modern`, so with the switch off the longhand is unknown and `background` takes the word and drops it | a page whose fixed background matters |
 | The viewport's own overflow, and form controls inside a clipping box | the root's (or the body's) `overflow` is the viewport's and yonder always scrolls the page; a control is a widget of its own over the page and is not CUT by an ancestor's clip — a widget is whole or absent: one whose control's centre is clipped away is absent, since the pointer cannot reach it there (POSITION.md, ruling 9), and one whose centre shows is drawn whole, over the clip's edge | a page that hides its viewport's overflow on purpose (a modal), or a form inside a box that clips |

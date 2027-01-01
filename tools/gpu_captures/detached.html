@@ -1,0 +1,34 @@
+<!DOCTYPE html><html><head><title>detach</title></head><body>
+<pre id="out"></pre>
+<script>
+const rows = [];
+function row(k, f) { let v; try { v = f(); } catch (e) { v = 'THROW ' + e.name + ': ' + e.message; } rows.push(k + '\t' + String(v)); }
+function probe(tag, w, touched) {
+  for (const n of ['WebGLContextEvent', 'WebGLRenderingContext', 'WebGLBuffer', 'GPUAdapter', 'Event', 'Array', 'Node', 'ResizeObserver', 'AudioContext']) {
+    row(tag + ' typeof ' + n, () => typeof w[n]);
+    row(tag + ' in ' + n, () => n in w);
+    row(tag + ' desc ' + n, () => { const d = Object.getOwnPropertyDescriptor(w, n); return d ? ['value' in d ? typeof d.value : 'accessor', d.writable, d.enumerable, d.configurable].join() : 'none'; });
+    row(tag + ' same ' + n, () => w[n] === w[n]);
+    row(tag + ' proto ' + n, () => w[n] && typeof w[n].prototype);
+  }
+  row(tag + ' new Event', () => { const e = new w.Event('x'); return e.type + ' ' + (e instanceof w.Event); });
+  row(tag + ' new WebGLContextEvent', () => { const e = new w.WebGLContextEvent('webglcontextlost', {statusMessage: 's'}); return e.type + ' ' + e.statusMessage + ' ' + (e instanceof w.Event); });
+  row(tag + ' navigator.gpu', () => w.navigator && typeof w.navigator.gpu);
+  row(tag + ' parent sees same Event', () => w.Event === touched);
+}
+window.onload = () => {
+  const f = document.createElement('iframe');
+  document.body.appendChild(f);
+  const w = f.contentWindow;
+  const ev = w.Event;  // touched before removal
+  probe('attached', w, ev);
+  const f2 = document.createElement('iframe');
+  document.body.appendChild(f2);
+  const w2 = f2.contentWindow;
+  const ev2 = w2.Event;
+  f2.remove();
+  probe('detached', w2, ev2);
+  document.getElementById('out').textContent = rows.join('\n');
+  document.title = 'DONE';
+};
+</script></body></html>

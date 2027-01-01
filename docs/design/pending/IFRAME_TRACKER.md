@@ -76,7 +76,7 @@ integrated host and enables the supported frame path.
 Preparatory host changes remain inert in normal browsing until the combined
 security, lifetime, framing-policy, resource-budget and scheduling contracts
 are satisfied. Harnesses exercise them as they land. Unsupported sandbox
-and srcdoc loads are refused, as IFRAME.md requires; visible frame support
+loads are refused, as IFRAME.md requires; visible frame support
 must not expose an intermediate path that ignores restrictions.
 
 ## Upkeep

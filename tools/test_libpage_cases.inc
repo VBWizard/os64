@@ -10,8 +10,40 @@
 
 // ── A. The base and reference resolution ────────────────────────────────
 
+// `<base target>` as the model keeps it (os64_page_base_target): the first
+// base with a target, found in the walk that finds the first with an href.
+static void base_target_is(const char *name, const char *html, const char *want)
+{
+    checks++;
+    os64_html_document_t *doc = parse(html, "utf-8");
+    os64_page_t *page = doc != NULL ? os64_page_build(doc, kPage, NULL, NULL) : NULL;
+    const char *got = page != NULL ? os64_page_base_target(page) : "(no page)";
+    if (want == NULL ? got != NULL : got == NULL || strcmp(got, want) != 0)
+        fail(name, "base target %s, wanted %s", got != NULL ? got : "(none)", want != NULL ? want : "(none)");
+    os64_page_free(page);
+    os64_html_document_free(doc);
+}
+
+static void base_targets(void)
+{
+    base_target_is("A: no base target", "<base href='http://one/'><a href=x>l</a>", NULL);
+    base_target_is("A: a base target", "<base target=_blank><a href=x>l</a>", "_blank");
+    base_target_is("A: an empty base target counts", "<base target=''><base target=_blank>", "");
+    base_target_is("A: the first base target wins", "<base target=one><base target=two>", "one");
+    base_target_is("A: href and target on two bases", "<base href='http://one/'><base target=main>", "main");
+    base_target_is("A: a target found past the href", "<base target=t><base href='http://one/'>", "t");
+    base_target_is("A: a base target in the body", "<body><p>x<base target=late><a href=x>l</a>", "late");
+    // The href still comes from the first base that has one.
+    run((PCase){.steps = "A1",
+                .name = "A: the href's base, a target's base before it",
+                .html = "<base target=_blank><base href='http://two/b/'><a href=x>l</a>",
+                .link = true,
+                .url = "http://two/b/x"});
+}
+
 static void family_a(void)
 {
+    base_targets();
     run((PCase){.steps = "A4,G1",
                 .name = "A: relative link",
                 .html = "<a href=next.html>x</a>",
@@ -64,6 +96,14 @@ static void family_a(void)
                 .link = true,
                 .verdict = OS64_PAGE_NAVIGATE,
                 .url = "http://host/dir/page.html?old=1"});
+    // A frame is a link to its document, and read at its click it is the
+    // same one.
+    run((PCase){.steps = "A5",
+                .name = "A: an iframe's document as a link",
+                .html = "<base target=_blank><iframe href=no src=f.html#x></iframe>",
+                .link = true,
+                .verdict = OS64_PAGE_NAVIGATE,
+                .url = "http://host/dir/f.html"});
     // The `:443` finding: a port the scheme already implies is not spelled,
     // or every link on the page names an address nobody wrote.
     run((PCase){.steps = "A6",
@@ -108,7 +148,35 @@ static void family_a(void)
                 .html = "<h2 id='a name'>h</h2><a href='#a%20name'>x</a>",
                 .link = true,
                 .verdict = OS64_PAGE_FRAGMENT,
-                .fragment = "a name",
+                .fragment = "a%20name",
+                .check_anchor = true,
+                .want_anchor = true});
+    // HTML's first try is the fragment as spelled: `#a%41` names an id
+    // `a%41` before one `aA` (Chrome 159 arrives at the first).
+    run((PCase){.steps = "A14,G5",
+                .name = "A: the fragment as spelled is tried before its decoding",
+                .html = "<p id='aA'>decoded</p><p id='a%41'>spelled</p><a href='#a%41'>x</a>",
+                .link = true,
+                .verdict = OS64_PAGE_FRAGMENT,
+                .fragment = "a%41",
+                .check_anchor = true,
+                .want_anchor = true,
+                .anchor_text = "spelled"});
+    run((PCase){.steps = "A14,G5",
+                .name = "A: a fragment's escape that needs none reaches the decoded name",
+                .html = "<p id='aA'>decoded</p><a href='#a%41'>x</a>",
+                .link = true,
+                .verdict = OS64_PAGE_FRAGMENT,
+                .fragment = "a%41",
+                .check_anchor = true,
+                .want_anchor = true,
+                .anchor_text = "decoded"});
+    run((PCase){.steps = "A14,G5",
+                .name = "A: a fragment's space is written as the URL parser writes it",
+                .html = "<h2 id='a name'>h</h2><a href='#a name'>x</a>",
+                .link = true,
+                .verdict = OS64_PAGE_FRAGMENT,
+                .fragment = "a%20name",
                 .check_anchor = true,
                 .want_anchor = true});
     run((PCase){.steps = "A15",
@@ -171,7 +239,7 @@ static void resolve_in(void)
     os64_html_document_t *doc = parse("<base href=' http://cdn.test/a/ '><p>x</p>", NULL);
     static const struct { const char *ref, *want; } k[] = {
         {" app.js ", "http://cdn.test/a/app.js"},
-        {"caf\xc3\xa9.js#Top Part", "http://cdn.test/a/caf%C3%A9.js#Top Part"},
+        {"caf\xc3\xa9.js#Top Part", "http://cdn.test/a/caf%C3%A9.js#Top%20Part"},
         {"", "http://cdn.test/a/"},
         {"HTTP://Other.test:80/Z", "http://other.test/Z"},
     };
@@ -911,6 +979,14 @@ static void family_g(void)
                 .check_anchor = true,
                 .want_anchor = false});
     run((PCase){.steps = "G4",
+                .name = "G: the top is the decoded fragment's name",
+                .html = "<a href='#%74op'>x</a>",
+                .link = true,
+                .verdict = OS64_PAGE_FRAGMENT,
+                .fragment = "%74op",
+                .check_anchor = true,
+                .want_anchor = false});
+    run((PCase){.steps = "G4",
                 .name = "G: ...unless something does",
                 .html = "<div id=top>t</div><a href='#top'>x</a>",
                 .link = true,
@@ -1444,12 +1520,20 @@ static void exercise(void)
                 what.how = OS64_PAGE_ACTIVATE_IMPLICIT;
                 os64_page_activate(page, what, &request);
                 os64_page_request_free(&request);
+                const os64_page_form_t *form = os64_page_form(page, os64_page_control(page, i)->form);
+                if (form != NULL)
+                    os64_page_form_ask_free(os64_page_form_ask(doc, kPage, kPage, NULL, form->node,
+                                                               os64_page_control(page, i)->node, true));
             }
             for (int32_t i = 0; i < os64_page_nlinks(page); i++) {
                 os64_page_what_t what = {OS64_PAGE_ACTIVATE_LINK, i, 0, 0};
                 os64_page_request_t request;
                 os64_page_activate(page, what, &request);
                 os64_page_request_free(&request);
+                os64_page_link_ask_t *ask = os64_page_link_ask(doc, kPage, kPage, os64_page_link(page, i)->node);
+                os64_page_activate_link_ask(page, ask, &request);
+                os64_page_request_free(&request);
+                os64_page_link_ask_free(ask);
             }
             os64_page_what_t refresh = {OS64_PAGE_ACTIVATE_REFRESH, 0, 0, 0};
             os64_page_request_t request;

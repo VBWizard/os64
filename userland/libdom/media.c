@@ -633,7 +633,8 @@ static void select_resource(os64_dom_t *dom, DMediaElement *m)
     m->current_src = NULL;
     char *url = reference[0] != '\0' ? d_alloc(dom, OS64_DOM_URL_MAX) : NULL;
     if (url != NULL &&
-        os64_dom_resolve(dom->document, dom->url != NULL ? dom->url : "about:blank", reference, url, OS64_DOM_URL_MAX))
+        os64_dom_resolve(dom->document, d_fallback_base(dom) != NULL ? d_fallback_base(dom) : "about:blank", reference,
+                         url, OS64_DOM_URL_MAX))
         m->current_src = copy_text(dom, url);
     d_free(dom, url);
     if (m->current_src == NULL) {
@@ -967,7 +968,7 @@ bool os64_dom_media_turn(os64_dom_t *dom)
     struct DMediaElements *s = dom->media_elements;
     if (!d_provider_enter(dom)) return false;
     d_audio_contexts_reap(dom);
-    bool decoded = d_audio_decode_poll(dom);
+    bool audio_ready = d_audio_jobs_poll(dom);
     uint64_t version = os64_html_version(dom->document);
     if (!s->walked || version != s->version) {
         walk(dom);
@@ -981,12 +982,12 @@ bool os64_dom_media_turn(os64_dom_t *dom)
     }
     d_mse_turn(dom);
     d_provider_leave(dom);
-    return s->head != NULL || decoded;
+    return s->head != NULL || audio_ready;
 }
 
 bool os64_dom_media_due(const os64_dom_t *dom)
 {
-    return d_delivery_active(dom) && dom->media_elements != NULL && (dom->media_elements->head != NULL || d_audio_decode_due(dom));
+    return d_delivery_active(dom) && dom->media_elements != NULL && (dom->media_elements->head != NULL || d_audio_jobs_poll(dom));
 }
 
 /* ── The tasks ──────────────────────────────────────────────────────── */
@@ -1035,7 +1036,7 @@ bool os64_dom_media_fire(os64_dom_t *dom, os64_js_outcome_t *outcome)
     if (outcome != NULL) os64_memset(outcome, 0, sizeof(*outcome));
     struct DMediaElements *s = d_delivery_active(dom) ? dom->media_elements : NULL;
     if (outcome == NULL || s == NULL) return false;
-    if (d_audio_decode_due(dom)) return d_audio_decode_fire(dom, outcome);
+    if (d_audio_jobs_poll(dom)) return d_audio_jobs_fire(dom, outcome);
     if (s->head == NULL) return false;
     DMediaTask *t = s->head;
     s->head = t->next;
@@ -1099,6 +1100,36 @@ void d_media_elements_cancel(os64_dom_t *dom)
     if (dom->media_elements == NULL) return;
     for (DMediaElement *m = dom->media_elements->records; m != NULL; m = m->next) session_close(dom, m);
     tasks_drop(dom);
+}
+
+/* The media elements of `document`, which its window has left for another
+ * (a kept window, window_keep.inc): HTML pauses media in a document that
+ * is not fully active. Each is paused, with no event, lets go of its
+ * session, and loses the tasks queued for it: HTML runs no task of a
+ * document that is not fully active. */
+void d_media_elements_leave(os64_dom_t *dom, const os64_html_node_t *document)
+{
+    struct DMediaElements *s = dom->media_elements;
+    if (s == NULL) return;
+    for (DMediaElement *m = s->records; m != NULL; m = m->next)
+        if (os64_html_node_document(m->node) == document) {
+            session_close(dom, m);
+            m->paused = true;
+            m->autoplaying = false;
+        }
+    DMediaTask *last = NULL;
+    for (DMediaTask **at = &s->head; *at != NULL;) {
+        DMediaTask *t = *at;
+        if (t->media == NULL || os64_html_node_document(t->media->node) != document) {
+            last = t;
+            at = &t->next;
+            continue;
+        }
+        *at = t->next;
+        task_leaves(t);
+        task_free(dom, t);
+    }
+    s->tail = last;
 }
 
 void d_media_elements_drain(os64_dom_t *dom)
@@ -1311,21 +1342,23 @@ static double fresh_position(os64_dom_t *dom, const DMediaElement *m)
     return f.position;
 }
 
-static JSValue promise_new(JSContext *ctx, DMediaPromise *out)
+/* The promise play's steps make, and a rejection they make, are the
+ * element's window's (d_object_realm says why): `dom` is its owner. */
+static JSValue promise_new(os64_dom_t *dom, JSContext *ctx, DMediaPromise *out)
 {
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    JSValue promise = JS_NewPromiseCapability(d_receiver_realm(dom, ctx), resolving);
     if (JS_IsException(promise)) return promise;
     *out = (DMediaPromise){JS_DupValue(ctx, promise), resolving[0], resolving[1]};
     return promise;
 }
 
-static JSValue rejected(JSContext *ctx, const char *name, const char *message)
+static JSValue rejected(os64_dom_t *dom, JSContext *ctx, const char *name, const char *message)
 {
     DMediaPromise p;
-    JSValue promise = promise_new(ctx, &p);
+    JSValue promise = promise_new(dom, ctx, &p);
     if (JS_IsException(promise)) return promise;
-    JSValue e = d_error(ctx, name, message);
+    JSValue e = d_error(d_receiver_realm(dom, ctx), name, message);
     JSValue reason = JS_GetException(ctx);
     JS_FreeValue(ctx, e);
     JSValue r = JS_Call(ctx, p.reject, JS_UNDEFINED, 1, &reason);
@@ -1340,10 +1373,10 @@ static JSValue rejected(JSContext *ctx, const char *name, const char *message)
 static JSValue play(os64_dom_t *dom, JSContext *ctx, DMediaElement *m)
 {
     if (!allowed(dom, m))
-        return rejected(ctx, "NotAllowedError",
+        return rejected(dom, ctx, "NotAllowedError",
                         "play() failed because the user didn't interact with the document first");
     if (m->error == OS64_DOM_MEDIA_ERR_SRC_NOT_SUPPORTED)
-        return rejected(ctx, "NotSupportedError", "The element has no supported source");
+        return rejected(dom, ctx, "NotSupportedError", "The element has no supported source");
     if (m->pending_count == m->pending_cap) {
         uint32_t cap = m->pending_cap != 0 ? m->pending_cap * 2 : 4;
         DMediaPromise *grown = d_alloc(dom, sizeof(*grown) * cap);
@@ -1353,7 +1386,7 @@ static JSValue play(os64_dom_t *dom, JSContext *ctx, DMediaElement *m)
         m->pending = grown;
         m->pending_cap = cap;
     }
-    JSValue promise = promise_new(ctx, &m->pending[m->pending_count]);
+    JSValue promise = promise_new(dom, ctx, &m->pending[m->pending_count]);
     if (JS_IsException(promise)) return promise;
     m->pending_count++;
     /* HTML's internal play steps. */
@@ -1469,7 +1502,8 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
     case M_CURRENT_SRC: return JS_NewString(ctx, m->current_src != NULL ? m->current_src : "");
     case M_CROSS_ORIGIN: {
         if (set) {
-            if (JS_IsNull(value)) {
+            // A DOMString?: undefined converts to null, which removes it.
+            if (JS_IsNull(value) || JS_IsUndefined(value)) {
                 int64_t status = d_set_attr(dom, m->node, "crossorigin", NULL, 0, true);
                 return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;
             }
@@ -1597,7 +1631,7 @@ static JSValue media_member(JSContext *ctx, JSValueConst self, int argc, JSValue
         return r;
     }
     case M_PLAY: {
-        if (!d_provider_enter(dom)) return rejected(ctx, "AbortError", "The document is going away");
+        if (!d_provider_enter(dom)) return rejected(dom, ctx, "AbortError", "The document is going away");
         JSValue promise = play(dom, ctx, m);
         d_provider_leave(dom);
         return promise;
@@ -1968,7 +2002,7 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         {"play", M_PLAY, 0}, {"pause", M_PAUSE, 0},
     };
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, media, kMethods[i].name, media_member, kMethods[i].argc, kMethods[i].magic) < 0)
+        if (d_method(dom, ctx, media, kMethods[i].name, media_member, kMethods[i].argc, kMethods[i].magic) < 0)
             return -1;
     static const char *const kNetwork[] = {"NETWORK_EMPTY", "NETWORK_IDLE", "NETWORK_LOADING", "NETWORK_NO_SOURCE"};
     static const char *const kReady[] = {"HAVE_NOTHING", "HAVE_METADATA", "HAVE_CURRENT_DATA", "HAVE_FUTURE_DATA",
@@ -2017,8 +2051,8 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         d_accessor(dom, ctx, error_proto, "code", small_member, E_CODE, false) < 0 ||
         d_accessor(dom, ctx, error_proto, "message", small_member, E_MESSAGE, false) < 0 ||
         d_accessor(dom, ctx, ranges_proto, "length", small_member, T_LENGTH, false) < 0 ||
-        d_method_named(dom, ctx, ranges_proto, "start", small_member, 1, T_START) < 0 ||
-        d_method_named(dom, ctx, ranges_proto, "end", small_member, 1, T_END) < 0)
+        d_method(dom, ctx, ranges_proto, "start", small_member, 1, T_START) < 0 ||
+        d_method(dom, ctx, ranges_proto, "end", small_member, 1, T_END) < 0)
         return -1;
 
     /* TextTrackList (tracks_object): an EventTarget with its three
@@ -2034,7 +2068,7 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
         d_event_handler_named(dom, ctx, tracks_proto, "addtrack") < 0 ||
         d_event_handler_named(dom, ctx, tracks_proto, "removetrack") < 0 ||
         d_accessor(dom, ctx, tracks_proto, "length", small_member, L_LENGTH, false) < 0 ||
-        d_method_named(dom, ctx, tracks_proto, "getTrackById", small_member, 1, L_BY_ID) < 0 ||
+        d_method(dom, ctx, tracks_proto, "getTrackById", small_member, 1, L_BY_ID) < 0 ||
         d_iterable(ctx, tracks_proto, false) < 0)
         return -1;
 
@@ -2048,16 +2082,6 @@ int d_media_elements_install(os64_dom_t *dom, JSContext *ctx, JSValueConst globa
     }
     if (JS_DefinePropertyValueStr(ctx, global, "Audio", factory, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
         return -1;
-
-    /* The media events' handlers, where GlobalEventHandlers puts them; and
-     * onerror on the media element's own prototype, the one element the
-     * binding fires error at (window and Document have theirs from the
-     * report row, and no other element has one). */
-    JSValueConst holders[] = {global, dom->prototypes[D_PROTO_ELEMENT]->value, dom->prototypes[D_PROTO_DOCUMENT]->value};
-    for (int kind = D_EVENT_LOADSTART; kind <= D_EVENT_VOLUMECHANGE; kind++)
-        for (size_t i = 0; i < sizeof(holders) / sizeof(holders[0]); i++)
-            if (d_event_handler(dom, ctx, holders[i], kind) < 0) return -1;
-    if (d_event_handler(dom, ctx, media, D_EVENT_ERROR) < 0) return -1;
     d_mutation_register(dom, &s->mutations, src_changed);
     if (dom->options.media_source && d_mse_install(dom, ctx, global) < 0) return -1;
     return d_video_install(dom, ctx, global);

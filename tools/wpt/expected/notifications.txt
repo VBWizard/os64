@@ -1,0 +1,163 @@
+# WPT's notifications in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh notifications --update
+# rewrites [passing].
+[required]
+constructor-invalid.https.html	Called the notification constructor with no arguments.
+constructor-non-secure.html	new Notification calls onerror in non-secure contexts
+permission.html	Checked the Notification.permission property.
+permissions-non-secure.html	Notification.permission must be called from a secure context
+permissions-non-secure.html	Notification.requestPermission must be called from a secure context
+[excluded]
+cross-origin-nested.tentative.https.sub.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+cross-origin-same-site-request.tentative.https.sub.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+cross-origin-serviceworker.tentative.https.sub.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+event-onclose.https.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+event-onshow.https.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+fetch-url-resolve.https.window.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+getnotifications-across-processes.https.window.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+icon-fetch.tentative.https.window.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+instance.https.window.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+lang.https.html	a permission still to be asked for, which this browser never has (NOTIFICATION.md)
+registration-association.https.window.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+shownotification-window.https.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+shownotification-without-permission.https.window.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+shownotification.https.window.html	a service worker, and a permission that is granted, which this browser never gives (NOTIFICATION.md)
+tag.https.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+worker-gc.https.window.html	a permission that is granted, which this browser never gives (NOTIFICATION.md)
+[passing]
+constructor-basic.https.html	Called the notification constructor with one argument.
+constructor-basic.https.html	String options should default to empty strings
+constructor-invalid.https.html	Called the notification constructor with no arguments.
+constructor-non-secure.html	new Notification calls onerror in non-secure contexts
+historical.any.html	Notification.get is obsolete
+historical.any.worker.html	Notification.get is obsolete
+icon-url-encoding-euc-kr.https.html	icon-url-encoding-euc-kr
+idlharness.https.any.html	Notification interface object length
+idlharness.https.any.html	Notification interface object name
+idlharness.https.any.html	Notification interface: attribute actions
+idlharness.https.any.html	Notification interface: attribute badge
+idlharness.https.any.html	Notification interface: attribute body
+idlharness.https.any.html	Notification interface: attribute data
+idlharness.https.any.html	Notification interface: attribute dir
+idlharness.https.any.html	Notification interface: attribute icon
+idlharness.https.any.html	Notification interface: attribute image
+idlharness.https.any.html	Notification interface: attribute lang
+idlharness.https.any.html	Notification interface: attribute maxActions
+idlharness.https.any.html	Notification interface: attribute onclick
+idlharness.https.any.html	Notification interface: attribute onclose
+idlharness.https.any.html	Notification interface: attribute onerror
+idlharness.https.any.html	Notification interface: attribute onshow
+idlharness.https.any.html	Notification interface: attribute permission
+idlharness.https.any.html	Notification interface: attribute renotify
+idlharness.https.any.html	Notification interface: attribute requireInteraction
+idlharness.https.any.html	Notification interface: attribute silent
+idlharness.https.any.html	Notification interface: attribute tag
+idlharness.https.any.html	Notification interface: attribute timestamp
+idlharness.https.any.html	Notification interface: attribute title
+idlharness.https.any.html	Notification interface: attribute vibrate
+idlharness.https.any.html	Notification interface: calling requestPermission(optional NotificationPermissionCallback) on notification with too few arguments must throw TypeError
+idlharness.https.any.html	Notification interface: existence and properties of interface object
+idlharness.https.any.html	Notification interface: existence and properties of interface prototype object
+idlharness.https.any.html	Notification interface: existence and properties of interface prototype object's "constructor" property
+idlharness.https.any.html	Notification interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.https.any.html	Notification interface: notification must inherit property "actions" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "badge" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "body" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "close()" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "data" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "dir" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "icon" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "image" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "lang" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "maxActions" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "onclick" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "onclose" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "onerror" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "onshow" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "permission" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "renotify" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "requestPermission(optional NotificationPermissionCallback)" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "requireInteraction" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "silent" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "tag" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "timestamp" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "title" with the proper type
+idlharness.https.any.html	Notification interface: notification must inherit property "vibrate" with the proper type
+idlharness.https.any.html	Notification interface: operation close()
+idlharness.https.any.html	Notification interface: operation requestPermission(optional NotificationPermissionCallback)
+idlharness.https.any.html	Notification must be primary interface of notification
+idlharness.https.any.html	NotificationEvent interface: existence and properties of interface object
+idlharness.https.any.html	Partial interface ServiceWorkerGlobalScope: member names are unique
+idlharness.https.any.html	Partial interface ServiceWorkerGlobalScope: original interface defined
+idlharness.https.any.html	Partial interface ServiceWorkerRegistration: member names are unique
+idlharness.https.any.html	Partial interface ServiceWorkerRegistration: original interface defined
+idlharness.https.any.html	Stringification of notification
+idlharness.https.any.html	WorkerGlobalScope includes WindowOrWorkerGlobalScope: member names are unique
+idlharness.https.any.html	idl_test setup
+idlharness.https.any.html	idl_test validation
+idlharness.https.any.worker.html	Notification interface object length
+idlharness.https.any.worker.html	Notification interface object name
+idlharness.https.any.worker.html	Notification interface: attribute actions
+idlharness.https.any.worker.html	Notification interface: attribute badge
+idlharness.https.any.worker.html	Notification interface: attribute body
+idlharness.https.any.worker.html	Notification interface: attribute data
+idlharness.https.any.worker.html	Notification interface: attribute dir
+idlharness.https.any.worker.html	Notification interface: attribute icon
+idlharness.https.any.worker.html	Notification interface: attribute image
+idlharness.https.any.worker.html	Notification interface: attribute lang
+idlharness.https.any.worker.html	Notification interface: attribute maxActions
+idlharness.https.any.worker.html	Notification interface: attribute onclick
+idlharness.https.any.worker.html	Notification interface: attribute onclose
+idlharness.https.any.worker.html	Notification interface: attribute onerror
+idlharness.https.any.worker.html	Notification interface: attribute onshow
+idlharness.https.any.worker.html	Notification interface: attribute permission
+idlharness.https.any.worker.html	Notification interface: attribute renotify
+idlharness.https.any.worker.html	Notification interface: attribute requireInteraction
+idlharness.https.any.worker.html	Notification interface: attribute silent
+idlharness.https.any.worker.html	Notification interface: attribute tag
+idlharness.https.any.worker.html	Notification interface: attribute timestamp
+idlharness.https.any.worker.html	Notification interface: attribute title
+idlharness.https.any.worker.html	Notification interface: attribute vibrate
+idlharness.https.any.worker.html	Notification interface: existence and properties of interface object
+idlharness.https.any.worker.html	Notification interface: existence and properties of interface prototype object
+idlharness.https.any.worker.html	Notification interface: existence and properties of interface prototype object's "constructor" property
+idlharness.https.any.worker.html	Notification interface: existence and properties of interface prototype object's @@unscopables property
+idlharness.https.any.worker.html	Notification interface: member requestPermission
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "actions" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "badge" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "body" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "close()" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "data" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "dir" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "icon" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "image" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "lang" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "maxActions" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "onclick" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "onclose" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "onerror" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "onshow" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "permission" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "renotify" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "requireInteraction" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "silent" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "tag" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "timestamp" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "title" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must inherit property "vibrate" with the proper type
+idlharness.https.any.worker.html	Notification interface: notification must not have property "requestPermission"
+idlharness.https.any.worker.html	Notification interface: operation close()
+idlharness.https.any.worker.html	Notification must be primary interface of notification
+idlharness.https.any.worker.html	NotificationEvent interface: existence and properties of interface object
+idlharness.https.any.worker.html	Partial interface ServiceWorkerGlobalScope: member names are unique
+idlharness.https.any.worker.html	Partial interface ServiceWorkerGlobalScope: original interface defined
+idlharness.https.any.worker.html	Partial interface ServiceWorkerRegistration: member names are unique
+idlharness.https.any.worker.html	Partial interface ServiceWorkerRegistration: original interface defined
+idlharness.https.any.worker.html	Stringification of notification
+idlharness.https.any.worker.html	WorkerGlobalScope includes WindowOrWorkerGlobalScope: member names are unique
+idlharness.https.any.worker.html	idl_test setup
+idlharness.https.any.worker.html	idl_test validation
+permission.html	Checked the Notification.permission property.
+permissions-non-secure.html	Notification.permission must be called from a secure context
+permissions-non-secure.html	Notification.requestPermission must be called from a secure context

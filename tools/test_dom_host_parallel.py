@@ -43,8 +43,9 @@ alike: the sanitized engine's own allocations are refused in turn too.)
 
 A part that fails, crashes (an ASan report is in its log), prints no
 summary or passes its deadline fails the run, named with its log's path,
-and the run's directory under TMPDIR is kept. A run that passes removes it
-unless DOM_HOST_KEEP=1.
+and the run's directory under TMPDIR is kept, until a later run finds it
+stale (tools/host_tmp_sweep.sh). A run that passes removes it unless
+DOM_HOST_KEEP=1.
 """
 import argparse
 import json
@@ -243,6 +244,9 @@ def main():
 
     global child_env
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    # A failed run keeps its folder to be looked at, so each run first clears
+    # this test's old ones (tools/host_tmp_sweep.sh says which and when).
+    subprocess.run(["bash", "tools/host_tmp_sweep.sh", "os64-dom-host-parallel"], cwd=ROOT, check=True)
     work = Path(tempfile.mkdtemp(prefix="os64-dom-host-parallel."))
     child_env = start_watchdog(str(work))
     keep = os.environ.get("DOM_HOST_KEEP", "0") != "0"
@@ -252,9 +256,11 @@ def main():
     finally:
         kill_live()
         if ok and not keep:
-            shutil.rmtree(work)
+            # Removed by the name mkdtemp gave it, never by the variable alone.
+            if re.fullmatch(r"os64-dom-host-parallel\.[A-Za-z0-9_]{8}", work.name):
+                shutil.rmtree(work)
         else:
-            print(f"DOM host artifacts: {work}", file=sys.stderr)
+            print(f"DOM host artifacts: {work} (swept once stale: tools/host_tmp_sweep.sh)", file=sys.stderr)
     return 0 if ok else 1
 
 

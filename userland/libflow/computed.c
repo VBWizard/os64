@@ -222,6 +222,7 @@ static const char *const kPlace[] = {"normal", "auto", "stretch", "flex-start", 
                                      "self-end", "left", "right", "space-between",
                                      "space-around", "space-evenly"};
 static const char *const kRepeat[] = {"repeat", "repeat-x", "repeat-y", "no-repeat"};
+static const char *const kAttachment[] = {"scroll", "fixed", "local"};
 static const char *const kEdge[] = {"border-box", "padding-box", "content-box", "text", "no-clip"};
 static const char *const kComposite[] = {"add", "subtract", "intersect", "exclude"};
 static const char *const kMaskMode[] = {"alpha", "luminance", "match-source"};
@@ -873,6 +874,15 @@ static void easing(Out *o, const garb_easing_t *e)
     puts_(o, ")");
 }
 
+size_t flow_easing_text(const garb_easing_t *e, char *out, size_t cap)
+{
+    Out o = {out, cap, 0};
+    if (cap > 0)
+        out[0] = '\0';
+    easing(&o, e);
+    return o.len;
+}
+
 static void seconds(Out *o, double ms)
 {
     number(o, ms / 1000.0);
@@ -927,6 +937,38 @@ static void animations(Out *o, const flow_animations_t *a, int32_t prop)
         case GARB_ANIMATION_DIRECTION: WORD(o, kAnimDirection, a->direction[i]); break;
         case GARB_ANIMATION_FILL_MODE: WORD(o, kFill, a->fill[i]); break;
         default: puts_(o, a->paused[i] ? "paused" : "running"); break;
+        }
+    }
+}
+
+// One `transition-*` longhand's list; the initial value's one item when it
+// has none.
+static void transitions(Out *o, const flow_transitions_t *t, int32_t prop)
+{
+    int32_t n = prop == GARB_TRANSITION_PROPERTY ? t->nproperty
+              : prop == GARB_TRANSITION_DURATION ? t->nduration
+              : prop == GARB_TRANSITION_DELAY ? t->ndelay
+              : prop == GARB_TRANSITION_TIMING_FUNCTION ? t->neasing : t->nbehavior;
+    if (n <= 0) {
+        puts_(o, prop == GARB_TRANSITION_PROPERTY ? "all"
+               : prop == GARB_TRANSITION_TIMING_FUNCTION ? "ease"
+               : prop == GARB_TRANSITION_BEHAVIOR ? "normal" : "0s");
+        return;
+    }
+    for (int32_t i = 0; i < n; i++) {
+        if (i > 0)
+            puts_(o, ", ");
+        switch (prop) {
+        case GARB_TRANSITION_PROPERTY:
+            if (t->property[i].text == NULL)
+                puts_(o, "none");
+            else
+                put(o, t->property[i].text, t->property[i].len);
+            break;
+        case GARB_TRANSITION_DURATION: seconds(o, t->duration[i]); break;
+        case GARB_TRANSITION_DELAY: seconds(o, t->delay[i]); break;
+        case GARB_TRANSITION_TIMING_FUNCTION: easing(o, &t->easing[i]); break;
+        default: puts_(o, t->allow_discrete[i] ? "allow-discrete" : "normal"); break;
         }
     }
 }
@@ -1230,6 +1272,8 @@ static bool svg_property(const flow_computed_t *c, Out *o, int32_t prop)
     case GARB_STROKE_LINEJOIN: initial = "miter"; break;
     case GARB_STROKE_MITERLIMIT: initial = "4"; break;
     case GARB_COLOR_INTERPOLATION: initial = "srgb"; break;
+    case GARB_TEXT_ANCHOR: initial = "start"; break;
+    case GARB_DOMINANT_BASELINE: case GARB_ALIGNMENT_BASELINE: initial = "auto"; break;
     case GARB_X: case GARB_Y: case GARB_CX: case GARB_CY: case GARB_R:
     case GARB_STROKE_DASHOFFSET: initial = "0px"; break;
     case GARB_RX: case GARB_RY: initial = "auto"; break;
@@ -1287,6 +1331,7 @@ size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, siz
         else
             puts_(&o, "none");
         break;
+    case GARB_APPEARANCE: puts_(&o, f_appearance_words[s->appearance]); break;
     case GARB_COLOR: colour(&o, s->color); break;
     case GARB_BACKGROUND_COLOR:
         if (s->has_background)
@@ -1310,6 +1355,15 @@ size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, siz
             if (i > 0)
                 puts_(&o, ", ");
             WORD(&o, kRepeat, bg->repeat[i]);
+        }
+        break;
+    case GARB_BACKGROUND_ATTACHMENT:
+        if (bg->nattachment <= 0)
+            puts_(&o, "scroll");
+        for (int32_t i = 0; i < bg->nattachment; i++) {
+            if (i > 0)
+                puts_(&o, ", ");
+            WORD(&o, kAttachment, bg->attachment[i]);
         }
         break;
     case GARB_BACKGROUND_POSITION_X:
@@ -1403,7 +1457,7 @@ size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, siz
     case GARB_BOX_SIZING: puts_(&o, s->box_sizing == FLOW_BORDER_BOX ? "border-box" : "content-box"); break;
     case GARB_FONT_FAMILY: families(&o, &s->family); break;
     case GARB_FONT_SIZE: units(c, &o, s->font_size); break;
-    case GARB_FONT_WEIGHT: integer(&o, s->font_weight); break;
+    case GARB_FONT_WEIGHT: number(&o, s->font_weight); break;
     case GARB_FONT_STYLE: puts_(&o, s->font_style == FLOW_FONT_ITALIC ? "italic" : "normal"); break;
     case GARB_LINE_HEIGHT:
         if (s->line_height.kind == FLOW_LINE_NORMAL)
@@ -1546,6 +1600,11 @@ size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, siz
     case GARB_ANIMATION_DELAY: case GARB_ANIMATION_FILL_MODE:
         animations(&o, &s->animations, prop);
         break;
+    case GARB_TRANSITION_PROPERTY: case GARB_TRANSITION_DURATION:
+    case GARB_TRANSITION_TIMING_FUNCTION: case GARB_TRANSITION_DELAY:
+    case GARB_TRANSITION_BEHAVIOR:
+        transitions(&o, &s->transitions, prop);
+        break;
     case GARB_WILL_CHANGE:
         if ((s->will_change & (FLOW_WILL_TRANSFORM | FLOW_WILL_OPACITY)) == 0)
             puts_(&o, "auto");
@@ -1586,7 +1645,46 @@ size_t flow_computed_text(const flow_computed_t *c, int32_t prop, char *out, siz
         if (!declared(c, prop, &o))
             puts_(&o, "auto");
         break;
-    case GARB_FONT_VARIANT:
+    case GARB_FONT_VARIANT_LIGATURES: {
+        static const char *const keywords[] = {"normal", "none", "common-ligatures", "no-common-ligatures"};
+        WORD(&o, keywords, s->ligatures);
+        break;
+    }
+    case GARB_FONT_VARIATION_SETTINGS:
+        if (!s->nvariations)
+            puts_(&o, "normal");
+        for (uint32_t i = 0; i < s->nvariations; i++) {
+            const garb_variation_t *f = &s->variations[i];
+            puts_(&o, i ? ", \"" : "\"");
+            for (int j = 0; j < 4; j++) {
+                if (f->tag[j] == '"' || f->tag[j] == '\\')
+                    puts_(&o, "\\");
+                put(&o, f->tag + j, 1);
+            }
+            puts_(&o, "\"");
+            puts_(&o, " ");
+            number(&o, f->value);
+        }
+        break;
+    case GARB_FONT_FEATURE_SETTINGS:
+        if (!s->nfeatures)
+            puts_(&o, "normal");
+        for (uint32_t i = 0; i < s->nfeatures; i++) {
+            const flow_font_feature_t *f = &s->features[i];
+            puts_(&o, i ? ", \"" : "\"");
+            for (int j = 0; j < 4; j++) {
+                if (f->tag[j] == '"' || f->tag[j] == '\\')
+                    puts_(&o, "\\");
+                put(&o, f->tag + j, 1);
+            }
+            puts_(&o, "\"");
+            if (f->value != 1) {
+                puts_(&o, " ");
+                integer(&o, f->value);
+            }
+        }
+        break;
+    case GARB_FONT_VARIANT_CAPS:
         if (!declared(c, prop, &o))
             puts_(&o, "normal");
         break;

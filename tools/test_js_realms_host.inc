@@ -31,6 +31,44 @@ static void realm_output_cases(void)
     os64_js_destroy(runtime);
 }
 
+/* A retired realm's console and print still write, to its own handle, for
+ * a removed frame's realm and a navigated-away one's alike (libjs
+ * runtime.c output_ready), as other browsers log either frame's
+ * console.log called by the page. */
+static void realm_output_retired_cases(void)
+{
+    for (int removed = 0; removed < 2; removed++) {
+        os64_js_config_t config = fixture_config();
+        os64_js_runtime_t *runtime = create_fixture(&config);
+        if (!runtime) return;
+        os64_js_outcome_t out;
+        os64_js_realm_t *a = os64_js_primary_realm(runtime, OS64_JS_ABI_ID, &out), *b = NULL;
+        check(os64_js_realm_create(runtime, OS64_JS_ABI_ID, &b, &out) == OS64_JS_OK, "retired output: child created");
+        if (!b) { os64_js_destroy(runtime); return; }
+        JSContext *ac = os64_js_realm_context(a, OS64_JS_ABI_ID, &out);
+        JSContext *bc = os64_js_realm_context(b, OS64_JS_ABI_ID, &out);
+        check(os64_js_realm_install_output(a, 101, OS64_JS_OUTPUT_CONSOLE | OS64_JS_OUTPUT_PRINT, &out) == OS64_JS_OK &&
+              os64_js_realm_install_output(b, 102, OS64_JS_OUTPUT_CONSOLE | OS64_JS_OUTPUT_PRINT, &out) == OS64_JS_OK,
+              "retired output: both realms have a handle");
+        check(realm_execute(b, "globalThis.childLog=console.log;globalThis.childCount=console.count;"
+              "globalThis.childPrint=print", &out) == OS64_JS_OK, "retired output: the child's methods kept");
+        realm_share(bc, ac, "childLog"); realm_share(bc, ac, "childCount"); realm_share(bc, ac, "childPrint");
+        check((removed ? os64_js_realm_retire_removed : os64_js_realm_retire)(b, OS64_JS_ABI_ID, &out) == OS64_JS_OK &&
+              os64_js_realm_is_retired(b), removed ? "retired output: the child is removed" : "retired output: the child navigates away");
+        realm_output_recording = true;
+        realm_output_lengths[0] = realm_output_lengths[1] = 0;
+        check(realm_execute(a, "childLog('gone');childCount('n');childPrint('printed')", &out) == OS64_JS_OK,
+              removed ? "retired output: a removed realm's console answers the page" :
+                        "retired output: a navigated-away realm's console answers the page");
+        realm_output_recording = false;
+        realm_output_bytes[0][realm_output_lengths[0]] = 0;
+        realm_output_bytes[1][realm_output_lengths[1]] = 0;
+        check(!strcmp(realm_output_bytes[0], "") && !strcmp(realm_output_bytes[1], "gone\nn: 1\nprinted\n"),
+              "retired output: the lines go to the retired realm's own handle");
+        os64_js_destroy(runtime);
+    }
+}
+
 typedef struct { os64_js_realm_t *selected; unsigned calls; } RealmRouter;
 static os64_js_realm_t *realm_route(void *opaque, JSContext *context, JSValue promise, bool handled)
 {
@@ -374,6 +412,7 @@ static void realm_host_cases(void)
     realm_admission_host_cases();
     realm_watcher_cases();
     realm_output_cases();
+    realm_output_retired_cases();
     realm_router_cases();
     realm_allocation_cases();
     realm_deadline_cases();

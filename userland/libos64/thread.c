@@ -1,7 +1,9 @@
 // thread.c — os64's ring-3 threading, such as it is: one call.
 //
-// os64_thread(fn, arg) (or os64_thread_named, which names it) starts a second line of execution inside this same
-// program — same address space, same heap, same open handles — and hands
+// os64_thread(fn, arg) (or os64_thread_named, which names it, or
+// os64_thread_sized, which also sizes its stack) starts a second line of
+// execution inside this same program — same address space, same heap,
+// same open handles — and hands
 // back a HANDLE. Read the handle to wait for the thread and collect its
 // return value; close it to stop caring. There is deliberately no
 // thread_wait and no thread_detach, because read and close already mean
@@ -16,12 +18,23 @@
 // Defined in start/launch.S — the address a thread function returns to.
 extern void os64_thread_trampoline(void);
 
-int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name)
+// Every libos64 verb that starts a thread ends here, so the library makes
+// the system call in one place and writes every one of its registers: an
+// unwritten one would hand the kernel whatever it held
+// (os64/syscall_numbers.h § SYSCALL_THREAD).
+int64_t os64_thread_sized(int64_t (*fn)(void *), void *arg, const char *name,
+                          uint64_t stack_bytes)
 {
     if (fn == 0)
         return -1;
-    return (int64_t)os64_syscall4(SYSCALL_THREAD, (uint64_t)fn, (uint64_t)arg,
-                                  (uint64_t)&os64_thread_trampoline, (uint64_t)name);
+    return (int64_t)os64_syscall6(SYSCALL_THREAD, (uint64_t)fn, (uint64_t)arg,
+                                  (uint64_t)&os64_thread_trampoline, (uint64_t)name,
+                                  stack_bytes, 0);
+}
+
+int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name)
+{
+    return os64_thread_sized(fn, arg, name, 0);
 }
 
 int64_t os64_thread(int64_t (*fn)(void *), void *arg)

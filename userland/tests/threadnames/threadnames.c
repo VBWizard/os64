@@ -105,12 +105,13 @@ static int64_t parked(void *arg)
 }
 
 // The thread call with the name at a raw address, so a name the library's
-// own checks never see reaches the kernel as it is.
+// own checks never see reaches the kernel as it is. The stack's size is
+// written (0, the default) so the register holds nothing stale.
 static int64_t make_raw(const void *name, uint64_t arg)
 {
-    return (int64_t)os64_syscall4(SYSCALL_THREAD, (uint64_t)(uintptr_t)&parked, arg,
+    return (int64_t)os64_syscall6(SYSCALL_THREAD, (uint64_t)(uintptr_t)&parked, arg,
                                   (uint64_t)(uintptr_t)&os64_thread_trampoline,
-                                  (uint64_t)(uintptr_t)name);
+                                  (uint64_t)(uintptr_t)name, 0, 0);
 }
 
 static int step_own_and_kernel(void)

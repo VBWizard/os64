@@ -126,9 +126,18 @@ static void dom_synchronous_settings_cases(void)
                 sync_interface=true;sync_retire=(int)mode-7;
                 realm_script(ce_realms[0],"globalThis.walk=D.document.createTreeWalker(D.root,1,B.filterObject)",
                              "synchronous settings: getter retirement filter captured");
-                realm_script(ce_realms[4],"let caught=false;try{A.walk.nextNode()}catch(e){caught=e.name==='InvalidStateError'}assert(caught)",
-                             "synchronous settings: getter cannot enter a retired role");
-                check(sync_calls[2]==1&&!sync_calls[1]&&!sync_calls[3],
+                /* The callback's realm (B) or its incumbent (A) retired is
+                 * Chrome's "no longer runnable" Error (report.c
+                 * d_synchronous_live); the native code's (C),
+                 * InvalidStateError; the tree's (D), nothing: a retired
+                 * document's walk goes on and calls the live filter. */
+                realm_script(ce_realms[4],mode<9
+                    ? "let caught=false;try{A.walk.nextNode()}catch(e){caught=e.name==='Error'&&e.message==='The provided callback is no longer runnable.'}assert(caught)"
+                    : mode==9 ? "let caught=false;try{A.walk.nextNode()}catch(e){caught=e.name==='InvalidStateError'}assert(caught)"
+                    : "assert(A.walk.nextNode()!==null)",
+                             "synchronous settings: getter retirement answers by the retired role");
+                check(mode==10 ? sync_calls[2]==1&&sync_calls[1]==1&&sync_calls[3]==1
+                               : sync_calls[2]==1&&!sync_calls[1]&&!sync_calls[3],
                       "synchronous settings: eligibility rechecked after interface getter");
             } else if(mode==11) {
                 realm_script(ce_realms[1],"Object.defineProperty(filterObject,'acceptNode',{value:17})",
@@ -170,7 +179,7 @@ static void dom_synchronous_settings_cases(void)
                 check(sync_calls[0]==1,"synchronous settings: pair exception stops iteration");
             } else if(mode==2) {
                 sync_retire_after_call=0;
-                snprintf(source,sizeof(source),"let caught=false;try{D.items[%u].forEach(B.pair,{tag:'receiver'})}catch(e){caught=e.name==='InvalidStateError'}assert(caught)",family);
+                snprintf(source,sizeof(source),"let caught=false;try{D.items[%u].forEach(B.pair,{tag:'receiver'})}catch(e){caught=e.name==='Error'&&e.message==='The provided callback is no longer runnable.'}assert(caught)",family);
                 realm_script(ce_realms[0],source,"synchronous settings: next pair refuses retired incumbent");
                 check(sync_calls[0]==1,"synchronous settings: retirement stops further callback entry");
             } else {
@@ -191,6 +200,24 @@ static void dom_synchronous_settings_cases(void)
                   "synchronous settings: callback cancellation stays terminal");
             JSValue g=JS_GetGlobalObject(ce_contexts[0]),after=JS_GetPropertyStr(ce_contexts[0],g,"after");JS_FreeValue(ce_contexts[0],g);
             check(JS_IsUndefined(after),"synchronous settings: terminal callback cannot resume caller script");JS_FreeValue(ce_contexts[0],after);
+            ce_close(&f);
+        }
+        {
+            /* Handed over by code whose window has gone: taken, and refused
+             * where it would be called, as Chrome 159 does for a TreeWalker
+             * and the three forEach (tools/tt_captures/tt_hand_handed.html,
+             * whose rows are cases of the tt part). */
+            CeFixture f;if(!sync_open(&f,policy,6)){ce_close(&f);continue;}
+            JSValue g=JS_GetGlobalObject(ce_contexts[0]);
+            check(JS_SetPropertyStr(ce_contexts[0],g,"retireA",JS_NewCFunctionMagic(ce_contexts[0],ce_retire,"retireA",0,JS_CFUNC_generic_magic,0))>=0,
+                  "synchronous settings: the seam that retires A");
+            JS_FreeValue(ce_contexts[0],g);
+            realm_script(ce_realms[0],
+                "function refused(f){try{f()}catch(e){return e.name==='Error'&&e.message==='The provided callback is no longer runnable.'}return false}"
+                "retireA();let walk=D.document.createTreeWalker(D.root,1,B.filter);assert(walk.filter===B.filter);"
+                "assert(refused(()=>walk.nextNode()));for(const o of D.items)assert(refused(()=>o.forEach(B.pair)))",
+                "synchronous settings: a retired window's code hands a callback over, and its call is refused");
+            check(!sync_calls[0]&&!sync_calls[1],"synchronous settings: a callback a retired window's code handed over never runs");
             ce_close(&f);
         }
         for(unsigned enabled=0;enabled<2;enabled++) {

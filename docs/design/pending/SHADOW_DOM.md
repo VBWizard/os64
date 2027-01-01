@@ -167,7 +167,10 @@ Clone: `cloneNode` copies a shadow root only when it is `clonable` (DOM's
 root with it; `importNode` is a clone and follows `clonable`. Serialization: a host's `innerHTML` and `outerHTML` never
 include its shadow tree; a ShadowRoot's own `innerHTML` reads and writes
 its children, through the fragment parser with the host as context.
-`getHTML({serializableShadowRoots})` waits for its own row.
+`getHTML({serializableShadowRoots, shadowRoots})` writes the roots it is
+asked for as declarative templates, and `setHTMLUnsafe` and its partials
+read such templates back as roots (MEMBERS.md § The HTML family, as
+built).
 
 ## 4. Slots and the flat tree
 
@@ -526,9 +529,9 @@ booked. The record in § 1 alone carries about 57 `::part`.
 | `slotchange` at a slot removed from its shadow tree, at a slot with nothing assigned whose fallback children change, and at a slot whose assignment changed and changed back before the checkpoint | — | a DEBTS row with this slice (§ 4): each compares more than the assigned lists at the report |
 | `delegatesFocus` | 3 | DEBTS; needs the focus navigation yonder has (Tab order) to learn shadow trees |
 | Tab order by the flat tree | — | a DEBTS row with this slice (A.2's `collect_node` row): the first cut tabs in shadow-including order |
-| Declarative shadow roots (`<template shadowrootmode>`) | 1 | DEBTS' template row (line "A template has none of declarative shadow DOM's members"); a libhtml parser step |
+| Declarative shadow roots (`<template shadowrootmode>`) | 1 | built for the fragment parser (`setHTMLUnsafe` and its partials, MEMBERS.md § The HTML family) and for the document parser, with `Document.parseHTMLUnsafe` (MEMBERS.md § Declarative shadow roots in the document, as built) |
 | Manual slot assignment | 0 | DEBTS |
-| `getHTML`, `serializable` serialization | — | DEBTS |
+| `getHTML`, `serializable` serialization | — | built (MEMBERS.md § The HTML family) |
 | Form-associated custom elements | 0 | DEBTS' ElementInternals row |
 
 ## 11. Proof
@@ -689,10 +692,11 @@ Each entry is ruled one of three ways:
 | libhtml dom.c `lifetime_next` (`subtree_holds`, `d_pending_bytes`), `subtree_free` | holds and reclamation under a node | CROSSES, as a template's contents already do: a host's root is held and freed with it |
 | libhtml dom.c `next_in` in `os64_html_clone` and `height_of` | a deep clone; a subtree's height | CROSSES for clone only into a `clonable` root (DOM's "clone a node"); height counts the root |
 | libhtml dom.c `next_in_tree` in `split_records`, `d_parted` | form owner records under a moved node | STOPS, because form owners are per tree (A.1) |
-| libhtml serialize.c `children`, `os64_html_serialize`; fragment.c `copy_result` | serializing and the fragment parser's result | STOPS, because a host's `innerHTML` and `outerHTML` exclude its shadow tree (`getHTML` booked, § 10) |
+| libhtml serialize.c `children`, `os64_html_serialize` | serializing | STOPS, because a host's `innerHTML` and `outerHTML` exclude its shadow tree; `os64_html_serialize_with` CROSSES into the roots its pick names (`getHTML`) and writes each as a declarative template |
+| libhtml fragment.c `copy_result` | the fragment parser's result | CROSSES, because a declarative template in the markup made its host's root in the parse's temporary document, and the copy carries each root with its host, before its children |
 | libhtml core.c `os64_html_document_element`, dom.c `landmarks`, `child_of_kind`; libdom node.c `d_document_element`, `d_document_part`, view.c `root_element`, `body_element`, `view_member`, event.c `body_element`, document.c `title_element`, `title_text`, `title_set`; yonder.c `title_of`; libpage resolve.c `find_base` | the document's own landmarks: root, head, body, title, base | STOPS, because each is a child or descendant of the document in its own tree |
 | libdom custom.c `children_changed` (the insertion walk that tries upgrades and queues `connectedCallback`; the removal walk that queues `disconnectedCallback`), `define`'s walk of the document, `registry_member`'s `upgrade(root)`, `d_custom_upgrade_new`, `d_custom_adopted` | custom element reactions under a node | CROSSES, because the standard walks each one's shadow-including descendants (a lazily defined element whose instances already sit in other components' roots upgrades) |
-| libdom window.c `subtree_next` in `d_script_mark_tree`, `d_script_copy_marks`, `d_script_collect`, `d_script_connected` | the scripts an insertion makes connected | CROSSES, because a script that becomes connected inside a shadow tree runs |
+| libdom window.c `subtree_next` in `d_script_mark_tree`, `d_script_copy_marks`, `d_connect_collect`, `d_script_connected` | the scripts (and iframes) an insertion makes connected | CROSSES, because a script that becomes connected inside a shadow tree runs, and an iframe there hears its birth load |
 | libdom event.c `os64_dom_handler_attributes` | which event-handler attributes the page has | CROSSES: a handler on an element in a shadow tree is a listener the page has |
 | libdom node.c `getElementById` (`method`), collection.c `query_next`, `query_step`, `refresh`, `d_select`; classic.c `next_node`, `d_form_control`, `named_property`, `d_classic_collection`; content.c `text_next`, `d_content_get`, `d_replace_content`; controls.c `d_child_text`, `d_label_control`; mixin.c `change`, `adjacent`, `normalize`, `reflect`; tables.c; options.c `text_step`, `option_text`; walker.c `walker_children`, `walker_siblings`, `iterator_traverse`; validity.c `d_form_validate` | `querySelector*`, `getElementsBy*` and live collections, `getElementById`, the document's collections and named access, `form.elements`, `textContent`, labels, `normalize`, table parts, option text, traversal, form validation | STOPS, because each is scoped to the receiver's own descendants or the document's own tree; a ShadowRoot is a receiver of its own for the queries (§ 7) |
 | libpage core.c `collect_node`, `collect_model`, `collect_forms` | the page model: controls, links, frames, Tab order | CROSSES for gathering, in shadow-including order: a frame in a connected tree loads, and a control or link inside a component is one a person types into or follows. But what a person can REACH follows the flat tree: a node with no place in it (a light child assigned to no slot, or a slot's fallback while the slot has nodes) renders nowhere, so the model is to count it hidden, as it counts a node under `display: none`: D3's, with `os64_html_flat_parent` answering NULL for both. Tab order by the flat tree (a component's own controls around the content it wraps, not before it) is its own DEBTS row with this slice, apart from `delegatesFocus`'s |
@@ -743,7 +747,7 @@ leaves it.
 | yonder pointer_input.inc `pointer_default` | is the hit node in the page's document, before its default action | CROSSES. Unmoved, every press inside a component loses its default action |
 | yonder pointer_input.inc `pointer_turn`, `pointer_route`; yonder.c `element_hit`, `element_at` and their callers `link_at`, `view_event`, `view_context`, `hover` | the node under the pointer | FLAT: hit testing answers the innermost flat-tree node, and dispatch retargets (§ 8) |
 | yonder.c `element_of`, `parts_what` | the element holding a text node, for an event and for the record | FLAT: text that is a child of a shadow root (what `relative-time` writes) climbs to no element today |
-| yonder scripts.c `run_item` | is the script's element connected | CROSSES: the other half of `d_script_*` (A.2) |
+| yonder scripts.c `run_item` | does the script's element still belong to the document that prepared it | NEITHER: a node's document, which a shadow tree's nodes share with their host's |
 | yonder svg.c `yonder_svg_contains` | does an inline `svg`'s chain end at the document; what the icon inherits through | CROSSES for reaching the document (D2a: the chain steps from a shadow root to its host, so an icon inside a component is no longer refused). FLAT for what it inherits (D3): a slotted `svg` takes `color` from the wrapper around its slot, which the chain reaches only by the flat tree |
 | yonder svg.c `resource_transform` | `transform: inherit` | FLAT: inheritance |
 | libdom attr.c `detach`, `attr_document`, `attr_member`; implementation.c `d_window_document`, `d_made_in`, `document_take`; mixin.c `text_member`, `d_base_uri`; options.c `options_length_set`, `d_options_set_index` (each through `d_node_document`) | an Attr's or a node's document | CROSSES, riding `d_node_document` (A.1) |

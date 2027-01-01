@@ -275,13 +275,24 @@ static JSValue idle_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
     int init = d_dictionary(ctx, argc, argv, 1);
     if (init < 0) goto fail;
     if (init > 0) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], "timeout");
+        JSValue value = d_dictionary_get(ctx, argv[1], "timeout");
         int converted = JS_IsException(value) ? -1 : JS_IsUndefined(value) ? 0 : JS_ToUint32(ctx, &timeout, value);
         JS_FreeValue(ctx, value);
         if (converted < 0) goto fail;
     }
-    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) goto fail;
+    d_owner_t owner = d_owner_live(dom, ctx);
+    if (owner.is != D_OWNER_LIVE) {
+        d_scheduled_clear(dom, &callback);
+        return d_owner_refusal(ctx, owner, D_INERT_WINDOW_REQUESTIDLECALLBACK);
+    }
     if (dom->idle_handle == UINT32_MAX) { d_error(ctx, "QuotaExceededError", "Too many idle callbacks"); goto fail; }
+    /* A callback that can never run (d_capture_retired) takes a handle and
+     * waits for no period, a quiet act. */
+    if (d_capture_retired(callback.entry, &callback.captured)) {
+        d_quiet_act(dom);
+        d_scheduled_clear(dom, &callback);
+        return JS_NewUint32(ctx, ++dom->idle_handle);
+    }
     os64_dom_t *report_owner;
     uint32_t script = d_callback_record(dom, ctx, argv[0], &report_owner);
     if (script == D_SCRIPT_FAILED || !entry_room(dom, ctx)) goto fail;
@@ -290,13 +301,22 @@ static JSValue idle_member(JSContext *ctx, JSValueConst self, int argc, JSValueC
         JSValue held[2] = {dom->anchor->value, JS_NewUint32(ctx, handle)};
         JSValue call = JS_NewCFunctionData(ctx, idle_timeout, 0, 0, 2, held);
         if (JS_IsException(call)) goto fail;
-        timer = d_timer_add(dom, ctx, call, timeout);
-        if (timer == 0) goto fail;
+        if ((owner = d_timer_add(dom, ctx, call, timeout, &timer)).is != D_OWNER_LIVE) {
+            d_scheduled_clear(dom, &callback);
+            return d_owner_refusal(ctx, owner, D_INERT_WINDOW_REQUESTIDLECALLBACK);
+        }
     }
-    /* The timeout's host clock can retire captured settings after conversion. */
-    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) {
+    /* The timeout's host clock can retire captured settings after
+     * conversion; a callback retired so keeps its handle and nothing more. */
+    owner = d_owner_live(dom, ctx);
+    bool retired = owner.is == D_OWNER_LIVE && d_capture_retired(callback.entry, &callback.captured);
+    if (owner.is != D_OWNER_LIVE || retired) {
         if (timer) d_timer_cancel(dom, timer);
-        goto fail;
+        d_scheduled_clear(dom, &callback);
+        if (!retired) return d_owner_refusal(ctx, owner, D_INERT_WINDOW_REQUESTIDLECALLBACK);
+        d_quiet_act(dom);
+        dom->idle_handle = handle;
+        return JS_NewUint32(ctx, handle);
     }
     dom->idle_handle = handle;
     dom->idle[dom->idle_count++] =
@@ -416,9 +436,9 @@ int d_idle_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     static const JSClassDef deadline_class = {.class_name = "IdleDeadline", .finalizer = deadline_finalizer};
     JSValue prototype;
     if (d_interface_class(dom, ctx, global, os64_js_class_id(&deadline_slot), &deadline_class, &prototype) < 0 ||
-        d_method_named(dom, ctx, prototype, "timeRemaining", idle_member, 0, I_TIME_REMAINING) < 0 ||
+        d_method(dom, ctx, prototype, "timeRemaining", idle_member, 0, I_TIME_REMAINING) < 0 ||
         d_accessor(dom, ctx, prototype, "didTimeout", idle_member, I_DID_TIMEOUT, false) < 0 ||
-        d_method_named(dom, ctx, global, "requestIdleCallback", idle_member, 1, I_REQUEST) < 0)
+        d_method(dom, ctx, global, "requestIdleCallback", idle_member, 1, I_REQUEST) < 0)
         return -1;
-    return d_method_named(dom, ctx, global, "cancelIdleCallback", idle_member, 1, I_CANCEL);
+    return d_method(dom, ctx, global, "cancelIdleCallback", idle_member, 1, I_CANCEL);
 }

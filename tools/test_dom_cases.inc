@@ -55,6 +55,20 @@ static void dom_surface_cases(void)
         "console.log('dom',42);alert('notice');assert(confirm('question')===false&&prompt('question')===null);",
         "surface.js");
     check(output_len == 7 && !memcmp(output, "dom 42\n", 7), "console bytes captured");
+    /* A platform object is printed as other browsers print it: by its tag,
+     * its own getters and conversions not run (CHROME_LIKE.md CL.37). */
+    output_len = 0;
+    dom_script(&f, DOM_ASSERT
+        "let ran='';const b=document.body,list=document.childNodes,tags=document.getElementsByTagName('b');"
+        "Object.defineProperty(b,'id',{get(){ran+='id'}});b.toString=function(){ran+='toString';return 'B'};"
+        "Object.defineProperty(list,'length',{get(){ran+='length';return 0}});"
+        "tags[Symbol.iterator]=function(){ran+='iterator';return [][Symbol.iterator]()};"
+        "console.log(b,list,tags,'%s',tags);assert(ran==='','ran '+ran);",
+        "kinds.js");
+    static const char kinds[] =
+        "[object HTMLBodyElement] [object NodeList] [object HTMLCollection] %s [object HTMLCollection]\n";
+    check(output_len == sizeof(kinds) - 1 && !memcmp(output, kinds, sizeof(kinds) - 1),
+          "console: an element, a NodeList and a collection by their tags, nothing of theirs run");
     check(alerts == 1 && alert_length == 6 && !strcmp(alert_text, "notice"), "alert is nonmodal captured host message");
     os64_html_node_t *box = native_id(f.document->document, "renamed");
     check(box && os64_html_attr(box,"class") && !strcmp(os64_html_attr(box,"class")->value,"new"),
@@ -201,10 +215,18 @@ static bool cookie_disabled(void *opaque)
 }
 static void dom_cookie_cases(void)
 {
+    /* A page with no address has an opaque origin, which is refused
+     * cookies both ways; a document with no window is cookie-averse first. */
     DomFixture f=fixture_new(NULL);if(!fixture_ready(&f))return;
+    dom_script(&f,DOM_ASSERT "throws('SecurityError',()=>document.cookie);throws('SecurityError',()=>{document.cookie='x=1'});"
+        "assert(document.implementation.createHTMLDocument('').cookie==='','no window');",
+        "cookie-opaque.js");
+    fixture_free(&f);
+    os64_dom_options_t at=os64_dom_default_options();at.url="https://example.test/page";
+    f=fixture_new(&at);if(!fixture_ready(&f))return;
     dom_script(&f,DOM_ASSERT "assert(document.cookie===''&&'cookie' in document);document.cookie='x=1';"
-        "assert(document.cookie==='','a cookie-averse document');"
-        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document),'cookie').get.call(document.body))",
+        "assert(document.cookie==='','no provider');"
+        "throws('TypeError',()=>Object.getOwnPropertyDescriptor(Document.prototype,'cookie').get.call(document.body))",
         "cookie-averse.js");
     dom_script(&f,DOM_ASSERT "assert(navigator.cookieEnabled===false,'no provider, no cookies');",
         "cookie-averse-navigator.js");
@@ -280,7 +302,7 @@ static void dom_classic_method_cases(void)
         "const a=document.createElement('a');assert(a.href==='');a.href='page.html';assert(/page\\.html$/.test(a.href)&&a.getAttribute('href')==='page.html','a.href');"
         "const fr=document.createElement('iframe');assert(fr.src==='');fr.src='/frame.html';"
         "assert(fr.getAttribute('src')==='/frame.html'&&/\\/frame\\.html$/.test(fr.src)&&!fr.hasOwnProperty('src'),'iframe.src');"
-        "assert(!('href' in fr)&&!('src' in document.createElement('frame')),'iframe.src alone');"
+        "assert(!('href' in fr)&&!('src' in document.createElement('span')),'iframe.src alone');"
         "assert(!('src' in one)&&!('href' in one)&&!('href' in s),'reflections only where they belong');"
         /* classList */
         "const c=one.classList;assert(c===one.classList&&c.length===2&&c[0]==='a'&&c.item(1)==='b'&&c.item(5)===null,'classList reads');"
@@ -302,9 +324,9 @@ static void dom_classic_method_cases(void)
         "assert(ln.relList.supports('modulepreload')&&ln.relList.supports('StyleSheet')&&!ln.relList.supports('icon')&&!ln.relList.supports(''),'supports');"
         "throws('TypeError',()=>ln.relList.supports());"
         "assert(!('relList' in one)&&!('rel' in one),'relList on the links alone');"
-        /* a hyperlink's relList: noopener is the one of its types yonder keeps */
+        /* a hyperlink's relList: its three types, and none of a link's */
         "a.rel='noopener NoReferrer';assert(a.relList.length===2&&a.relList.contains('NoReferrer')&&a.relList===a.relList,'an anchor\\'s relList');"
-        "assert(a.relList.supports('NOOPENER')&&!a.relList.supports('noreferrer')&&!a.relList.supports('opener')&&!a.relList.supports('stylesheet'),'a hyperlink\\'s tokens');"
+        "assert(a.relList.supports('NOOPENER')&&a.relList.supports('noreferrer')&&a.relList.supports('opener')&&!a.relList.supports('stylesheet'),'a hyperlink\\'s tokens');"
         "const ar=document.createElement('area');ar.relList.add('noopener');assert(ar.rel==='noopener'&&ar.relList.supports('noopener'),'an area\\'s');"
         "assert(!ln.relList.supports('noopener'),'a link\\'s are its own');"
         /* the anchor's other members: reflections, and its text */
@@ -442,7 +464,9 @@ static void dom_refusal_cases(void)
 
 static void dom_exception_ownership_cases(void)
 {
-    DomFixture f=fixture_new(NULL);if(!fixture_ready(&f))return;
+    /* An address, so the page's origin has storage. */
+    os64_dom_options_t at=os64_dom_default_options();at.url="https://example.test/page";
+    DomFixture f=fixture_new(&at);if(!fixture_ready(&f))return;
     dom_script(&f,DOM_ASSERT
         "let intercepted=0;const names=['name','message'];const saved=names.map(n=>Object.getOwnPropertyDescriptor(Error.prototype,n));"
         "try {for(const n of names)Object.defineProperty(Error.prototype,n,{configurable:true,set(){intercepted++;throw TypeError('intercepted')}});"
@@ -532,7 +556,7 @@ static void dom_review_property_cases(void)
         "assert(Object.getPrototypeOf(Object.getPrototypeOf(text))===Object.getPrototypeOf(Object.getPrototypeOf(comment)));"
         "assert(Object.getPrototypeOf(input.cloneNode())===Object.getPrototypeOf(input));"
         "const fragment=document.createDocumentFragment();assert('children' in fragment&&'getElementById' in fragment&&!('head' in fragment));"
-        "const getter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(document),'head').get;"
+        "const getter=Object.getOwnPropertyDescriptor(Document.prototype,'head').get;"
         "throws('TypeError',()=>getter.call(body));throws('TypeError',()=>body.getAttribute.call(text,'id'));"
         "body.value='expando';assert(body.value==='expando'&&document.body===body);",
         "review-property-prototypes.js");
@@ -589,7 +613,7 @@ static void dom_budget_cases(void)
     }
     /* Allow interface installation in both engine builds, then exhaust the
      * runtime with retained nodes rather than failing during setup. */
-    DomFixture f=fixture_base(0,0,2*1024*1024);os64_js_outcome_t outcome;
+    DomFixture f=fixture_base(0,0,3*1024*1024);os64_js_outcome_t outcome;
     f.binding=os64_dom_create(f.runtime,f.document,f.state,NULL,&outcome);
     if(!fixture_ready(&f))return;
     const char *source="try { let list=[];for(let i=0;i<100000;i++)list.push(document.createElement('div')); } catch(e) {}";

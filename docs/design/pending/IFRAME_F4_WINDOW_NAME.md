@@ -12,11 +12,12 @@ existing behavior; frame-container synchronization belongs to F.6.
 
 ## Representation and authority
 
-A context reserves 256 name bytes plus an explicit length in its charged
-record at admission. The existing private limit remains 255 encoded bytes;
-oversized script assignments throw `QuotaExceededError` without truncation.
-This bounded implementation policy is not a claim that HTML imposes that limit.
-UTF-8 encoding preserves unmatched UTF-16 surrogates; explicit lengths preserve
+A context holds its name in heap storage of its own with an explicit length,
+charged to the cluster with the record at the name's length (F3.8, #962,
+replaced the 256 bytes reserved at admission and the 255-byte limit). libdom
+sets no length cap of its own: an assignment the cluster's budget or the heap
+cannot take throws `QuotaExceededError` without truncation and keeps the old
+name. UTF-8 encoding preserves unmatched UTF-16 surrogates; explicit lengths preserve
 embedded NULs. Native child lookup and cross-origin atom lookup compare the
 complete string. DOM element matching refuses embedded-NUL names rather than
 matching a truncated prefix. Empty names do not supply named properties.
@@ -33,37 +34,43 @@ private member layer's `SecurityError` policy. Ordinary raw-global property
 access uses the engine's embedding receiver (the proxy), just as a retained
 WindowProxy selects the current target on each access.
 
-Native commit performs no allocation, script entry or provider callback. It
-changes bytes and length without changing publication generation. Recursive
-renames during conversion are allowed; a successful outer assignment writes
-last. Conversion exceptions, oversized values and stale/retired targets cannot
-partially write storage. Engine allocation failure follows the runtime's
+Native commit performs no script entry or provider callback. It copies the new
+name to storage of its own and frees the old one only once the new one is had,
+changing bytes, length and the charge without changing publication generation.
+Recursive renames during conversion are allowed; a successful outer assignment
+writes last. Conversion exceptions, values the budget or the heap refuses and
+stale/retired targets cannot partially write storage. Engine allocation failure follows the runtime's
 failure policy; preserving old bytes does not claim runtime recovery.
 
 ## Publication
 
-Same-origin replacement preserves the name. Origin-changing replacement of a
-root clears it; private roots have no opener. Nested contexts preserve names
-across origin changes. This follows HTML's
+Replacement preserves the name, a root's as a nested context's, whatever the
+new document's origin or site. That is Chrome 159's behaviour (the frames-f3
+kit's chrome_f38.txt, rows t_xback and t_xsite_back), which yonder follows
+(F3.8, #962) in place of HTML's
 [cross-document navigation finalization](https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalise-a-cross-document-navigation)
-condition for non-auxiliary top-level contexts. The comparison uses canonical
-origin identity, not URLs. Validation/refusal precedes the reset. F.7 owns
-session-history integration and restoration.
+condition, which clears a non-auxiliary top-level context's name on an
+origin-changing commit (DIVERGENCES.md § Windows a page opens).
+Private roots have no opener. A navigation that commits into another browsing
+context group by the opener policy clears the name, and the group is the
+host's to know (dom/windows.h § THE WINDOW'S NAME). F.7 owns session-history
+integration and restoration.
 
-The borrowed native name pointer remains context-owned until grouped teardown,
-but its contents can change at rename or publication. Callers use the length
-query, not C-string assumptions. Reserved bytes remain charged on discard;
-this task grants no slot reuse or reclamation permission.
+The borrowed native name pointer is valid until the next rename, which frees
+it, or teardown. Callers use the length query, not C-string assumptions. The
+record and its name stay charged on discard; this task grants no slot reuse or
+reclamation permission.
 
 ## Evidence boundary
 
 `tools/test_dom_window_name.inc` checks native bytes and generation separately
 from JavaScript reads and parent lookup. It exercises borrowed/forged receivers,
 security-before-conversion, recursive and throwing conversion, symbols, NUL,
-Unicode/surrogates, byte limits, duplicates, caller/target retirement, live
-unassociated Windows, nested replacement and root resets. Engine allocation
-cuts cover conversion with old-byte and teardown checks under both policies.
-Existing context admission tests check the full reserved record charge.
+Unicode/surrogates, the cluster's budget, duplicates, caller/target
+retirement, live unassociated Windows, and nested and root replacement.
+Engine allocation cuts cover conversion with old-byte and teardown checks
+under both policies. Context admission tests check the record's charge, its
+name's included.
 
 Validation results are recorded with the implementation PR. No guest, WPT or
 P5 result is claimed; public iframe publication remains gated by F4 acceptance.

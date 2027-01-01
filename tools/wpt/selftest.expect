@@ -1,5 +1,11 @@
 # The runner's own expectations (tools/test_yonder_wpt_host.sh --selftest).
 [required]
+# A runner that gives the window no display frames fails these.
+frames.html	an animation's ready and finished promises resolve
+frames.html	requestAnimationFrame's callbacks run, frame after frame
+# A runner whose clock stands still through a task fails these.
+now.html	performance.now() advances across a spin on it
+now.html	performance.now() is positive in the page's first task
 pass-fail.html	a test that passes
 [excluded]
 # A page excluded by name is not run, and says why; a blank line ends

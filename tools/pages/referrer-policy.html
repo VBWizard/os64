@@ -1,0 +1,128 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>What a server hears</title>
+<style>
+body{margin:0;background:#e9edf0;color:#25303a;font:17px sans-serif}
+main{max-width:980px;margin:24px auto;padding:0 24px}
+h1{font-size:32px;margin:6px 0 10px}h2{font-size:21px;margin:26px 0 6px}
+.eyebrow{color:#5c6f80;font-size:13px;letter-spacing:3px}
+button{font:17px sans-serif;padding:6px 14px}
+table{border-collapse:collapse;margin:12px 0;font-size:15px}
+td,th{border:1px solid #b8c4cd;padding:5px 9px;text-align:left;vertical-align:top}
+.good{background:#cfe8cf}.bad{background:#f0c8c4}
+.others{color:#5c6f80;font-size:13px}
+form{display:inline}
+iframe{width:1px;height:1px;border:0}
+</style>
+<main>
+<p class="eyebrow">YONDER / PRIVACY / REFERRER POLICY</p>
+<h1>What a server hears about the page you came from</h1>
+<p>When you follow a link, send a form or see a picture, the browser tells
+the server which page asked. A page can say how much is told. That is its
+<em>referrer policy</em>. A form also carries a line called
+<code>Origin</code>, which names the page's server or says
+<code>null</code>.</p>
+<p>Serve <code>tools/pages</code> with <code>tools/pages_serve.py</code> on a
+port and again on the port after it, open this page from the first, and have
+scripts on.</p>
+
+<h2>What to do</h2>
+<ol>
+<li><button id="go">Ask the servers</button> <span id="said">not pressed</span><br>
+In a few seconds the table fills. Every box should be green. A box says what
+the server heard; the small line under it says what other browsers send.</li>
+<li>Now by hand: <a id="link">follow this link to the other server</a>. The
+grey page that opens is right when it reads, to the letter:<br>
+<i>Asked by GET. The body held: nothing<br>
+It came from <span class="here"></span>/. Its Origin: not sent.</i><br>
+It is wrong if a file's name follows that slash. Then press Back.</li>
+<li><form id="form" method="post"><button>Send this form to the other server</button></form>
+The grey page is right when it reads:<br>
+<i>Asked by POST. The body held: nothing<br>
+It came from <span class="here"></span>/. Its Origin: <span class="here"></span>.</i><br>
+Then press Back.</li>
+</ol>
+<table id="table"><tr><th>The page's policy<th>To<th>A link<th>A form<th>A picture</tr></table>
+</main>
+<script>
+var here = location.origin, there = location.protocol + '//' + location.hostname + ':' + (Number(location.port || 80) + 1);
+var press = there + '/referrer-policy.html?echo=1';
+document.getElementById('link').href = press;
+document.getElementById('form').action = press;
+document.querySelectorAll('.here').forEach(function (s) { s.textContent = here; });
+
+// What each policy tells: another server, then the page's own. 'whole' is
+// the page's address, 'name' its server's name, 'nothing' no line.
+var policies = [
+    {say: 'none said', word: '', there: 'name', here: 'whole'},
+    {say: 'no-referrer', word: 'no-referrer', there: 'nothing', here: 'nothing'},
+    {say: 'same-origin', word: 'same-origin', there: 'nothing', here: 'whole'},
+    {say: 'origin', word: 'origin', there: 'name', here: 'name'},
+    {say: 'unsafe-url', word: 'unsafe-url', there: 'whole', here: 'whole'}
+];
+var words = {whole: "the page's whole address", name: "the server's name alone", nothing: 'nothing'};
+var kinds = ['link', 'form', 'picture'];
+var table = document.getElementById('table'), said = document.getElementById('said');
+
+function cell(row, text) {
+    var c = row.insertCell();
+    c.textContent = text;
+    return c;
+}
+function kept(server, name) {
+    return fetch(server + '/?kept=' + name + '&forget=1', {cache: 'no-store'}).then(function (r) { return r.json(); });
+}
+// What was heard, in the words above, or as it came when it is none of them.
+function heard_word(referer, page) {
+    return referer === null ? 'nothing' : referer === page ? 'whole' : referer === here + '/' ? 'name' : null;
+}
+function judge(c, one, page, want, form) {
+    var word = heard_word(one.referer, page);
+    var origin = !form ? null : want === 'nothing' ? 'null' : here;
+    var good = word === want && one.origin === origin;
+    c.className = good ? 'good' : 'bad';
+    c.textContent = 'heard ' + (word ? words[word] : one.referer) + (form ? ', Origin: ' + one.origin
+        : one.origin !== null ? ', Origin: ' + one.origin : '');
+    var others = document.createElement('div');
+    others.className = 'others';
+    others.textContent = 'others: ' + words[want] + (form ? ', Origin: ' + origin : '');
+    c.appendChild(others);
+    return good;
+}
+document.getElementById('go').onclick = function () {
+    var run = String(Date.now()), left = 0, bad = 0, all = 0;
+    while (table.rows.length > 1) table.deleteRow(1);
+    document.querySelectorAll('iframe').forEach(function (f) { f.remove(); });
+    said.textContent = 'asking';
+    function done(good) {
+        if (!good) bad++;
+        if (--left === 0) said.textContent = bad ? bad + ' of ' + all + ' boxes are not what other browsers send' : 'all ' + all + ' boxes are green';
+    }
+    policies.forEach(function (p, n) {
+        var from = here + '/referrer-policy-from.html?run=' + run + n + (p.word ? '&referrer=' + p.word : '');
+        ['there', 'here'].forEach(function (side) {
+            var row = table.insertRow();
+            cell(row, side === 'there' ? p.say : '');
+            cell(row, side === 'there' ? 'the other server' : 'this server');
+            kinds.forEach(function (kind) {
+                var c = cell(row, 'waiting'), tries = 0;
+                left++, all++;
+                (function look() {
+                    kept(side === 'there' ? there : here, run + n + '-' + side + '-' + kind).then(function (got) {
+                        if (got.length) done(judge(c, got[0], from, p[side], kind === 'form'));
+                        else if (++tries < 40) setTimeout(look, 250);
+                        else { c.className = 'bad'; c.textContent = 'nothing reached the server'; done(false); }
+                    }, function () {
+                        c.className = 'bad';
+                        c.textContent = 'no answer: is a server on port ' + (side === 'there' ? there : here).split(':')[2] + '?';
+                        done(false);
+                    });
+                })();
+            });
+        });
+        var f = document.createElement('iframe');
+        f.src = from;
+        document.body.appendChild(f);
+    });
+};
+</script>

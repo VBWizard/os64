@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<!-- What a frame's Notification answers in its parent's hand once the frame
+     has gone, or as the arguments' own code removes it: posted to the server
+     that served this page (README.md). The page is in EUC-KR, so an icon's
+     query shows which encoding writes it. -->
+<meta charset="euc-kr"><title>Notification's answers, a frame gone</title>
+<pre id="out"></pre>
+<script>
+var rows = [];
+function frame() { var f = document.createElement('iframe'); document.body.appendChild(f); return f; }
+function said(v) { return typeof v === 'object' && v !== null ? Object.prototype.toString.call(v) : typeof v + ' ' + String(v); }
+function ask(q, f) {
+    var a;
+    try { a = said(f()); } catch (e) { a = 'throws ' + (e && e.name) + ': ' + (e && e.message); }
+    rows.push(q + '|' + a);
+}
+addEventListener('load', function () {
+    var f = frame(), N = f.contentWindow.Notification, kept = new N('kept');
+    f.remove();
+    ask('gone, new', function () { return new N('t'); });
+    ask('gone, new with no title', function () { return new N(); });
+    ask('gone, new, a title that does not convert', function () { return new N({toString: function () { throw new RangeError('title'); }}); });
+    ask('gone, new, an option that does not convert', function () { return new N('t', {get tag() { throw new RangeError('tag'); }}); });
+    ask('gone, new with an action', function () { return new N('t', {actions: [{action: 'a', title: 'b'}]}); });
+    ask('gone, new, silent and vibrating', function () { return new N('t', {silent: true, vibrate: [1]}); });
+    ask('gone, new, renotify with no tag', function () { return new N('t', {renotify: true}); });
+    ask('gone, new, data that cannot be cloned', function () { return new N('t', {data: function () {}}); });
+    ask('gone, permission', function () { return N.permission; });
+    ask('gone, maxActions', function () { return N.maxActions; });
+    ask('gone, requestPermission()', function () { return N.requestPermission(); });
+    ask('gone, requestPermission(5)', function () { return N.requestPermission(5); });
+    ask('gone, one made before, its title', function () { return kept.title; });
+    function going(q, make) {
+        var g = frame(), M = g.contentWindow.Notification;
+        ask(q, function () { return make(M, function () { g.remove(); }); });
+    }
+    going('going at the title', function (M, go) { return new M({toString: function () { go(); return 't'; }}); });
+    going('going at the first option', function (M, go) { return new M('t', {get badge() { go(); return '/b'; }}); });
+    going('going at the last option', function (M, go) { return new M('t', {get vibrate() { go(); return [1]; }}); });
+    going('going at an option, with an action', function (M, go) { return new M('t', {actions: [{action: 'a', title: 'b'}], get tag() { go(); return ''; }}); });
+    going('going as the data is cloned', function (M, go) { return new M('t', {data: {get a() { go(); return 1; }}}); });
+    ask('an icon whose query is not ASCII', function () { return new Notification('t', {icon: '/i?\uac00'}).icon.replace(location.origin, 'ORIGIN'); });
+    var text = rows.join('\n') + '\n';
+    document.getElementById('out').textContent = text;
+    fetch('rows', {method: 'POST', body: text});
+});
+</script>

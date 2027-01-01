@@ -110,6 +110,7 @@ typedef struct {
     const char *frame;              // FRAMING: the response URL; NULL is https://a.test/
     const char *chain[CHAIN_MAX];   // FRAMING, MIXED, ADDRESS (for ADDRESS, the addresses too)
     const char *url;                // MIXED, ADDRESS
+    bool prohibited;                // MIXED: a document the chain cannot say prohibits
     size_t depth, frames;           // BOUNDS
     way_frame_verdict_t want;
     // ADDRESS: an origin of the chain other than its address's, by index
@@ -339,6 +340,11 @@ static const row_t kRows[] = {
     {"M11 no address under https", MIXED, .chain = {A}, .url = "not a url", .want = WAY_FRAME_MIXED},
     {"M11 an address os64 refuses, under https", MIXED, .chain = {A}, .url = "http://[::1]/", .want = WAY_FRAME_MIXED},
     {"M11 no address under http", MIXED, .chain = {"http://a.test/"}, .url = "not a url", .want = OK},
+    {"M13 http under an opaque top made for https", MIXED, .chain = {"opq"}, .url = "http://b.test/", .prohibited = true, .want = WAY_FRAME_MIXED},
+    {"M13 https under an opaque top made for https", MIXED, .chain = {"opq"}, .url = "https://b.test/", .prohibited = true, .want = OK},
+    {"M13 loopback http under it", MIXED, .chain = {"opq"}, .url = "http://127.0.0.1:8000/", .prohibited = true, .want = OK},
+    {"M13 http under an opaque top, not said", MIXED, .chain = {"opq"}, .url = "http://b.test/", .want = OK},
+    {"M13 said with no chain: a top-level navigation", MIXED, .chain = {NULL}, .url = "http://b.test/", .prohibited = true, .want = OK},
 
     // B: the bounds. IFRAME.md § The Page tree, Load.
     {"B1 depth 1", BOUNDS, .depth = 1, .frames = 0, .want = OK},
@@ -383,7 +389,18 @@ static const row_t kRows[] = {
     {"N2 the scheme in any case", ADDRESS, .chain = {A}, .url = "ABOUT:blank", .want = WAY_FRAME_BLANK},
     {"N2 a longer path is not blank", ADDRESS, .chain = {A}, .url = "about:blanket", .want = WAY_FRAME_UNSUPPORTED},
     {"N2 the path's case counts", ADDRESS, .chain = {A}, .url = "about:BLANK", .want = WAY_FRAME_UNSUPPORTED},
-    {"N2 about:srcdoc by address", ADDRESS, .chain = {A}, .url = "about:srcdoc", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 about:srcdoc by address", ADDRESS, .chain = {A}, .url = "about:srcdoc", .want = WAY_FRAME_SRCDOC},
+    {"N2 about:srcdoc with a query", ADDRESS, .chain = {A}, .url = "about:srcdoc?q", .want = WAY_FRAME_SRCDOC},
+    {"N2 about:srcdoc with a fragment", ADDRESS, .chain = {A}, .url = "about:srcdoc#z", .want = WAY_FRAME_SRCDOC},
+    {"N2 about:srcdoc, the scheme in any case", ADDRESS, .chain = {A}, .url = "About:srcdoc",
+     .want = WAY_FRAME_SRCDOC},
+    {"N2 a longer path is not srcdoc", ADDRESS, .chain = {A}, .url = "about:srcdocx", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 a shorter path is not srcdoc", ADDRESS, .chain = {A}, .url = "about:srcdo", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 the srcdoc path's case counts", ADDRESS, .chain = {A}, .url = "about:SRCDOC", .want = WAY_FRAME_UNSUPPORTED},
+    {"N2 about:srcdoc in a srcdoc document does not recurse", ADDRESS, .chain = {"about:srcdoc", A},
+     .url = "about:srcdoc", .want = WAY_FRAME_SRCDOC, .origins = {A}},
+    {"N2 about:srcdoc in a srcdoc document, its fragment", ADDRESS, .chain = {"about:srcdoc#x", A},
+     .url = "about:srcdoc#x", .want = WAY_FRAME_SRCDOC, .origins = {A}},
     {"N2 about:blank in about:blank does not recurse", ADDRESS, .chain = {"about:blank", A}, .url = "about:blank",
      .want = WAY_FRAME_BLANK, .origins = {A}},
     {"N3 the page itself (src=\"#\")", ADDRESS, .chain = {"https://a.test/p"}, .url = "https://a.test/p#",
@@ -432,8 +449,16 @@ static const row_t kRows[] = {
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {A}},
     {"N5 a file under a web page whose origin is opaque (sandboxed)", ADDRESS, .chain = {"https://a.test/s"},
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {"data:text/html,x"}},
-    {"N5 a file under about:blank in a local page", ADDRESS, .chain = {"about:blank", "file:///a.html"},
+    {"N5 a file under a local page's about:blank", ADDRESS, .chain = {"about:blank", "file:///a.html"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL, .origins = {"file:///a.html"}},
+    {"N5 a file under a local page's srcdoc", ADDRESS, .chain = {"about:srcdoc", "file:///a.html"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL, .origins = {"file:///a.html"}},
+    {"N5 a file under a local page's data: frame", ADDRESS, .chain = {"data:text/html,x", "file:///a.html"},
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED},
+    {"N5 a file under a local page's sandboxed frame of a file", ADDRESS, .chain = {"file:///b.html", "file:///a.html"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {"opq"}},
+    {"N5 a file under a file two down a sandboxed one", ADDRESS, .chain = {"file:///c.html", "file:///b.html"},
+     .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {NULL, "opq"}},
     {"N5 a file under a local address holding a web origin", ADDRESS, .chain = {"file:///a.html"},
      .url = "file:///x", .want = WAY_FRAME_LOCAL_REFUSED, .origins = {A}},
     {"N5 a file in a local page", ADDRESS, .chain = {"file:///tests/pages/a.html"}, .url = "file:///tests/pages/b.html",
@@ -447,8 +472,24 @@ static const row_t kRows[] = {
     {"N6 https", ADDRESS, .chain = {A}, .url = "https://b.test/f", .want = OK},
     {"N6 http (mixed is judged at the hop)", ADDRESS, .chain = {A}, .url = "http://b.test/f", .want = OK},
     {"N6 http from a local page", ADDRESS, .chain = {"file:///a.html"}, .url = "http://b.test/", .want = OK},
-    {"N7 data:", ADDRESS, .chain = {A}, .url = "data:text/html,<p>x", .want = WAY_FRAME_UNSUPPORTED},
-    {"N7 blob:", ADDRESS, .chain = {A}, .url = "blob:https://a.test/0f6e", .want = WAY_FRAME_UNSUPPORTED},
+    {"N7 data:", ADDRESS, .chain = {A}, .url = "data:text/html,<p>x", .want = WAY_FRAME_DATA},
+    {"N7 data: in any case", ADDRESS, .chain = {A}, .url = "DATA:text/plain,x", .want = WAY_FRAME_DATA},
+    {"N7 data: under http", ADDRESS, .chain = {"http://a.test/"}, .url = "data:,x", .want = WAY_FRAME_DATA},
+    {"N7 data: under a local page", ADDRESS, .chain = {"file:///a.html"}, .url = "data:,x", .want = WAY_FRAME_DATA},
+    {"N7 data: under an opaque (sandboxed) document", ADDRESS, .chain = {"https://a.test/s"}, .url = "data:,x",
+     .want = WAY_FRAME_DATA, .origins = {"data:text/html,x"}},
+    {"N7 data: under a data: document", ADDRESS, .chain = {"data:text/html,a", A}, .url = "data:,x",
+     .want = WAY_FRAME_DATA},
+    {"N7 data: equal to its parent's address", ADDRESS, .chain = {"data:text/html,a", A}, .url = "data:text/html,a",
+     .want = WAY_FRAME_RECURSION},
+    {"N7 blob:", ADDRESS, .chain = {A}, .url = "blob:https://a.test/0f6e", .want = WAY_FRAME_BLOB},
+    {"N7 blob: in any case", ADDRESS, .chain = {A}, .url = "Blob:https://a.test/0f6e", .want = WAY_FRAME_BLOB},
+    {"N7 blob: of another origin (the take judges it)", ADDRESS, .chain = {A}, .url = "blob:https://b.test/1",
+     .want = WAY_FRAME_BLOB},
+    {"N7 blob: under an opaque (sandboxed) document", ADDRESS, .chain = {"https://a.test/s"},
+     .url = "blob:null/0f6e", .want = WAY_FRAME_BLOB, .origins = {"data:text/html,x"}},
+    {"N7 blob: equal to its parent's address", ADDRESS, .chain = {"blob:https://a.test/0f6e", A},
+     .url = "blob:https://a.test/0f6e#x", .want = WAY_FRAME_RECURSION},
     {"N7 gopher:", ADDRESS, .chain = {A}, .url = "gopher://a.test/1", .want = WAY_FRAME_UNSUPPORTED},
     {"N7 not an address", ADDRESS, .chain = {A}, .url = "no scheme here", .want = WAY_FRAME_UNSUPPORTED},
     {"N8 no chain", ADDRESS, .chain = {NULL}, .url = "file:///x", .want = WAY_FRAME_LOCAL},
@@ -461,7 +502,7 @@ static way_frame_verdict_t judge(const row_t *row)
     if (row->kind == BOUNDS)
         return way_frame_bounds(row->depth, row->frames);
     if (row->kind == MIXED)
-        return way_frame_mixed(row->url, ancestors, n);
+        return way_frame_mixed(row->url, ancestors, n, row->prohibited);
     if (row->kind == ADDRESS) {
         for (size_t i = 0; i < n; i++)
             if (row->origins[i] != NULL)
@@ -504,7 +545,7 @@ static void names(void)
 {
     const char *seen[32];
     size_t count = 0;
-    for (int32_t v = WAY_FRAME_ALLOWED; v <= WAY_FRAME_UNSUPPORTED; v++) {
+    for (int32_t v = WAY_FRAME_ALLOWED; v <= WAY_FRAME_BLOB; v++) {
         const char *name = way_frame_verdict_name((way_frame_verdict_t)v);
         bool printable = name[0] != '\0';
         for (const char *p = name; *p != '\0'; p++)
@@ -515,6 +556,9 @@ static void names(void)
         seen[count++] = name;
     }
     expect("names: too-many", strcmp(way_frame_verdict_name(WAY_FRAME_TOO_MANY), "too-many") == 0, NULL);
+    expect("names: about-srcdoc", strcmp(way_frame_verdict_name(WAY_FRAME_SRCDOC), "about-srcdoc") == 0, NULL);
+    expect("names: data-address", strcmp(way_frame_verdict_name(WAY_FRAME_DATA), "data-address") == 0, NULL);
+    expect("names: blob-address", strcmp(way_frame_verdict_name(WAY_FRAME_BLOB), "blob-address") == 0, NULL);
     expect("names: unknown", strcmp(way_frame_verdict_name((way_frame_verdict_t)99), "unknown") == 0, NULL);
 }
 
@@ -525,7 +569,7 @@ static void out_of_memory(void)
     way_origin_t top;
     origin(A, &top);
     fail_at = allocations + 1;
-    way_frame_verdict_t got = way_frame_mixed("http://b.test/", &top, 1);
+    way_frame_verdict_t got = way_frame_mixed("http://b.test/", &top, 1, false);
     fail_at = 0;
     expect("M12 the parse out of memory refuses", got == WAY_FRAME_MIXED, way_frame_verdict_name(got));
     // Nothing allocates in the judgements that read headers.
@@ -652,7 +696,7 @@ static void fuzz(uint32_t rounds)
         for (size_t i = 0; i < ulen; i++)
             if (url[i] == '\0')
                 url[i] = 'x';
-        way_frame_verdict_t mixed = way_frame_mixed(url, ancestors, n);
+        way_frame_verdict_t mixed = way_frame_mixed(url, ancestors, n, rnd(2) != 0);
         if (mixed != WAY_FRAME_ALLOWED && mixed != WAY_FRAME_MIXED)
             expect("fuzz: the hop answers allowed or mixed", false, way_frame_verdict_name(mixed));
         free(url);
@@ -663,8 +707,8 @@ static void fuzz(uint32_t rounds)
 }
 
 // An address the caller did not give (a NULL one, or no list at all) is
-// compared with nothing, and counts against a file: a file is local only
-// under documents each positively local. The table cannot spell either.
+// compared with nothing, and says nothing of a file, which the origins
+// decide. The table cannot spell either.
 static void addresses_unsaid(void)
 {
     way_origin_t up[2];
@@ -673,8 +717,10 @@ static void addresses_unsaid(void)
     const char *const unsaid[2] = {NULL, "file:///a.html"};
     expect("N5 a file under a sandboxed document whose address is not given",
            way_frame_address("file:///x", unsaid, up, 2) == WAY_FRAME_LOCAL_REFUSED, NULL);
-    expect("N5 a file with no addresses given", way_frame_address("file:///x", NULL, up, 2) == WAY_FRAME_LOCAL_REFUSED,
-           NULL);
+    expect("N5 a file with no addresses given, under a sandboxed document",
+           way_frame_address("file:///x", NULL, up, 2) == WAY_FRAME_LOCAL_REFUSED, NULL);
+    expect("N5 a file with no addresses given, under a local page",
+           way_frame_address("file:///x", NULL, up + 1, 1) == WAY_FRAME_LOCAL, NULL);
     expect("N5 a file with no chain and no addresses", way_frame_address("file:///x", NULL, up, 0) == WAY_FRAME_LOCAL,
            NULL);
     expect("N3 an address not given recurses with nothing",

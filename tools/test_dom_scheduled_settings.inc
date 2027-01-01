@@ -208,11 +208,14 @@ static void dom_scheduled_settings_cases(void)
                 realm_script(scheduled_realms[0],"assert(B.weak.deref()===undefined);","scheduled settings: cancellation releases callback root");
                 check(!scheduled_drive(bindings[3],family,&out),"scheduled settings: cancelled work cannot fire");
             } else if (mode == 10 || mode == 11) {
+                /* A callback whose settings retire on the way in is taken
+                 * as a live one is and never queued (d_capture_retired). */
                 char source[512];
-                snprintf(source,sizeof(source),"try{%s;assert(false)}catch(e){assert(e.name==='InvalidStateError')}",
-                    mode == 10 ? "D.requestIdleCallback(B.p,{get timeout(){retireA();return 1}})" : requests[family]);
+                snprintf(source,sizeof(source),"globalThis.handle=undefined;%s%s",
+                    mode == 10 ? "globalThis.handle=D.requestIdleCallback(B.p,{get timeout(){retireA();return 1}});" : requests[family],
+                    mode == 10 || family != 3 ? "assert(typeof handle==='number'&&handle>0,String(handle));" : "");
                 scheduled_clock_retire = mode == 11;
-                realm_script(scheduled_realms[0],source,"scheduled settings: conversion or host clock retires captured settings");
+                realm_script(scheduled_realms[0],source,"scheduled settings: conversion or host clock retires captured settings, and the registration answers");
                 check(!scheduled_clock_retire,"scheduled settings: retirement clock was reached");
                 check(!scheduled_drive(bindings[3],family,&out),"scheduled settings: reentrant retirement publishes no work");
             } else if (mode == 6 && family != 3) {

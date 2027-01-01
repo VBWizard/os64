@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - a file a page embeds</title>
+<style>
+body{background:#f3efe6;color:#262119;font-family:serif;margin:0}
+main{padding:20px 28px;max-width:940px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px;margin:0}
+h1{margin:4px 0}
+.boxes{display:flex;flex-wrap:wrap;gap:14px}
+.boxes div{width:290px}
+.boxes p{margin:0 0 4px}
+iframe{width:286px;height:130px;border:2px solid #b9ae98;background:#fff}
+li{margin:8px 0}
+.wrong{border-left:5px solid #a4302a;padding:4px 12px;background:#f6e3df}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / A FILE A PAGE EMBEDS</p>
+<h1>Files in frames, that nobody pressed for</h1>
+<p class="wrong"><b>What is wrong to see:</b> the Save As window coming up
+before you have pressed anything. If it came up as this page loaded, stop
+here: that is the fault this page is for.</p>
+<div class="boxes">
+<div><p>1. a PDF</p><iframe name="b1" src="frame-embed.pdf"></iframe></div>
+<div><p>2. a zip</p><iframe name="b2" src="frame-file.zip"></iframe></div>
+<div><p>3. the same zip, a second time</p><iframe name="b3" src="frame-file.zip?again"></iframe></div>
+<div><p>4. a zip, in a frame that may not download</p><iframe name="b4" sandbox="allow-scripts" src="frame-file.zip"></iframe></div>
+<div><p>5. empty, until you press the link in step 5</p><iframe name="b5"></iframe></div>
+</div>
+<ol>
+<li>Look, and press nothing. Boxes 1, 2 and 3 each say a file's name, what
+kind of file it is, its size, and have a <b>Save</b> button. Boxes 4 and 5
+are empty.</li>
+<li>Press <b>Save</b> in box 1. Now the Save As window comes, offering
+<code>frame-embed.pdf</code>. Press Cancel in it. Box 1 still says its file,
+and you can press Save again.</li>
+<li>Press <b>Save</b> in box 2, and in the Save As window press Save. The
+file <code>frame-file.zip</code> is in your downloads folder. Box 2 still
+says its file.</li>
+<li>Box 4 stays empty whatever you do: its frame is not allowed to download.
+The row at the bottom of the window says <b>FAILED 1</b>: that is this
+refusal, and it is right.</li>
+<li><a href="frame-file.zip" target="b5">Press this link.</a> The Save As
+window comes at once, because you pressed for the file. Press Cancel. Box 5
+stays empty.</li>
+<li>Reload the page. The boxes say the same as in step 1, and the Save As
+window does not come.</li>
+</ol>
+<p>Scripts need not be on, but frames must be (<code>frames = on</code> in
+<code>yonder.conf</code>), and the page must be served by
+<code>tools/pages_serve.py</code>.</p>
+</main>

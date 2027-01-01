@@ -5,9 +5,14 @@
  *
  * A constructed sheet is a CSSStyleSheet with no owner node and a record
  * of its own (DSheetText): the text replace or replaceSync last gave it, a
- * generation that moves with each, and a key the host knows it by. libdom
- * keeps the text and nothing parsed: the host's cascade reads it, as it
- * reads a `style` element's.
+ * generation that moves with each and with each change of its rules, a
+ * key the host knows it by, and its CONSTRUCTOR DOCUMENT (CSSOM), the
+ * window's document when it was made, held for the sheet's life: the
+ * window's document is not a constant once a kept window takes another,
+ * and a sheet made for the first is not the second's. The host's cascade reads the text, as it reads
+ * a `style` element's; once a script has changed the sheet's rules
+ * (rules.c), it reads their texts joined instead (or no text, when they
+ * cannot be joined), and replace starts again from the text it is given.
  *
  * A root's adoptedStyleSheets — the document node's or a shadow root's — is
  * one array object for the root's life, a Proxy over a plain array that an
@@ -18,7 +23,9 @@
  * change to `changed`, which keeps the root's list here
  * (DAdopted) for the host and touches the root (os64_html_touch), since the
  * host restyles when the document's version moves and an adoption moves no
- * node. Assigning to adoptedStyleSheets replaces the array's contents.
+ * node. A root no host reads, a made document's, is not touched
+ * (d_sheet_root_touch). Assigning to adoptedStyleSheets replaces the
+ * array's contents.
  *
  * Installed with the shadow surface (shadow.c): a page decides from these
  * names and ShadowRoot together. */
@@ -27,6 +34,7 @@ struct DSheetText {
     uint64_t key, generation;
     char *text;
     size_t length;
+    const os64_html_node_t *document;   /* the constructor document, held */
 };
 
 struct DAdopted {
@@ -57,6 +65,7 @@ void d_adopted_free(os64_dom_t *dom, DValue *entry)
     DValueMore *more = entry->more;
     if (more == NULL) return;
     if (more->constructed != NULL) {
+        if (more->constructed->document != NULL) os64_html_release(dom->document, more->constructed->document);
         d_free(dom, more->constructed->text);
         d_free(dom, more->constructed);
         more->constructed = NULL;
@@ -85,9 +94,30 @@ static DValue *constructed_of(JSContext *ctx, JSValueConst value)
     return entry;
 }
 
+/* CSSStyleSheetInit's `disabled`, into `*disabled`: false for no argument,
+ * undefined or null, a TypeError for any other value that is not an object
+ * (WebIDL's dictionary conversion). `media` and `baseURL` are not read
+ * (DEBTS.md). 0, or -1 with an exception pending. */
+static int init_disabled(JSContext *ctx, int argc, JSValueConst *argv, bool *disabled)
+{
+    *disabled = false;
+    if (argc < 1 || JS_IsUndefined(argv[0]) || JS_IsNull(argv[0])) return 0;
+    if (!JS_IsObject(argv[0])) {
+        JS_ThrowTypeError(ctx, "CSSStyleSheet's options are not an object");
+        return -1;
+    }
+    JSValue value = JS_GetPropertyStr(ctx, argv[0], "disabled");
+    if (JS_IsException(value)) return -1;
+    int set = JS_ToBool(ctx, value);
+    JS_FreeValue(ctx, value);
+    *disabled = set > 0;
+    return set < 0 ? -1 : 0;
+}
+
 JSValue d_sheet_constructor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
 {
-    (void)argc; (void)argv;
+    bool disabled;
+    if (init_disabled(ctx, argc, argv, &disabled) < 0) return JS_EXCEPTION;
     os64_dom_t *dom = d_binding(ctx);
     if (dom == NULL) return JS_EXCEPTION;
     JSValue prototype = JS_GetPropertyStr(ctx, new_target, "prototype");
@@ -112,9 +142,15 @@ JSValue d_sheet_constructor(JSContext *ctx, JSValueConst new_target, int argc, J
     }
     os64_memset(text, 0, sizeof(*text));
     text->key = ++dom->sheet_keys;
+    text->document = dom->document->document;
+    os64_html_hold(dom->document, text->document);
     entry->dom = dom;
     more->constructed = text;
     JS_SetOpaque(object, entry);
+    if (d_sheet_set_disabled(ctx, entry, disabled) < 0) {
+        JS_FreeValue(ctx, object);
+        return JS_EXCEPTION;
+    }
     return object;
 }
 
@@ -152,14 +188,50 @@ static JSValue replace_text(os64_dom_t *dom, JSContext *ctx, JSValueConst self, 
     text->text = copy;
     text->length = length;
     text->generation++;
+    d_sheet_rules_reset(dom, entry);
+    d_adopters_touch(dom, entry);
+    return JS_UNDEFINED;
+}
+
+void d_adopters_touch(os64_dom_t *dom, const DValue *entry)
+{
     size_t members = dom->cluster != NULL ? dom->cluster->count : 1;
     for (size_t i = 0; i < members; i++) {
         os64_dom_t *binding = dom->cluster != NULL ? dom->cluster->members[i] : dom;
         for (struct DAdopted *a = binding->adoptions; a != NULL; a = a->next)
             if (holds(a, entry))
-                (void)os64_html_touch(d_owner(dom, a->root)->document, (os64_html_node_t *)a->root);
+                d_sheet_root_touch(dom, a->root);
     }
-    return JS_UNDEFINED;
+}
+
+/* A made document's nodes live in the window's own document object
+ * (implementation.c), whose one version a touch moves, and no host reads
+ * a made document's sheets: touching its roots would buy the page a
+ * rebuild and nothing else. */
+void d_sheet_root_touch(os64_dom_t *dom, const os64_html_node_t *root)
+{
+    os64_dom_t *owner = d_owner(dom, root);
+    if (owner != NULL && d_in_window_tree(owner, root))
+        (void)os64_html_touch(owner->document, (os64_html_node_t *)root);
+}
+
+const char *d_sheet_text(const DValue *entry, size_t *length, uint64_t *key, uint64_t *generation)
+{
+    const struct DSheetText *text = d_more_peek(entry)->constructed;
+    if (length != NULL) *length = text->length;
+    if (key != NULL) *key = text->key;
+    if (generation != NULL) *generation = text->generation;
+    return text->text != NULL ? text->text : "";
+}
+
+const os64_html_node_t *d_sheet_document(const DValue *entry)
+{
+    return d_more_peek(entry)->constructed->document;
+}
+
+void d_sheet_text_changed(DValue *entry)
+{
+    d_more_peek(entry)->constructed->generation++;
 }
 
 /* replaceSync(text) and replace(text). replace answers a Promise of the
@@ -177,7 +249,9 @@ static JSValue sheet_replace(JSContext *ctx, JSValueConst self, int argc, JSValu
     if (JS_IsException(done) && !d_exception_catchable(ctx)) return JS_EXCEPTION;
     JSValue settle = JS_IsException(done) ? JS_GetException(ctx) : JS_DupValue(ctx, self);
     JSValue resolving[2];
-    JSValue promise = JS_NewPromiseCapability(ctx, resolving);
+    /* The sheet's promise, or the member's for what replaceSync would have
+     * thrown, a refusal before the steps (d_object_realm says why). */
+    JSValue promise = JS_NewPromiseCapability(JS_IsException(done) ? ctx : d_object_realm(ctx, self), resolving);
     if (JS_IsException(promise)) {
         JS_FreeValue(ctx, settle);
         return promise;
@@ -196,9 +270,8 @@ static JSValue sheet_replace(JSContext *ctx, JSValueConst self, int argc, JSValu
 
 /* check(root, value, size): the factory's traps ask before a value goes
  * into a root's array that will then hold `size` values: a constructed
- * sheet, made in the root's document — the window's, the only one a
- * constructor makes sheets for (CSSOM: NotAllowedError otherwise) — and
- * room in the root's list for `size`. */
+ * sheet whose constructor document is the root's document (CSSOM:
+ * NotAllowedError otherwise), and room in the root's list for `size`. */
 static JSValue adopt_check(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     (void)self;
@@ -208,7 +281,7 @@ static JSValue adopt_check(JSContext *ctx, JSValueConst self, int argc, JSValueC
     if (sheet == NULL) return JS_EXCEPTION;
     const os64_html_node_t *root = d_node(dom, ctx, argv[0]);
     if (root == NULL) return JS_EXCEPTION;
-    if (d_node_document(dom, root) != sheet->dom->document->document)
+    if (d_node_document(dom, root) != d_more_peek(sheet)->constructed->document)
         return d_error(ctx, "NotAllowedError", "A sheet is adopted only in the document it was made for");
     /* The list's room for the length the array will have, taken now, while
      * a refusal still leaves the array as it was: `changed` then never has
@@ -229,7 +302,8 @@ static JSValue adopt_check(JSContext *ctx, JSValueConst self, int argc, JSValueC
 }
 
 /* changed(root, array): the array behind a root's Proxy changed; its list
- * here is read again and the root touched. */
+ * here is read again and the root touched, when it is one a host reads
+ * (d_sheet_root_touch). */
 static JSValue adopt_changed(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     (void)self;
@@ -257,7 +331,7 @@ static JSValue adopt_changed(JSContext *ctx, JSValueConst self, int argc, JSValu
         if (sheet == NULL || d_more_peek(sheet)->constructed == NULL || list->n == list->cap) continue;
         list->sheets[list->n++] = sheet;
     }
-    (void)os64_html_touch(d_owner(dom, root)->document, (os64_html_node_t *)root);
+    d_sheet_root_touch(dom, root);
     return JS_UNDEFINED;
 }
 
@@ -386,8 +460,8 @@ int d_adopted_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global, JSVa
     if (JS_IsException(made)) return -1;
     dom->adopt_factory = d_retain(dom, ctx, made);
     if (dom->adopt_factory == NULL ||
-        d_method_named(dom, ctx, sheet_prototype, "replaceSync", sheet_replace, 1, A_REPLACE_SYNC) < 0 ||
-        d_method_named(dom, ctx, sheet_prototype, "replace", sheet_replace, 1, A_REPLACE) < 0 ||
+        d_method(dom, ctx, sheet_prototype, "replaceSync", sheet_replace, 1, A_REPLACE_SYNC) < 0 ||
+        d_method(dom, ctx, sheet_prototype, "replace", sheet_replace, 1, A_REPLACE) < 0 ||
         d_accessor(dom, ctx, dom->prototypes[D_PROTO_DOCUMENT]->value, "adoptedStyleSheets", adopted_member, 0,
                    true) < 0 ||
         d_accessor(dom, ctx, root_prototype, "adoptedStyleSheets", adopted_member, 0, true) < 0)
@@ -404,7 +478,10 @@ size_t os64_dom_adopted(const os64_dom_t *dom, const os64_html_node_t *root, os6
     for (size_t i = 0; i < list->n && i < cap; i++) {
         const struct DSheetText *text = d_more_peek(list->sheets[i])->constructed;
         out[i] = (os64_dom_adopted_sheet_t){text->key, text->generation, text->text != NULL ? text->text : "",
-                                            text->length};
+                                            text->length, d_sheet_disabled(list->sheets[i])};
+        /* A sheet whose rules a script changed is read from its rules, or
+         * has no text when they cannot be joined: never replace's. */
+        (void)d_sheet_rules_joined(list->sheets[i], &out[i].text, &out[i].length);
     }
     return list->n;
 }

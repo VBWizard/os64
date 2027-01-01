@@ -33,13 +33,14 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "slow_task.h"
 
 // The loop's calls, each inside one step (the table in thread_reading.c
 // says which), in the order a turn makes them.
 typedef enum {
     YONDER_TR_WAIT,             // waiting: asleep for the next event
     YONDER_TR_DISPATCH,         // input: the dispatcher's turn, and the paint of a bar it settled
-    YONDER_TR_RELAYOUT,         // the window's layouts: one the window owed
+    YONDER_TR_RELAYOUT,         // the window's layouts: one the window owed, or, after the scripts, the sheets that came
     YONDER_TR_STREAM,           // the stream: stream_turn
     YONDER_TR_COMING,           // the page waiting for its sheets: coming_turn
     YONDER_TR_OWED,             // scripts: the rendering step a turn owes before a task, and its guards
@@ -60,6 +61,7 @@ typedef enum {
     YONDER_TR_STORAGE,          // upkeep: storage
     YONDER_TR_COOKIES,          // upkeep: the cookie file
     YONDER_TR_CENSUS,           // upkeep: the census's sample
+    YONDER_TR_MESSAGES,         // upkeep: the record's messages written
     YONDER_TR_CHILDREN,         // upkeep: children collected
     YONDER_TR_DOWNLOADS,        // upkeep: downloads
     YONDER_TR_HOLD,             // upkeep: a held Back or Forward
@@ -119,8 +121,8 @@ typedef struct {
 // The calls a kept turn names, its costliest; the rest are summed.
 #define YONDER_TR_TURN_CALLS 4
 // Room enough for yonder_tr_slow_line's longest line: the starts, and six
-// turns each with four calls, five kinds inside and a task's full name.
-#define YONDER_TR_SLOW_LINE 8192
+// turns each with four calls, five kinds inside, a task name and its detail.
+#define YONDER_TR_SLOW_LINE (8192 + YONDER_TR_SLOW_KEPT * YONDER_SLOW_TEXT)
 // Room for "a timer set by " and a site as the timers line keeps it.
 #define YONDER_TR_TASK_TEXT (YONDER_TR_SITE_TEXT + 24)
 
@@ -133,6 +135,7 @@ typedef struct {
     uint64_t ticks;
     uint64_t call_ticks[YONDER_TR_CALLS];
     uint64_t in_ticks[YONDER_TR_INS], in_n[YONDER_TR_INS];
+    char detail[YONDER_SLOW_TEXT];
     char task[YONDER_TR_TASK_TEXT];
     uint64_t task_ticks, task_layouts, task_layout_ticks;
 } yonder_tr_turn_t;
@@ -205,7 +208,7 @@ void yonder_tr_slow(yonder_tr_t *t, uint64_t ticks, uint64_t ms);
 // A task of any kind ended after `ticks`, forcing `layouts` in
 // `layout_ticks`: `what` names it (copied, cut to fit), and the longest of
 // a turn is the one its slow-turn entry names.
-void yonder_tr_task(yonder_tr_t *t, const char *what, uint64_t ticks, uint64_t layouts, uint64_t layout_ticks);
+void yonder_tr_task(yonder_tr_t *t, const char *what, uint64_t ticks, uint64_t layouts, uint64_t layout_ticks, const char *detail);
 // `ticks` of `in` inside the step under way (nothing outside any).
 void yonder_tr_inside(yonder_tr_t *t, yonder_tr_in_t in, uint64_t ticks);
 // A timer task that took `ticks`, forcing `layouts` in `layout_ticks`, set

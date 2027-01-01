@@ -76,7 +76,9 @@ static void remove_index(os64_html_parser_t *p, HNodes *list, size_t i)
     if (i >= list->n || !h_work(p, list->n - i))
         return;
 
-    if (list->v[i])
+    if (p->declarative && list == &p->stack)
+        h_stack_leave(p, list->v[i]);
+    else if (list->v[i])
         d_ref(p->d, list->v[i], true, false);
     for (size_t j = i + 1; j < list->n; j++)
         list->v[j - 1] = list->v[j];
@@ -142,6 +144,21 @@ static bool template_open(os64_html_parser_t *p)
     }
     return false;
 }
+/* Whether what is being parsed lands in a template's contents, a document
+ * that runs nothing: an ordinary template is open. A declarative one does
+ * not count, since what it holds goes into its host's shadow root, in the
+ * host's document. */
+static bool contents_open(os64_html_parser_t *p)
+{
+    for (size_t i = p->stack.n; i; i--) {
+        if (!h_work(p, 1))
+            return false;
+        const HNode *n = p->stack.v[i - 1];
+        if (named(n, "template") && !(p->declarative && h_declarative_template(n)))
+            return true;
+    }
+    return false;
+}
 static void implied(os64_html_parser_t *p, const char *except, bool thorough)
 {
     while (p->stack.n && !p->status->refusal) {
@@ -187,43 +204,101 @@ static bool push_open(os64_html_parser_t *p, HNode *n)
     }
     return h_nodes_push(p, &p->stack, n);
 }
+static void tell_placed(HDoc *d, HNode *parent, HNode *n, HNode *before, const HSeen *seen)
+{
+    d->parser_tells = true;
+    d_tell_placed(d, parent, n, before, NULL, seen, true);
+    d->parser_tells = false;
+}
 /* A link the parser makes. While the tree is the parser's own work, its
  * stack of open elements is what makes a link sound: nothing is put under
  * its own descendant, and nothing lies deeper than h_depth_limit. A verb that
  * moves a node between two calls voids that (HDoc.disturbed), and from then
- * on a link is held to the verbs' rules and its walks are charged as work.
+ * on a link is held to the verbs' rules and its walks are charged as work:
+ * all of them inside the parser's member, and for a link into another the
+ * verbs' insertion test, once (it walks the node's subtree and the parent's
+ * ancestors; the insert and any adoption that follow walk them again
+ * uncharged).
  *
  * False when the link was not made. A node that would lie too deep refuses
  * the parse; any other rule leaves the node where it was and the parse goes
  * on, as the standard's parser goes on whatever a script did to its tree.
  *
  * Either way a link made is told to the document's listener, and so is a
- * node taken out, as a verb's would be (html.h, THE LISTENER). */
+ * node taken out, as a verb's would be (html.h, THE LISTENER).
+ *
+ * A verb can also have moved one of the parser's nodes into another member
+ * of the lifetime group, or one of another member's under the parser's: a
+ * link that crosses members is then the verb's insert in the parent's
+ * document, because HTML's insertion is DOM's insert, which adopts a node of
+ * another document (DOM § 4.2.3). The node's document hears it leave and the
+ * parent's hears it arrive adopted, and each one's version, ranges, counts
+ * and slots follow it. A node of another document of the parser's own
+ * member, which a link moves without a removal record, is told as adopted
+ * too.
+ *
+ * Neither holds for a node the parser has just made (born: never linked,
+ * and still in the document it was made in, h_birth_document). The standard
+ * creates that one in its parent's document, so it arrives there as one of
+ * that document's own: across members it is given to the parent's member
+ * first, with nothing to tell because it has no parent. */
 static bool attach(os64_html_parser_t *p, HNode *parent, HNode *before, HNode *n)
 {
     HDoc *d = p->d;
+    bool born = !(h_meta(n)->flags & H_NODE_LINKED) && os64_html_node_document(n) == h_birth_document(p);
+    if (d->disturbed && (d_node_document_owner(parent) != d || d_node_document_owner(n) != d)) {
+        HDoc *to = d_node_document_owner(parent);
+        /* Tested before the born node is given away, so a refused link
+         * leaves it where it was, with its form record still the parser's. */
+        uint64_t steps = 0;
+        int64_t verdict = d_may_insert(to, parent, n, before, &steps);
+        h_work(p, steps);
+        if (verdict == OS64_HTML_OK && p->status->refusal)
+            return false;
+        if (verdict == OS64_HTML_OK && born)
+            verdict = os64_html_adopt(&to->pub, (HNode *)os64_html_node_document(parent), n);
+        if (verdict == OS64_HTML_OK)
+            verdict = os64_html_insert(&to->pub, parent, n, before);
+        if (verdict == OS64_HTML_TOO_DEEP)
+            h_refuse(p, verdict);
+        if (verdict == OS64_HTML_OK)
+            h_iframes_parsed(n);
+        return verdict == OS64_HTML_OK;
+    }
     HSeen seen;
     d_seen(d, parent, n, before, &seen);
     if (!d->disturbed) {
         h_attach(d, parent, before, n);
-        d_tell_placed(d, parent, n, before, NULL, &seen, true);
+        h_iframes_parsed(n);
+        tell_placed(d, parent, n, before, &seen);
         return true;
     }
+    if (!born)
+        seen.adopted_from = d_adopted_from(os64_html_node_document(n), parent);
     uint64_t steps = 0;
     int64_t verdict = d_place(d, parent, n, before, &steps);
     h_work(p, steps);
     if (verdict == OS64_HTML_TOO_DEEP)
         h_refuse(p, verdict);
-    if (verdict == OS64_HTML_OK)
-        d_tell_placed(d, parent, n, before, NULL, &seen, true);
+    if (verdict == OS64_HTML_OK) {
+        h_iframes_parsed(n);
+        tell_placed(d, parent, n, before, &seen);
+    }
     return verdict == OS64_HTML_OK;
 }
+/* A node the parser takes out. One a verb moved into another member's tree
+ * is taken out by that member's removal, as attach's crossing link is put
+ * in by its insert; that removal's own walks are not charged to the parse. */
 static void detach(os64_html_parser_t *p, HNode *n)
 {
     HDoc *d = p->d;
     HNode *parent = n->parent, *prev = n->prev, *next = n->next;
     if (!parent)
         return;
+    if (d->disturbed && d_node_document_owner(n) != d) {
+        (void)os64_html_remove(&d_node_document_owner(n)->pub, n);
+        return;
+    }
     if (!d->disturbed)
         h_detach(d, n);
     else {
@@ -231,7 +306,9 @@ static void detach(os64_html_parser_t *p, HNode *n)
         d_unlink(d, n, &steps);
         h_work(p, steps);
     }
+    d->parser_tells = true;
     d_tell_removed(d, parent, n, prev, next, true);
+    d->parser_tells = false;
 }
 /* A node the parser moves from where it sits may end in another tree, once
  * a verb has made more than one for it to sit in. `rooted` is asked before
@@ -362,8 +439,13 @@ static void associate_form(os64_html_parser_t *p, HNode *n, HNode *parent)
 /* An element for `t`, or for a copy of `like` (a formatting element
  * reconstructed, whose clone takes its attributes), made complete before it
  * is linked, so the listener told of its insertion is told of an element
- * with its attributes (html.h, THE LISTENER). */
-static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool push, const HNode *like)
+ * with its attributes (html.h, THE LISTENER).
+ *
+ * `root` is the shadow root a declarative template made: the template
+ * takes it as its contents and goes on the open stack only, inserted
+ * nowhere (no tree holds it, so no form is its owner either). */
+static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool push, const HNode *like,
+                           HNode *root)
 {
     if (push && p->stack.n >= p->opt.max_depth) {
         h_refuse(p, OS64_HTML_TOO_DEEP);
@@ -392,8 +474,9 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
         n->tag = os64_html_tag_from_name(n->name);
         /* A document of its own's script is born marked by its host (a
          * script it writes never runs, wherever it is moved); zero bits for
-         * every other parser. */
-        if (n->tag == OS64_HTML_TAG_SCRIPT)
+         * every other parser. One in a template's contents is not the
+         * document's to run or refuse, and is left as it is. */
+        if (n->tag == OS64_HTML_TAG_SCRIPT && p->created_binding != 0 && !contents_open(p))
             n->binding |= p->created_binding;
     } else {
         if (ns == SVG)
@@ -403,6 +486,10 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
     }
     p->d->form_inputs += d_form_input(n);
     p->d->iframes += d_iframe(n);
+    if (root) {
+        n->template_contents = root;
+        return push_open(p, n) ? n : NULL;
+    }
     if (named(n, "template")) {
         n->template_contents = h_node(p, FRAGMENT);
         if (!n->template_contents)
@@ -448,7 +535,7 @@ static HNode *element_like(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, 
 }
 static HNode *element(os64_html_parser_t *p, HToken *t, os64_html_ns_t ns, bool push)
 {
-    return element_like(p, t, ns, push, NULL);
+    return element_like(p, t, ns, push, NULL, NULL);
 }
 static HNode *synthetic(os64_html_parser_t *p, const char *name)
 {
@@ -495,13 +582,24 @@ static void insert_character(os64_html_parser_t *p, uint32_t c)
         if (!n)
             return;
         n->text = "";
-        if (h_text_put(p, n, c))
+        if (h_text_put(p, p->d, n, c))
             attach(p, parent, before, n);
         return;
     }
+    /* A text a verb moved into another member's tree grows there, in place
+     * as the parser's own does: its bytes in that member's arena, its
+     * version moved for that member's readers and its change told to that
+     * member's listener. An append moves no range (DOM's replace data
+     * moves only boundaries past the offset, here the end). */
+    HDoc *owner = p->d->disturbed ? d_node_document_owner(n) : p->d;
+    if (owner != p->d)
+        d_version_advance(owner);
     size_t had = n->text_len;
-    if (h_text_put(p, n, c))
-        d_tell_text(p->d, n, n->text, had, true);
+    if (h_text_put(p, owner, n, c)) {
+        owner->parser_tells = true;
+        d_tell_text(owner, n, n->text, had, true);
+        owner->parser_tells = false;
+    }
 }
 static HNode *clone(os64_html_parser_t *p, HNode *old, bool insert)
 {
@@ -514,7 +612,7 @@ static HNode *clone(os64_html_parser_t *p, HNode *old, bool insert)
         t.type = H_START;
         t.name.s = (char *)old->name;
         t.name.len = h_len(old->name);
-        return element_like(p, &t, old->ns, true, old);
+        return element_like(p, &t, old->ns, true, old, NULL);
     }
     n = h_node(p, ELEMENT);
     if (!n)
@@ -636,6 +734,23 @@ static void ordinary_end(os64_html_parser_t *p, const char *name)
         }
     }
 }
+/* A node the parser makes for `intended`, the parent the standard names
+ * for it, is made in that parent's document (HTML § 13.2.6.1, create an
+ * element for a token). One a verb has carried into another document is
+ * given the node before anything is put under it, so what is put there
+ * never visits the parser's document. NULL, and the parse refused, when
+ * the node cannot be given. */
+static HNode *for_parent(os64_html_parser_t *p, HNode *n, HNode *intended)
+{
+    const HNode *document = n && p->d->disturbed ? os64_html_node_document(intended) : NULL;
+    if (!document || document == h_birth_document(p))
+        return n;
+    int64_t verdict = os64_html_adopt(&d_node_document_owner(intended)->pub, (HNode *)document, n);
+    if (verdict == OS64_HTML_OK)
+        return n;
+    h_refuse(p, verdict);
+    return NULL;
+}
 /* The adoption agency's links. The furthest block, with a clone of each
  * formatting element between it and `format` above it, goes to `ancestor`'s
  * place; the block's children go under a clone of `format`, and that under
@@ -666,7 +781,7 @@ static HNode *adopt(os64_html_parser_t *p, HNode *format, size_t furthest, HNode
             remove_index(p, &p->stack, index);
             continue;
         }
-        HNode *copy = clone(p, node, false);
+        HNode *copy = for_parent(p, clone(p, node, false), ancestor);
         if (!copy)
             return NULL;
 
@@ -903,13 +1018,15 @@ void h_fragment_start(os64_html_parser_t *p)
 }
 /* A script is whole: where a host that runs scripts gets its turn (html.h,
  * THE PARSE THAT STOPS). One inside a template's contents is in a document
- * that runs nothing. The walk that finds that out is charged whether or not
- * this parse stops, so a document costs the same work however it is driven. */
+ * that runs nothing; one inside a declarative template's root is in its
+ * host's. The walk that finds that out is charged whether or not this parse
+ * stops, so a document costs the same work however it is driven. */
 static void script_done(os64_html_parser_t *p, HNode *script)
 {
-    if (!p->opt.scripting || template_open(p) || p->straight || p->status->refusal)
+    if (!p->opt.scripting || contents_open(p) || p->straight || p->status->refusal)
         return;
     h_ref_set(p, &p->script, script);
+    p->script_held = true;
 }
 static void raw_element(os64_html_parser_t *p, HToken *t, HState state)
 {
@@ -938,6 +1055,69 @@ static bool ascii_ci_equal(const char *s, const char *word)
         word++;
     }
     return *s == *word;
+}
+static const HAttr *token_attr(const HToken *t, const char *name)
+{
+    for (const HAttr *a = t->attrs; a; a = a->next)
+        if (h_eq(a->name, name))
+            return a;
+    return NULL;
+}
+/* "In head", a `template` start tag, in a parse that allows declarative
+ * shadow roots (html.h, os64_html_parse_fragment_declarative and
+ * os64_html_options_t.declarative). False: an ordinary template, nothing
+ * made, and the caller goes on to make one. True: the token is taken,
+ * which is one of three things. The root is made on the current node and
+ * the template is on the open stack holding it. Or the parse is refused
+ * before anything is made (TOO_DEEP, or the root's node could not be had).
+ * Or the parse is refused after the root was linked to its host, when the
+ * template's element could not be made or pushed. The root then stays
+ * linked to its host, empty: a refused fragment parse copies nothing out
+ * and frees its temporary document whole, host and root together, and a
+ * refused document parse hands over its document as far as it was built,
+ * this root included. A document
+ * parse tells the root's birth to the change log before anything else can
+ * fail; a fragment parse's temporary document has no reader to tell. The
+ * cheap tests come first, so a policy's `refused` is asked only of a
+ * template that passed them; the first, `p->stack.n < 2`, keeps the
+ * parse's own root from being the host (a fragment's context element,
+ * outside the parse, or a document's html element). A host this parser's
+ * arena does not own (a script moved it into another frame's document) is
+ * no declarative host, as os64_html_attach_shadow refuses one: the root
+ * would be made here and booked against this document while it hangs from
+ * a node of another. The ordinary template that results is linked under
+ * the host in that document, as the rest of the parse there is (attach);
+ * other browsers make the root there (DEBTS.md). */
+static bool declarative_template(os64_html_parser_t *p, HToken *t)
+{
+    const HAttr *mode = token_attr(t, "shadowrootmode");
+    uint8_t options = !mode ? 0
+                      : ascii_ci_equal(mode->value, "open")   ? OS64_HTML_SHADOW_OPEN
+                      : ascii_ci_equal(mode->value, "closed") ? OS64_HTML_SHADOW_CLOSED
+                                                              : 0;
+    HNode *host = h_current(p);
+    if (!options || p->stack.n < 2 || host->shadow_root || !os64_html_valid_shadow_host(host) ||
+        !os64_html_owns_node(&p->d->pub, host) ||
+        (p->declarative->refused && p->declarative->refused(p->declarative->opaque, host)))
+        return false;
+    if (token_attr(t, "shadowrootdelegatesfocus"))
+        options |= OS64_HTML_SHADOW_DELEGATES_FOCUS;
+    if (token_attr(t, "shadowrootclonable"))
+        options |= OS64_HTML_SHADOW_CLONABLE;
+    if (token_attr(t, "shadowrootserializable"))
+        options |= OS64_HTML_SHADOW_SERIALIZABLE;
+    if (p->stack.n >= p->opt.max_depth) {
+        h_refuse(p, OS64_HTML_TOO_DEEP);
+        return true;
+    }
+    HNode *root = h_node(p, FRAGMENT);
+    if (!root)
+        return true;
+    d_shadow_link(p->d, host, root, options | OS64_HTML_SHADOW_DECLARATIVE);
+    if (!p->fragment_context)
+        d_shadow_attached(p->d, host);
+    element_like(p, t, HTML, true, NULL, root);
+    return true;
 }
 static void doctype(os64_html_parser_t *p, HToken *t)
 {
@@ -980,6 +1160,10 @@ static void doctype(os64_html_parser_t *p, HToken *t)
                    ascii_ci_prefix(n->public_id, "-//W3C//DTD XHTML 1.0 Transitional//") ||
                    (html4 && t->has_system);
 
+    /* An iframe srcdoc document is in no quirks mode whatever its doctype
+     * asks. */
+    if (p->opt.srcdoc)
+        quirks = limited = false;
     p->status->quirks = quirks    ? OS64_HTML_QUIRKS
                        : limited ? OS64_HTML_LIMITED_QUIRKS
                                  : OS64_HTML_NO_QUIRKS;
@@ -1517,8 +1701,12 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
             p->mode = M_BEFORE_HTML;
             return false;
         }
-        h_error(p, "missing-doctype");
-        p->status->quirks = OS64_HTML_QUIRKS;
+        /* An iframe srcdoc document needs none, and stays in no quirks
+         * mode. */
+        if (!p->opt.srcdoc) {
+            h_error(p, "missing-doctype");
+            p->status->quirks = OS64_HTML_QUIRKS;
+        }
         p->mode = M_BEFORE_HTML;
         return true;
 
@@ -1637,7 +1825,9 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
             return false;
         }
         if (start(t, "template")) {
-            if (!element(p, t, HTML, true))
+            bool made = p->declarative && declarative_template(p, t) ? !p->status->refusal
+                                                                      : element(p, t, HTML, true) != NULL;
+            if (!made)
                 return false;
 
             h_nodes_push(p, &p->formatting, NULL);
@@ -1762,6 +1952,8 @@ static bool process(os64_html_parser_t *p, HToken *t, HMode mode)
         }
         if (t->type == H_END_INPUT) {
             h_error(p, "eof-in-text");
+            HNode *cut = h_current(p);
+            if (named(cut, "script")) cut->binding = (uint8_t)((cut->binding & ~p->created_binding) | OS64_HTML_BINDING_CUT);
             pop(p);
             p->mode = p->original_mode;
             return true;
@@ -2488,7 +2680,7 @@ void h_tree(os64_html_parser_t *p, HToken *t)
 
     while (again && !p->status->refusal) {
         if (!h_work(p, 1))
-            return;
+            break;
 
         HNode *n = h_adjusted_current(p);
 
@@ -2506,4 +2698,8 @@ void h_tree(os64_html_parser_t *p, HToken *t)
 
         again = html ? process(p, t, p->mode) : foreign(p, t);
     }
+    /* The token's handlers have returned, and with them every local that
+     * named a template they popped (h_stack_leave). */
+    if (p->left_templates)
+        h_templates_free(p);
 }

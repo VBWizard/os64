@@ -40,6 +40,7 @@ typedef struct {
      * are told apart (shadow.c's reported assignments). */
     uint32_t ordinal, serial;
 } HMeta;
+/* HMeta.flags' bits. The field is full: the next flag widens it. */
 #define H_NODE_PACKED 1u
 #define H_NODE_EMBEDDED 2u
 #define H_NODE_PENDING 4u
@@ -47,7 +48,37 @@ typedef struct {
 #define H_NODE_RETIRED 16u /* unheld candidate with its retirement stamp fixed */
 #define H_NODE_WAIT 64u    /* queued for an older snapshot to leave */
 #define H_NODE_FRESH 32u   /* detachment completed at the storage epoch */
+#define H_NODE_LINKED 128u /* has had a parent: no longer the node its maker made */
 static inline HMeta *h_meta(const HNode *n) { return (HMeta *)(n + 1); }
+/* A node slot on its arena's free list (HDoc.free_nodes) is POISONED in a
+ * build with AddressSanitizer, all of it but the `next` that links the list.
+ * A freed slot is zeroed, then reused by the next node made, so a pointer
+ * kept to a freed node reads zeros or a stranger and nothing else says it
+ * was ever freed; poisoned, the first read through it is a report. Slots are
+ * sixteen-byte aligned and `next` is a pointer, so both poisoned spans
+ * begin and end on ASan's eight-byte granules. A build without the
+ * sanitizer compiles both to nothing. */
+#if defined(__SANITIZE_ADDRESS__)
+#define H_POISON_SLOTS 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define H_POISON_SLOTS 1
+#endif
+#endif
+#ifdef H_POISON_SLOTS
+void __asan_poison_memory_region(void const volatile *addr, size_t size);
+void __asan_unpoison_memory_region(void const volatile *addr, size_t size);
+static inline void h_slot_poison(HNode *n)
+{
+    size_t link = offsetof(HNode, next), after = link + sizeof(n->next);
+    __asan_poison_memory_region(n, link);
+    __asan_poison_memory_region((char *)n + after, sizeof(*n) + sizeof(HMeta) - after);
+}
+static inline void h_slot_unpoison(HNode *n) { __asan_unpoison_memory_region(n, sizeof(*n) + sizeof(HMeta)); }
+#else
+static inline void h_slot_poison(HNode *n) { (void)n; }
+static inline void h_slot_unpoison(HNode *n) { (void)n; }
+#endif
 /* Snapshot slots record storage epochs; document revisions stay local. */
 #define H_PINS 16
 struct HDoc {
@@ -74,36 +105,64 @@ struct HDoc {
      * says it is, so it stops relying on the stack for what a link needs to
      * be true (tree.c, attach). */
     bool disturbed;
+    /* A parser is telling a change of its own (os64_html_change_t's
+     * `parsed`): set around each telling. */
+    bool parser_tells;
     /* Number of occupied snapshot slots in this arena. */
     uint8_t pinned;
     /* DOM.md, the mutation core. `version` moves whenever a verb changes
      * what a reader can see, and once in each call of a parser that parses
      * anything. Pins store the separate group epoch (the local revision for
      * an ungrouped arena); zero marks a free slot. `retired` holds this
-     * arena's replaced blocks that a group snapshot may still point at. */
+     * arena's replaced blocks that a snapshot may still point at, each
+     * judged against the pins of the document it was retired from and
+     * every member's widened pins (d_retirement_held). */
     uint64_t version;
+    /* The moves of `version` that a STATE change of USER_ACTION bits alone
+     * made (os64_html_version_beyond_state). */
+    uint64_t state_moves;
     uint64_t pins[H_PINS];
     os64_html_pin_t pin_handles[H_PINS];    /* what os64_html_pin answered for each held slot */
     HBlock *retired;
     size_t retired_bytes;
+    /* An epoch past every pin this document held when a node a pin could
+     * have read last left it for another member (d_left), zero while none
+     * has. A pin of this
+     * document below it may be borrowing what is now another member's, so
+     * it holds that member's retirements too (d_retirement_held). */
+    uint64_t left_at;
     size_t records;     /* live form_owner records: a move with none skips its walk */
     /* Owned HTML inputs with an unnamespaced form attribute, including
      * detached nodes and template contents. Zero rules out explicit owners;
      * reclaiming such a node must remove its contribution. */
     size_t form_inputs;
+    /* Declarative templates whose document is this one that something
+     * still referred to as they left an open stack, and so were left
+     * charged rather than freed (h_stack_leave, the census's
+     * `templates_kept`). */
+    size_t templates_kept;
     size_t max_depth;   /* the parse's limit on open elements: see h_depth_limit */
     /* The input and work limits the arena's own parser was given, which a
      * parser of a document of its own in this arena takes per open: what
      * a script streams into one is the page's content by another door. */
     size_t max_bytes;
     uint64_t max_work;
-    /* Parsers of documents of their own in this arena that are not yet
-     * finished or abandoned (os64_html_parser_for_document). Each holds
-     * parser references, so the arena may not be freed under it. */
+    /* The document in `pub` was parsed as an iframe srcdoc document, which
+     * a reopen of it is parsed as too. */
+    bool srcdoc;
+    /* Second parsers in this arena that are not yet finished, abandoned
+     * or promoted: a document of its own's (os64_html_parser_for_document)
+     * and an arrival's or a reopen's until its promote
+     * (os64_html_parser_for_arrival, os64_html_parser_for_reopen). Each
+     * holds parser references, so the arena may not be freed under it. */
     size_t writers;
     size_t held, pending_units; /* public holds and detached unit identities */
     HNode *live_nodes, *pending_nodes, *waiting_nodes, *free_nodes;
     os64_html_parser_t *parser; /* active parser references protect identity */
+    /* The arrival or reopen parser from its construction until its promote
+     * or its release, NULL otherwise: one at a time
+     * (os64_html_parser_for_arrival, os64_html_parser_for_reopen). */
+    os64_html_parser_t *arrival;
     /* os64_html_observe's listener, or NULL. */
     void (*changed)(void *opaque, const os64_html_change_t *change);
     void *changed_opaque;
@@ -124,6 +183,15 @@ struct HDoc {
     size_t log_bytes, log_limit;
     uint64_t log_floor;
     bool log_limited;
+    /* Plain entries the log let go of (no names, no node arrays: a STATE
+     * or a TEXT change), kept for the next plain change so that a focus
+     * move, a few STATE changes, allocates nothing in steady state
+     * (dom.c log_spare_take). At most LOG_SPARES; past that an entry is
+     * freed, and with none kept log_change allocates as for any entry.
+     * Linked through `prev`; freed when the last reader goes. Their bytes
+     * stay charged to the arena, not to log_bytes. */
+    HChange *log_spares;
+    uint32_t log_nspares;
     /* Each shadow root's slot assignment as last computed, and as last
      * reported to os64_html_slot_changes (shadow.c): open-addressed tables
      * keyed by the root. `slot_dirty` lists the roots a change may have
@@ -150,10 +218,10 @@ struct HDoc {
      * document (h_link, h_detach). The subtree is walked only while a count
      * says an iframe exists, and nothing allocates. */
     uint64_t iframe_placed;
-    /* THE SRC STAMP (os64_html_iframe_src_stamp): rises with each src mark
+    /* THE NAVIGATE STAMP (os64_html_iframe_navigate_stamp): rises with each mark
      * an attribute verb sets on an iframe of this document (dom.c,
-     * iframe_src_mark). */
-    uint64_t iframe_src;
+     * iframe_navigate_mark). */
+    uint64_t iframe_navigate;
 };
 /* A group coordinates retention, not document mutation notifications. The
  * first member owns the detached-unit queues; physical ledgers stay separate. */
@@ -179,7 +247,13 @@ static inline HDoc *d_node_document_owner(const HNode *n)
 void d_ranges_adopted(HDoc *from, HDoc *to);
 void d_document_walk(HNode *root, HNode *document);
 void d_version_advance(HDoc *d);
-bool d_pinned_below(const HDoc *d, uint64_t epoch);
+/* Whether a pin may still be borrowing what was retired at epoch `stamp`
+ * from `from`, the document whose tree held it (core.c, Pins and
+ * retirement). */
+bool d_retirement_held(const HDoc *from, uint64_t stamp);
+/* A node has left `from`'s tree for another member's: every pin `from`
+ * holds now may be borrowing it (core.c, Pins and retirement). */
+void d_left(HDoc *from);
 _Static_assert(offsetof(HDoc, root_meta) == offsetof(HDoc, root) + sizeof(HNode) &&
                offsetof(HDoc, html_meta) == offsetof(HDoc, html) + sizeof(HNode),
                "an embedded node's private word must sit where h_word looks for it");
@@ -195,7 +269,12 @@ static inline size_t *h_word(const HNode *n)
 }
 #define H_ATTRS_INLINE ((size_t)2) /* ELEMENT: attributes lie in its reclaimable node block */
 #define H_ATTRS_PRIVATE ((size_t)1)   /* ELEMENT: its attribute records are its own blocks */
-#define H_IFRAME_SRC ((size_t)4)      /* ELEMENT, an HTML iframe: its src mark (os64_html_iframe_src_marked) */
+#define H_IFRAME_NAVIGATE ((size_t)4)  /* ELEMENT, an HTML iframe: it must navigate again (os64_html_iframe_navigate_marked) */
+#define H_IFRAME_ADDRESSED ((size_t)8) /* ELEMENT, an HTML iframe: connected with an address (os64_html_iframe_addressed) */
+#define H_IFRAME_BIRTH ((size_t)16)    /* ELEMENT, an HTML iframe: connected with none, its turn not taken (os64_html_iframe_birth_owed) */
+#define H_IFRAME_BORN ((size_t)32)     /* ELEMENT, an HTML iframe: the about:blank it is born with is its document at this connection (os64_html_iframe_born) */
+#define H_IFRAME_LOADED ((size_t)64)   /* ELEMENT, an HTML iframe: its turn found the birth load its own (os64_html_iframe_birth_loaded) */
+#define H_IFRAME_PARSED ((size_t)128)  /* ELEMENT, an HTML iframe: connected by the document's parser (os64_html_iframe_parsed) */
 
 /* XML admits one data-node level below its element-depth limit. For HTML,
  * the document is at 0 and a template's contents count as its children.
@@ -335,17 +414,39 @@ struct os64_html_parser {
     HDoc *d;
     /* How the parse stands: its refusal, work, errors, input, mode and
      * landmarks. The arena's own parser keeps them on the document
-     * (`&d->pub`); a parser of a document of its own keeps a block of its
-     * own, so that nothing it meets is said of the page. The arena's facts
-     * (its bytes and node count) stay on `d->pub` for every parser. */
+     * (`&d->pub`); a second parser keeps a block of its own, so that
+     * nothing it meets is said of the page, until an arrival's or a
+     * reopen's promote makes its status the arena's
+     * (os64_html_document_promote).
+     * The arena's facts (its bytes and node count) stay on `d->pub` for
+     * every parser. */
     os64_html_document_t *status;
     /* The document the parse builds and its `html` element: the arena's
-     * embedded pair, or a document of its own and an element made for it. */
+     * embedded pair, or a second parser's document and an element made for
+     * it. */
     HNode *root, *html;
-    /* `made`: os64_html_parser_for_document's. Its input is script-written
-     * text appended at the end, it never stops, and `created_binding` is
-     * ORed onto each HTML `script` element it makes (the host's bits). */
+    /* `second`: the parse has an `html` element of its own rather than the
+     * arena's embedded one (os64_html_parser_for_document's,
+     * os64_html_parser_for_arrival's and os64_html_parser_for_reopen's),
+     * for a document other than the arena's current one, or for that one
+     * again (`reopen`). Its nodes are born that document's, it holds a
+     * status block of its own until a promote, and it owns no arena, so
+     * destroying it is abandoning it. */
+    bool second;
+    /* `made`: os64_html_parser_for_document's, and always `second`. Its
+     * input is script-written text appended at the end, it never stops, and
+     * `created_binding` is ORed onto each HTML `script` element it makes
+     * outside a template's contents (the host's bits). */
     bool made;
+    /* `reopen`: os64_html_parser_for_reopen's, and always `second`. It
+     * builds the arena's CURRENT document again, in place (its root is
+     * `d->pub.document`, never a node of its own), with the page parser's
+     * behaviour: it stops at scripts and takes `write`, `resume` and `end`.
+     * Its input is script-written text, as a made parser's is (`append`, no
+     * fed byte, no sniff), and os64_html_document_promote makes it the
+     * arena's parser as it does an arrival. Until then the arena is
+     * reopening (dom.c): the verbs let the document's element go. */
+    bool reopen;
     uint8_t created_binding;
     os64_html_options_t opt;
     size_t offset;
@@ -359,6 +460,24 @@ struct os64_html_parser {
     size_t templates_n, templates_cap;
     HNode *form, *head;
     const HNode *fragment_context; /* borrowed read-only for this isolated parse */
+    /* A parse that allows declarative shadow roots: its caller's policy,
+     * borrowed for the parse (a fragment parse's argument, or a document
+     * parse's os64_html_options_t.declarative). NULL for every other parse.
+     * A declarative template is on the open stack and in no tree, and its
+     * `template_contents` is the root it made (its host's, not the
+     * template's: the root's word names the host). h_stack_leave clears it
+     * as the template leaves the stack, and in a document parse frees the
+     * template at the end of the token (`left_templates`) unless something
+     * still refers to it as it leaves, when it is kept charged and counted
+     * (HDoc.templates_kept). */
+    const os64_html_declarative_t *declarative;
+    /* Declarative templates that have left the open stack in the token
+     * being processed and that nothing else refers to, linked through
+     * `next` (a template in no tree has no sibling to name there). h_tree
+     * frees them once the token's handler has returned, and the parser's
+     * release frees what its own trim left: a handler may still read the
+     * node it has just popped, as the pop-until-a-template loops do. */
+    HNode *left_templates;
     bool started, eof_sent, previous_cr, form_borrowed;
     unsigned char prescan[1024];
     size_t prescan_len;
@@ -392,6 +511,9 @@ struct os64_html_parser {
      * it may write again. The written text is input, the heap's and not the
      * arena's, as the hold is. */
     HNode *running;
+    /* Whether `script` is still the parser's own: stopped at, and the host
+     * has not said it is taking it (html.h, os64_html_script_taken). */
+    bool script_held;
     char *written;
     size_t written_len, written_cap, written_at, insertion;
     /* `ended`: the host said the input is over. `cut`: it ran past
@@ -417,6 +539,15 @@ void h_slots_forget(HDoc *d, const HNode *root);
 /* Marks the shadow roots a change may have reassigned (shadow.c). */
 void h_slots_note(HDoc *d, const os64_html_change_t *c);
 void h_slots_mark(HDoc *d, const HNode *root);
+void d_shadow_link(HDoc *d, HNode *host, HNode *root, uint8_t options);
+/* A root has just been attached to `host` in a document a reader may be
+ * reading: the change log gets one CHILDREN entry on the host, nothing
+ * added or removed, at the version as it stands. The listener is told
+ * nothing: DOM queues no mutation record for attaching a root. */
+void d_shadow_attached(HDoc *d, HNode *host);
+void d_shadows_arrived(HDoc *d, HNode *root);
+/* Frees a node that is in no tree, no unit and no list, alone. */
+void d_node_free(HDoc *d, HNode *n);
 void *d_node_alloc(HDoc *d, size_t size, int64_t *why);
 void d_transfer_blocks(HDoc *to, HDoc *from);
 HDoc *d_xml_document_new(size_t budget, size_t depth, int64_t *why);
@@ -431,6 +562,9 @@ extern size_t h_reclaim_visits; /* host-only cost probe, absent from target buil
 /* The highest pin or block stamp of an arena (host-only, for the cases that
  * hold a group's stamps to its epoch). */
 uint64_t h_stamp_max(const HDoc *d);
+/* Each block on an arena's `retired` list, with the document it was retired
+ * from and its stamp (host-only, for the pin model's precision check). */
+void h_retired_each(const HDoc *d, void (*visit)(const HDoc *from, uint64_t stamp, void *context), void *context);
 #endif
 void d_unpin_collect(HDoc *d);
 void d_ref(HDoc *d, const HNode *node, bool parser, bool add);
@@ -462,14 +596,19 @@ static inline bool d_iframe(const HNode *node)
 HNode *h_parse_fragment(os64_html_document_t *doc, const HNode *context,
                        const char *utf8, size_t len, bool scripting, bool keep_root,
                        uint64_t max_work, uint64_t *work, int64_t *status);
+/* os64_html_parse_fragment_declarative with its work budget chosen. */
+HNode *h_parse_fragment_declarative(os64_html_document_t *doc, const HNode *context, const char *utf8,
+                                   size_t len, bool scripting, const os64_html_declarative_t *declarative,
+                                   uint64_t max_work, uint64_t *work, int64_t *status);
 void h_fragment_start(os64_html_parser_t *p);
 /* Give up a ledger block something may have borrowed: freed at once when no
  * pinned snapshot is older than the change that replaced it, else kept
  * until the last such pin lets go. Call it after d_version_advance. */
 void d_retire(HDoc *d, void *ptr);
 /* One more character on a TEXT node, which a snapshot taken between two
- * calls of the parser may be reading (core.c). */
-bool h_text_put(os64_html_parser_t *p, HNode *n, uint32_t cp);
+ * calls of the parser may be reading (core.c). Its bytes grow in arena `d`,
+ * the member whose node it is. */
+bool h_text_put(os64_html_parser_t *p, HDoc *d, HNode *n, uint32_t cp);
 /* Parse what is waiting, as far as the next stop (core.c). */
 void h_pump(os64_html_parser_t *p);
 /* UTF-8 as the Encoding Standard decodes it, and no NUL: the rule for text a
@@ -491,11 +630,15 @@ void h_moving(os64_html_parser_t *p);
  * with `d_parted`, naming the root of the tree the node began in
  * (`d_root`, asked before the move). */
 int64_t d_place(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *steps);
+/* The verbs' insertion test (os64_html_validate_insert), its walks counted
+ * in *steps. */
+int64_t d_may_insert(HDoc *d, HNode *parent, HNode *node, HNode *before, uint64_t *steps);
 void d_unlink(HDoc *d, HNode *node, uint64_t *steps);
 HNode *d_root(HNode *n, uint64_t *steps);
 void d_parted(HDoc *d, HNode *moved, HNode *old_root, uint64_t *steps);
-/* Seat the document's own `html` element if the document has no element. */
-void d_seat_html(HDoc *d);
+/* Seat `html`, the element a parse reserved for `document`, if the
+ * document has no element. */
+void d_seat_html(HDoc *d, HNode *document, HNode *html);
 /* `to` shares permanent parser attributes; private records and attributes
  * inline in a reclaimable fragment node are copied. */
 bool d_attrs_inherit(HDoc *d, const HNode *from, HNode *to, int64_t *why);
@@ -512,8 +655,12 @@ typedef struct {
     HNode *from, *from_prev, *from_next; /* the parent a moved node left, its siblings there */
     HNode *first;                        /* a fragment's children: the first, how many */
     size_t count;
+    HNode *adopted_from;                 /* told as the change's adopted_from (html.h) */
 } HSeen;
 void d_seen(const HDoc *d, HNode *parent, HNode *node, HNode *before, HSeen *seen);
+/* `was`, the document a node belonged to before a placement under `parent`
+ * adopted it, when it is not the parent's document; NULL when it is. */
+HNode *d_adopted_from(const HNode *was, const HNode *parent);
 void d_tell_placed(HDoc *d, HNode *parent, HNode *node, HNode *before, HNode *replaced,
                    const HSeen *seen, bool log);
 void d_tell_removed(HDoc *d, HNode *parent, HNode *node, HNode *prev, HNode *next, bool log);
@@ -541,6 +688,29 @@ bool h_nodes_push(os64_html_parser_t *p, HNodes *list, HNode *n);
 /* These helpers balance the parser-owned references without collecting
  * transient token-algorithm pointers. */
 void h_nodes_trim(os64_html_parser_t *p, HNodes *list, size_t length);
+/* A template element a declarative template made: its contents are a
+ * shadow root, whose word names the host, where an ordinary template's
+ * contents name the template. */
+static inline bool h_declarative_template(const HNode *n)
+{
+    return n->template_contents && (const HNode *)*h_word(n->template_contents) != n;
+}
+/* `n` leaving the open stack of a parse that allows declarative roots, in
+ * place of the stack dropping its reference (the callers test
+ * os64_html_parser.declarative first, so any other parse pays one pointer
+ * test a pop). A declarative template lets go of its contents, its host's
+ * root, before the stack's reference goes: a walk or a collection starting
+ * at the template would enter the root, climb from it to the host and free
+ * the host's tree. Then, in a document parse, the template is freed alone
+ * if the stack's reference was the last, at the end of the token
+ * (`left_templates`), and otherwise kept charged and counted
+ * (HDoc.templates_kept). A fragment parse keeps it: its temporary
+ * document is freed whole, and its copy indexes nodes by their count at
+ * birth (fragment.c), which a free would make collide. */
+void h_stack_leave(os64_html_parser_t *p, HNode *n);
+/* Frees `left_templates` (h_stack_leave): no handler is running that may
+ * still hold one. */
+void h_templates_free(os64_html_parser_t *p);
 void h_ref_set(os64_html_parser_t *p, HNode **slot, HNode *node);
 HNode *h_current(os64_html_parser_t *p);
 /* Keep the ordinary document dispatch to one current-node call. */
@@ -549,10 +719,15 @@ static inline HNode *h_adjusted_current(os64_html_parser_t *p)
     return p->fragment_context && p->stack.n == 1 ? (HNode *)p->fragment_context
                                                 : h_current(p);
 }
+/* The document the parser's new nodes are born into (h_node). */
+const HNode *h_birth_document(const os64_html_parser_t *p);
 HNode *h_node(os64_html_parser_t *p, os64_html_node_kind_t kind);
 void h_detach(HDoc *d, HNode *n);
 void h_unlink(HDoc *d, HNode *n);
 void h_attach(HDoc *d, HNode *parent, HNode *before, HNode *n);
+/* `n`, which the document's parser just linked: each iframe in it now
+ * connected is marked the parser's (os64_html_iframe_parsed). */
+void h_iframes_parsed(HNode *n);
 void h_link(HDoc *d, HNode *parent, HNode *before, HNode *n);
 void h_tokenize(os64_html_parser_t *p, uint32_t cp);
 void h_emit(os64_html_parser_t *p);

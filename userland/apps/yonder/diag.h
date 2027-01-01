@@ -229,6 +229,36 @@ void yonder_diag_missing(yonder_diag_t *d, const char *kind, const char *name, u
 // elements in a tree, what one cascade passed over): it holds the most
 // any look has seen, so looking twice does not count twice.
 void yonder_diag_missing_seen(yonder_diag_t *d, const char *kind, const char *name, uint32_t count);
+// Whether the census writes a member line for `name`, whatever its object
+// and whichever realm heard it, a window's or a worker's. Two rules:
+// - the name is one the platform could have: a camelCase name (a member,
+//   `connection`) or an UPPER_CASE one (a constant, `DOM_DELTA_LINE`), of
+//   letters and digits, 64 characters at most, well past the platform's
+//   longest. What a page makes up for itself is the rest (`_cache`,
+//   `$data`, `my_flag`, `__zone_symbol__x`);
+// - it is not `then`, which the language asks of every value a promise is
+//   resolved with, so a platform object handed to a promise would make a
+//   line no page asked for.
+static inline bool yonder_diag_member_counted(const char *name)
+{
+    bool upper = name[0] >= 'A' && name[0] <= 'Z', lower = name[0] >= 'a' && name[0] <= 'z';
+    if (!upper && !lower)
+        return false;
+    size_t n = 0;
+    bool lower_seen = false, underscore = false;
+    for (; name[n] != '\0'; n++) {
+        char c = name[n];
+        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (c >= 'a' && c <= 'z')
+            lower_seen = true;
+        if (c == '_')
+            underscore = true;
+        if (!letter && !(c >= '0' && c <= '9') && !(c == '_' && upper))
+            return false;
+    }
+    bool then = n == 4 && name[0] == 't' && name[1] == 'h' && name[2] == 'e' && name[3] == 'n';
+    return n <= 64 && !(upper && lower_seen && underscore) && !then;
+}
 // A FAILED line per `what` and `message`, counted.
 void yonder_diag_failed(yonder_diag_t *d, const char *what, const char *message);
 // The same line for a condition that holds rather than an event that
@@ -241,13 +271,27 @@ void yonder_diag_failed_most(yonder_diag_t *d, const char *what, const char *mes
 // A plain line, `key: value`, kept where its key was first set and
 // replaced by a later setting of the same key.
 void yonder_diag_fact(yonder_diag_t *d, const char *key, const char *value);
+// A page's script listed the own names of `object`, window or a platform
+// object the member census watches, named as that census names it
+// (`Navigator`, `Notification::` for a constructor itself): one plain line,
+// `listed: Window 3, Navigator 1`, the objects in the order first listed,
+// each with how often, written after the other plain lines and grown in
+// place (YONDER_DIAGNOSTICS.md). A fact, so neither token and no part of
+// the verdict. The record keeps the tally in a table of its own, so a
+// listing of an object listed before allocates nothing; a listing of a
+// further object past YONDER_DIAG_LISTED_MAX, or of one whose name is
+// YONDER_DIAG_LISTED_NAME or more bytes long, is counted at the line's end,
+// `, others 4`.
+#define YONDER_DIAG_LISTED_MAX 32
+#define YONDER_DIAG_LISTED_NAME 64
+void yonder_diag_listed(yonder_diag_t *d, const char *object);
 // The same line, for a fact a replay rebuilds the page from (the head, the
 // window it was read in, whether it was kept whole, how many lines its
 // index holds): it has room of its own, YONDER_DIAG_HEAD_FACTS, counted
 // apart from the ordinary facts' YONDER_DIAG_FACTS_MAX, so a page with
 // more plain lines than that never loses one of these, and neither room
 // takes a place in the other.
-#define YONDER_DIAG_HEAD_FACTS 24
+#define YONDER_DIAG_HEAD_FACTS 28
 void yonder_diag_head_fact(yonder_diag_t *d, const char *key, const char *value);
 // The same line, for a reading the reading chord keeps (its paint, its
 // script ledger, where the thread went, what its layouts needed): a reading
@@ -302,6 +346,13 @@ void yonder_diag_streamed_one(yonder_diag_t *d, const yonder_streamed_one_t *one
 // its own, YONDER_DIAG_MSE_FACTS, room for every line it writes.
 #define YONDER_DIAG_MSE_FACTS 4
 void yonder_diag_mse_fact(yonder_diag_t *d, const char *key, const char *value);
+// The same, for the window's windows block (yonder.c's diag_windows: the
+// windows its pages opened, or the one that opened it, by origin and
+// count), rewritten whole at each write of the record in a room of its own,
+// YONDER_DIAG_WINDOWS_FACTS: two lines for the window and one for each
+// link slot, the opener's among them.
+#define YONDER_DIAG_WINDOWS_FACTS 11
+void yonder_diag_windows_fact(yonder_diag_t *d, const char *key, const char *value);
 // The plain lines whose keys begin `prefix` let go, the rest kept in
 // order — and so are those of them that met no room, so a set of lines
 // rewritten whole, when there may be fewer now, is counted once.
@@ -330,15 +381,22 @@ uint64_t yonder_diag_steps(void);
 
 // The file's text, as snprintf: the length it needs, writing what fits.
 size_t yonder_diag_render(const yonder_diag_t *d, char *out, size_t cap);
+
+// The longest `data:` run a line keeps whole (above), for a writer that
+// would rather shorten the address itself and keep what it says after it.
+#define YONDER_DIAG_DATA_RUN 200
+
 // The file's name, `<host>-<seq>.txt`: the host as an address names it,
 // in the characters a file name keeps (`file` for a file's, `page` for
 // none), the sequence zero-padded to four digits so `ls` lists in browse
 // order. False when it does not fit `cap`.
 bool yonder_diag_file_name(const yonder_diag_t *d, char *out, size_t cap);
 
-// A picture's format libimage does not decode, named by its first bytes
-// for a `MISSING image` line: "svg", "webp", "avif", "ico", "tiff", or
-// "unknown".
+// What a picture's bytes are, by the first of them, whether or not yonder
+// decodes it: "png", "jpeg", "gif", "webp", "bmp", "ppm", "ico", "cur",
+// "tiff", "avif", "heif" or "jxl"; "svg", "html" or another "markup" for
+// text that opens with a tag; "unknown" for anything else. It is the name
+// in a `MISSING image` line and in what a failed picture's line says came.
 const char *yonder_diag_image_format(const uint8_t *bytes, size_t len);
 
 // The sequence a run starts from in `dir`: one past the highest a file
@@ -362,7 +420,7 @@ typedef struct yonder_diag_claim yonder_diag_claim_t;
 // had no memory, is not known to be whole on disk, so its name is not
 // known to be this claim's: it is removed, or left as a file no reader
 // takes for a page when it cannot be, and its number passed over) and
-// no `<name>.html` or `<name>.d` is there, kept or not; with
+// no `<name>.html`, `<name>.d` or `<name>.net` is there, kept or not; with
 // `keep`, `<name>.d/` is then made. The number it ends on is
 // yonder_diag_seq's. A fresh name whose folder cannot be made is claimed
 // and nothing of its page is kept. A record that finds no fresh name in
@@ -461,5 +519,23 @@ static inline uint32_t yonder_diag_sheet_identity(int32_t index, bool preload)
 int64_t yonder_diag_keep_resource(const yonder_diag_claim_t *c, yonder_diag_kept_t kind, uint32_t job,
                                   const char *url, const char *final, const char *label,
                                   const void *bytes, size_t n);
+
+// ── Keeping the messages (diagnostics_network, net_record.h) ──
+//
+// `file`, a plain name, written whole in `<name>.net/`, which the first
+// call makes. The claim found that name fresh, so a folder there when the
+// first call comes is another's: that call fails, and so does every call
+// after one that failed. 0, or negative; no claim writes nothing and
+// answers 0.
+int64_t yonder_diag_keep_net(const yonder_diag_claim_t *c, const char *file, const void *bytes, size_t n);
+// The folder's name, `<name>.net`, for the record's own words. False when
+// it does not fit `cap`.
+bool yonder_diag_net_name(const yonder_diag_t *d, char *out, size_t cap);
+// The record's messages (net_record.h), NULL for none: held beside the
+// record and never let go by it, so whoever sets it drops it before the
+// record is freed.
+struct yonder_net;
+void yonder_diag_net_set(yonder_diag_t *d, struct yonder_net *net);
+struct yonder_net *yonder_diag_net(const yonder_diag_t *d);
 
 #endif

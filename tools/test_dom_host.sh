@@ -8,10 +8,20 @@ if [ -n "${DOM_HOST_WORK:-}" ]; then
     work=$DOM_HOST_WORK
     mkdir -p "$work"
 else
+    # A failed run keeps its folder to be looked at, so each run first clears
+    # this test's old ones (tools/host_tmp_sweep.sh says which and when).
+    bash tools/host_tmp_sweep.sh os64-dom-host
     work=$(mktemp -d -t os64-dom-host.XXXXXX)
     cleanup() {
         result=$?
-        if [ "$result" -eq 0 ] && [ "${DOM_HOST_KEEP:-0}" = 0 ]; then rm -rf "$work"; else echo "DOM host artifacts: $work" >&2; fi
+        if [ "$result" -eq 0 ] && [ "${DOM_HOST_KEEP:-0}" = 0 ]; then
+            # Removed by the name mktemp gave it, never by the variable alone.
+            case "$work" in
+            */os64-dom-host.??????) rm -rf -- "$work" ;;
+            esac
+        else
+            echo "DOM host artifacts: $work (swept once stale: tools/host_tmp_sweep.sh)" >&2
+        fi
     }
     trap cleanup EXIT
 fi
@@ -40,11 +50,8 @@ localized() {
     "$@" && objcopy --localize-symbol=memcpy --localize-symbol=memmove --localize-symbol=memset \
         --localize-symbol=memcmp "$object" "$object-local"
 }
-for name in core node collection content inner_text event timer window geometry classic style mixin modern view \
-    storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr \
-    browsing crypto subtle subtle_core report document frames clone message idle animation webanimation pointer options selection importmap controls elements tables \
-    forms validity compare custom observer streams \
-    sheets point rect intersection resize kept css svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader; do
+. tools/dom_host_sources.sh
+for name in "${dom_host_libdom[@]}"; do
     test -f "userland/libdom/$name.c" || { echo "libdom implementation pending: $name.c" >&2; exit 1; }
 done
 # THE ONE DOOR (attr.c): libdom sets and removes attributes through d_set_attr
@@ -65,22 +72,27 @@ make -C userland -j8 js-runtime-test > "$work/build.log" 2>&1 || { cat "$work/bu
 flags=(-O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin
     -fno-tree-loop-distribute-patterns -fno-stack-protector -DOS64_JS_TARGET
     '-DLIBDOM_AUDIO_JS="userland/libdom/audio_context.js"' '-DLIBDOM_STREAMS_JS="userland/libdom/streams.js"' '-DLIBJS_INTL_DIR="userland/libjs/intl/"'
-    -Iuserland/libmath/include -Iuserland/libjs/port -Iuserland/libjs/include
+    -Iuserland/libmath/include -Iuserland/libmedia/include -Iuserland/libjs/port -Iuserland/libjs/include
     -Iuserland/libsvg/include -Iuserland/libpng/include -Iuserland/libcanvas/include -Iuserland/libdraw2d/include -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libxml/include -Iuserland/libpage/include
-    -Iuserland/libgarb/include -Iuserland/libway/include -Iuserland/libpage/upstream/ryu -Iuserland/libos64/include -Iabi/include
+    -Iuserland/libgarb/include -Iuserland/libway/include -Iuserland/libway -Iuserland/libpage/upstream/ryu -Iuserland/libos64/include -Iabi/include
     -Iuserland/libtls/upstream/inc -isystem userland/obj/js/upstream -fsanitize=address,undefined -fno-sanitize-recover=all
     '-DGARB_MODERN_PROBE="animation-name"')
 # Every answer the Window's name index gives, and the whole table once the
 # document has changed, is checked against a walk of the document, and a
 # disagreement stops the suite (window_index.inc).
 flags+=(-DOS64_DOM_NAME_INDEX_CHECK)
+# A runtime torn down with engine blocks still counted given out stops the
+# suite (libjs patch 0068's report, runtime.c teardown_checked).
+flags+=(-DOS64_JS_TEARDOWN_CHECK)
 # DOM_GC_STRESS=1: a whole engine collection at each of libdom's safe points
 # (report.c d_safe_point), so every mark is checked by the engine's
 # assertions many times over.
 if [ "${DOM_GC_STRESS:-0}" = 1 ]; then flags+=(-DOS64_DOM_GC_STRESS); fi
 # The engine under the sanitizers, for the second profile; quickjs.c is the
-# largest unit, so it is compiled first.
-engine_flags=("${flags[@]}" -U__linux__ -Iuserland/libjs/port/compat
+# largest unit, so it is compiled first. It is the strict engine: a native
+# returning JS_EXCEPTION with nothing pending stops the probe and names the
+# native (libjs port/strict_native.h, patch 0065).
+engine_flags=("${flags[@]}" -DOS64_JS_STRICT_NATIVE -U__linux__ -Iuserland/libjs/port/compat
     '-DCONFIG_VERSION="2026-06-04"' -Wno-unused-parameter -Wno-sign-compare
     -Wno-missing-field-initializers -Wno-implicit-fallthrough)
 engine=()
@@ -98,15 +110,9 @@ done
 # side of the mark (a style member that goes with the switch) has one to
 # hold to (tools/test_dom_modern.inc); libgarb's own suite proves the rest.
 objects=()
-for source in userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c userland/libjs/runtime/owner_incarnation.c userland/libjs/runtime/owner_tickets.c userland/libjs/intl/intl.c userland/libos64/str.c userland/libos64/fmt.c \
-    userland/libos64/text.c userland/libos64/text_cache.c userland/libos64/text_decode.c userland/libos64/text_bitmap.c \
-    userland/libos64/bidi.c userland/libos64/url.c userland/libos64/arena.c tools/test_js_port_calendar.c tools/test_dom_host.c \
-    userland/libhtml/{core,encoding,tokenizer,tree,dom,fragment,serialize,serialize_xml,shadow,range}.c userland/libxml/xml.c \
-    userland/libpage/{core,state,resolve,value,submit,encode,refresh,activate,number,range}.c \
-    userland/libpage/upstream/ryu/ryu/d2s.c \
-    userland/libgarb/{tokenize,parse,decode,dump,select,values,props,media,cascade,timing}.c \
-    userland/libsvg/{core,path,geometry,bounds,hit,stroke,scene,paint,gradient,cache}.c \
-    userland/libway/origin.c userland/libcanvas/gradient.c userland/libcanvas/core.c userland/libcanvas/path.c userland/libcanvas/shadow.c userland/libdraw2d/gradient.c userland/libdraw2d/paint.c userland/libdraw2d/stroke.c userland/libdraw2d/blur.c userland/libpng/encode.c userland/libos64/crc32.c; do
+. tools/host_build.sh
+host_suffix_table "$work"
+for source in "${host_suffix_sources[@]}" "${dom_host_support[@]}" tools/test_dom_host.c; do
     object="$work/${source//\//_}.o"
     observer=()
     if [ "$source" = userland/libjs/runtime/runtime.c ]; then
@@ -122,26 +128,29 @@ for source in userland/libjs/runtime/runtime.c userland/libjs/runtime/ledger.c u
 done
 # THE FRONT DOOR'S CASE calls libdom's exported names and nothing else, so it
 # is compiled with the public include directories alone and may not include
-# a header by a quoted path (a private header is one quote away).
-if grep -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*"' tools/test_dom_frames_door.c; then
+# a header by a quoted path (a private header is one quote away). The one
+# quoted name it may include is the inert table's rows, generated beside it;
+# gen_inert.py --check holds those rows, libdom's table and its names to the
+# same inert_rows.txt.
+if grep -n '^[[:space:]]*#[[:space:]]*include[[:space:]]*"' tools/test_dom_frames_door.c |
+    grep -v '#include "test_dom_frames_door_inert.inc"$'; then
     echo "test_dom_frames_door.c: a quoted #include (above); the door's case takes public headers alone" >&2
     exit 1
 fi
+python3 tools/gen_inert.py --check || exit 1
 compile cc -O2 -g -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector \
     -Iuserland/libdom/include -Iuserland/libhtml/include -Iuserland/libpage/include -Iuserland/libway/include \
-    -Iuserland/libjs/include -Iuserland/libos64/include -Iabi/include -fsanitize=address,undefined \
+    -Iuserland/libjs/include -Iuserland/libos64/include -Iuserland/libcanvas/include \
+    -Iuserland/libdraw2d/include -Iabi/include -fsanitize=address,undefined \
     -fno-sanitize-recover=all -c tools/test_dom_frames_door.c -o "$work/frames-door.o"
 objects+=("$work/frames-door.o")
 # Source-local interception counts binding allocations without attributing
 # engine or tree allocations to the binding's own failure sweep. The private
 # allocator name is distinct because these DSOs share one host executable.
-for name in core node collection content inner_text event timer window geometry classic style mixin modern view \
-    storage performance url encoding screen base64 implementation attr exception abort blob fetch xhr \
-    browsing crypto subtle subtle_core report document frames clone message idle animation webanimation pointer options selection importmap controls elements tables \
-    forms validity compare custom observer streams \
-    sheets point rect intersection resize kept css svg_geometry image_data canvas canvas_path canvas_path2d canvas_text canvas_image mutation walker shadow adopted range data_nodes hit audio_buffer audio_context media mse video media_session fullscreen blob_url file_reader; do
+for name in "${dom_host_libdom[@]}"; do
     object="$work/dom-$name.o"
     compile cc "${flags[@]}" -Dd_alloc=dom_host_private_alloc -Dos64_malloc=dom_host_malloc -Dos64_calloc=dom_host_calloc \
+        -Dgarb_parse_values_limited=dom_host_parse_values_limited \
         -Dos64_realloc=dom_host_realloc -Dos64_free=dom_host_free \
         -Dos64_malloc_size=dom_host_malloc_size -c "userland/libdom/$name.c" -o "$object"
     objects+=("$object")
@@ -176,11 +185,19 @@ for line in sys.stdin:
     if line.startswith("MATH_OBJS="):
         print("\n".join(shlex.split(line.split("=",1)[1])[0].split()))
 ')
+# Which profile a probe is, for a case whose check depends on it: under the
+# target engine's allocator an engine allocation reaches the count only when
+# that allocator's heap grows; under the sanitized engine every one does.
+for profile in target:false sanitized:true; do
+    echo "#include <stdbool.h>
+const bool dom_host_engine_counts_every_allocation = ${profile#*:};" > "$work/profile-${profile%%:*}.c"
+    compile cc -c "$work/profile-${profile%%:*}.c" -o "$work/profile-${profile%%:*}.o"
+done
 compiled
-compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype userland/obj/js/core.o \
-    "${maths[@]}" "${objects[@]}" -o "$work/target-core-probe"
-compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype "${engine[@]}" \
-    "${maths[@]}" "${objects[@]}" -o "$work/sanitized-core-probe"
+compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype -Wl,--wrap=os64_html_iframe_birth_owed userland/obj/js/core.o \
+    "${maths[@]}" "${objects[@]}" "$work/profile-target.o" -o "$work/target-core-probe"
+compile cc -fsanitize=address,undefined -pthread -Wl,-z,noexecstack -Wl,--wrap=d_location_exotic_install -Wl,--wrap=d_window_named_prototype -Wl,--wrap=os64_html_iframe_birth_owed "${engine[@]}" \
+    "${maths[@]}" "${objects[@]}" "$work/profile-sanitized.o" -o "$work/sanitized-core-probe"
 compiled
 if [ "${DOM_HOST_BUILD_ONLY:-0}" = 1 ]; then exit 0; fi
 for probe in target-core-probe sanitized-core-probe; do

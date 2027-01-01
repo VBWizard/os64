@@ -46,6 +46,16 @@ int64_t os64_thread(int64_t (*fn)(void *), void *arg);
 // The name is copied: the caller's buffer is its own again on return.
 int64_t os64_thread_named(int64_t (*fn)(void *), void *arg, const char *name);
 
+// The same, with a stack of `stack_bytes` for the thread (the others give
+// it 1 MiB): 0 for that default, or from 1 MiB up to 16 MiB, which the
+// thread gets exactly, rounded up to a page — /proc/self/maps' row for it
+// says so. Any other size, or one the machine cannot give now, is refused
+// (negative) and no thread is made: what runs on the thread may be sized by
+// what was asked, so it is never given less. A stack is real memory from
+// the thread's start to its end.
+int64_t os64_thread_sized(int64_t (*fn)(void *), void *arg, const char *name,
+                          uint64_t stack_bytes);
+
 // Wait for a thread and collect its value. Returns 0, or negative if the
 // handle isn't a thread. (Convenience only — os64_read on the handle does
 // exactly this.) retval may be NULL if you only want the wait.

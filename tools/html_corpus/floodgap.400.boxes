@@ -1,14 +1,14 @@
-page 624 2418
+page 825 2418
 block html 0 0 400 2418
   block body 8 8 384 2402
     block div 8 8 384 114
-      table table 8 8 616 104
-        row-group tbody 8 8 616 104
-          row tr 8 8 616 22
-            cell td 8 8 616 22
-              line 9 9 614 20 base 14
+      table table 8 8 817 104
+        row-group tbody 8 8 817 104
+          row tr 8 8 817 22
+            cell td 8 8 817 22
+              line 9 9 815 20 base 14
                 text " " 9 11 8 16 serif 16
-          row tr 8 30 616 82
+          row tr 8 30 817 82
             cell td 8 30 162 82
               block form 9 31 160 20
                 line 9 31 160 20 base 20
@@ -17,30 +17,30 @@ block html 0 0 400 2418
               block form 171 31 160 20
                 line 171 31 160 20 base 20
                   atomic input 171 31 160 20 control 1
-            cell td 332 30 162 82
-              block form 333 31 160 40
-                line 333 31 160 20 base 20
-                  atomic input 333 31 160 20 control 2
-                line 333 51 160 20 base 20
-                  atomic input 333 51 160 20 control 3
-            cell td 494 30 130 82
-              line 495 31 128 20 base 14
-                span a 527 33 96 16 link 0
-                text "View in Gopher" 527 33 96 16 serif 16 underline link 0
-              line 495 51 128 20 base 14
-                span a 507 53 36 16 link 0
-                span a 555 53 68 16 link 1
-                text "client" 507 53 36 16 serif 16 underline link 0
-                text " | " 543 53 12 16 serif 16
-                text "HELP! with" 555 53 68 16 serif 16 underline link 1
-              line 495 71 128 20 base 14
-                span a 579 73 36 16 link 1
-                text "proxy" 579 73 36 16 serif 16 underline link 1
-                text " |" 615 73 8 16 serif 16
-              line 495 91 128 20 base 14
-                span a 495 93 128 16 link 2
-                span b 495 93 128 16
-                text "www.floodgap.com" 495 93 128 16 serif 16 bold underline link 2
+            cell td 332 30 363 82
+              block form 333 31 361 43
+                line 333 31 361 23 base 23
+                  atomic input 333 31 361 23 control 2
+                line 333 54 361 20 base 20
+                  atomic input 534 54 160 20 control 3
+            cell td 695 30 130 82
+              line 696 31 128 20 base 14
+                span a 728 33 96 16 link 0
+                text "View in Gopher" 728 33 96 16 serif 16 underline link 0
+              line 696 51 128 20 base 14
+                span a 708 53 36 16 link 0
+                span a 756 53 68 16 link 1
+                text "client" 708 53 36 16 serif 16 underline link 0
+                text " | " 744 53 12 16 serif 16
+                text "HELP! with" 756 53 68 16 serif 16 underline link 1
+              line 696 71 128 20 base 14
+                span a 780 73 36 16 link 1
+                text "proxy" 780 73 36 16 serif 16 underline link 1
+                text " |" 816 73 8 16 serif 16
+              line 696 91 128 20 base 14
+                span a 696 93 128 16 link 2
+                span b 696 93 128 16
+                text "www.floodgap.com" 696 93 128 16 serif 16 bold underline link 2
       block hr 8 120 384 2
     table table 8 130 524 2044
       row-group tbody 8 130 524 2044

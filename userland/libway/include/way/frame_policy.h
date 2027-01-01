@@ -43,7 +43,8 @@
 // ── The answer ──────────────────────────────────────────────────────────
 
 // ALLOWED; one of way_frame_address's answers that load without a fetch
-// (BLANK, LOCAL) or load nothing (JAVASCRIPT); or the rule that refuses.
+// (BLANK, SRCDOC, LOCAL, DATA, BLOB) or load nothing (JAVASCRIPT); or the
+// rule that refuses.
 // The record's lines are the caller's: the server's refusals (the XFO,
 // ANCESTORS and UNREADABLE reasons), the address's and the bounds' are
 // different lines there.
@@ -58,11 +59,14 @@ typedef enum {
     WAY_FRAME_ANCESTORS,        // an enforced policy's frame-ancestors matched not every document of the chain
     WAY_FRAME_UNREADABLE,       // a framing line too long to read, or a block not walkable to its end
     WAY_FRAME_BLANK,            // no fetch: the frame's document is about:blank
-    WAY_FRAME_JAVASCRIPT,       // a javascript: address: no fetch and no script, the document stays
-    WAY_FRAME_LOCAL,            // a file: address no web page frames: the local reader's, no fetch
-    WAY_FRAME_LOCAL_REFUSED,    // a file: address under a web page (an http or https document of the chain)
+    WAY_FRAME_SRCDOC,           // no fetch: an about:srcdoc address, a srcdoc document of no bytes
+    WAY_FRAME_JAVASCRIPT,       // a javascript: address: no fetch; the code is the frame's document's to run
+    WAY_FRAME_LOCAL,            // a file: address under local pages alone: the local reader's, no fetch
+    WAY_FRAME_LOCAL_REFUSED,    // a file: address under a document that may not read one (way_file_refused)
     WAY_FRAME_RECURSION,        // the address, fragment apart, is that of a document of the chain
-    WAY_FRAME_UNSUPPORTED,      // no scheme, a scheme no navigation of this browser takes, or about: but about:blank
+    WAY_FRAME_UNSUPPORTED,      // no scheme, a scheme no navigation takes, or about: but about:blank and about:srcdoc
+    WAY_FRAME_DATA,             // no fetch: a data: address, its bytes read from the address itself
+    WAY_FRAME_BLOB,             // no fetch: a blob: address, its bytes a blob URL entry's
 } way_frame_verdict_t;
 
 // The verdict's name, lowercase words joined by '-' ("too-many",
@@ -101,11 +105,18 @@ way_frame_verdict_t way_frame_bounds(size_t depth, size_t frames);
 // one that does not parse, each of which HTML takes as about:blank.
 // `urls` and `ancestors` are the chain's addresses and origins, nearest
 // first, `n` of each; a NULL address, or a NULL `urls`, is compared with
-// nothing and is no local page's.
+// nothing.
 //
 // In this order:
 //   - nothing to resolve, or an address that matches about:blank (scheme
 //     about, path "blank", any query or fragment): BLANK, no fetch.
+//   - an address that matches about:srcdoc (scheme about, path "srcdoc",
+//     any query or fragment): SRCDOC, no fetch. A frame's own `srcdoc` is
+//     the browser's to read before it asks here; an address that names
+//     about:srcdoc is what other browsers show as an empty srcdoc
+//     document, its creator's origin and base. Asked before the recursion
+//     test, since a frame in a srcdoc document has about:srcdoc in its
+//     chain.
 //   - an address equal to one of the chain's, each without its fragment
 //     (HTML's recursion check: `src="#"` resolves to the page itself, and
 //     the depth bound alone would fetch the page once a level): RECURSION,
@@ -117,20 +128,24 @@ way_frame_verdict_t way_frame_bounds(size_t depth, size_t frames);
 //     as spelled. It is asked after BLANK, where HTML asks it before: an
 //     about:blank frame fetches nothing, so it cannot recurse, and other
 //     browsers nest about:blank frames.
-//   - javascript: JAVASCRIPT. HTML would run the script in the frame;
-//     this browser runs none from an address and fetches nothing, and the
-//     frame keeps the document it has.
-//   - file: LOCAL when every document of the chain is positively local,
-//     its address given and a file's and its origin no web page's (http
-//     or https): a local page may frame a local file, as it may follow a
-//     link to one, and with no chain (`n` 0) there is no web page above
-//     it. Any other chain is LOCAL_REFUSED: a NULL address or a NULL
-//     `urls` among them, and an about:blank document whatever its origin.
+//   - javascript: JAVASCRIPT. Nothing is fetched: the address's code runs
+//     in the document the frame shows, which is the caller's to do.
+//   - data: DATA, and blob: BLOB, under any chain (a web page's, a
+//     file's, an opaque or a sandboxed document's): each is read from
+//     memory with no request, the data: address's own bytes or the blob
+//     URL entry its address names, so mixed content has nothing to judge,
+//     and both schemes are potentially trustworthy. A top-level page's
+//     navigation to either is way_judge's, not this.
+//   - file: LOCAL when every document of the chain may read this machine's
+//     files (way_file_refused, asked of its origin, whatever its address):
+//     a local page may frame a local file, and so may its srcdoc and
+//     about:blank frames, which hold its origin. With no chain (`n` 0)
+//     nobody asks but the browser. Any other chain is LOCAL_REFUSED.
 //   - http and https: ALLOWED, a fetch, which way_frame_mixed and
 //     way_frame_framing judge on its way.
-//   - anything else, data: and blob: among them (no page navigation of
-//     this browser takes either) and about: but about:blank: UNSUPPORTED,
-//     the frame failing as a page navigation to the address fails.
+//   - anything else, about: but about:blank and about:srcdoc among it:
+//     UNSUPPORTED, the frame failing as a page navigation to the address
+//     fails.
 way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
                                       const way_origin_t *ancestors, size_t n);
 
@@ -140,7 +155,9 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
 // request and each redirect's target alike: MIXED when `url` is not
 // potentially trustworthy (way_url_trustworthy) and a document of the
 // chain prohibits mixed content (§ 4.3: the embedding document or any of
-// its ancestors). A frame is blockable content (§ 3.2), so the answer is a
+// its ancestors), or `prohibited` says one does that its origin in the
+// chain cannot: an opaque origin made for an https document, which the
+// caller knows. A frame is blockable content (§ 3.2), so the answer is a
 // refusal, never an upgrade. An address that cannot be parsed, or whose
 // parse runs out of memory, is not trustworthy.
 //
@@ -148,7 +165,7 @@ way_frame_verdict_t way_frame_address(const char *url, const char *const *urls,
 // one a sub-resource gets too: an https document. § 4.3 also counts any
 // potentially trustworthy origin, a loopback http page among them; libway
 // does not, for frames and sub-resources alike.
-way_frame_verdict_t way_frame_mixed(const char *url, const way_origin_t *ancestors, size_t n);
+way_frame_verdict_t way_frame_mixed(const char *url, const way_origin_t *ancestors, size_t n, bool prohibited);
 
 // ── May it be framed ────────────────────────────────────────────────────
 

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!-- The page's first scripts, none of which has stopped its parser. Each is
+     started when it is parsed, so what is given it before it runs changes
+     nothing: it runs once, from the address it was parsed with, or never. -->
+<html><head><meta charset="utf-8"><title>tt first</title>
+<script async id="async" src="tt_hand_first.js?1"></script>
+<script defer id="defer" src="tt_hand_first.js?2"></script>
+<script nomodule id="nomodule" src="tt_hand_first.js?3"></script>
+</head><body>
+<script src="tt_hand_steps.js"></script>
+<script>
+(function () {
+    var S = TTS, mode = location.pathname.split('/')[1];
+    ['async', 'defer', 'nomodule'].forEach(function (id) {
+        var s = document.getElementById(id);
+        s.removeAttribute('nomodule');
+        s.src = 'tt_hand_mark.js';
+        s.src = 'tt_hand_first.js?again';
+        s.append('self.__ran+="text,"');
+    });
+    addEventListener('DOMContentLoaded', function () { setTimeout(function () {
+        var marks = self.__ran;
+        S.step('first', 'given another src and text by the script after them', function () { return String(self.__first).split(',').sort().join() + ' marks ' + marks; });
+        S.go('window', function (rows) { fetch('/report?c=' + mode, {method: 'POST', body: rows.map(function (r) { return mode + '|' + r; }).join('\n') + '\nDONE\n'}); });
+    }, 400); });
+})();
+</script>
+<script>var hold = new Image(); hold.src = '/hold?c=' + location.pathname.split('/')[1];</script>
+</body></html>

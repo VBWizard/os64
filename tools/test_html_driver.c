@@ -754,6 +754,37 @@ static void encoding_exports(void)
               "document charset %s", doc->charset ? doc->charset : "(none)");
     }
     os64_html_document_free(doc);
+
+    /* An inherited encoding (a same-origin container's) is taken where
+     * nothing else names one, after a <meta> and before the default, and
+     * UTF-16 or an unknown label is passed over. */
+    static const struct {
+        const char *markup, *inherited, *want;
+        size_t text;
+    } inherit[] = {
+        {"<p>\xc3\xa9", "utf-8", "utf-8", 2},
+        {"<p>\xc3\xa9", "windows-1252", "windows-1252", 4},
+        {"<meta charset=windows-1252><p>\xc3\xa9", "utf-8", "windows-1252", 4},
+        {"\xef\xbb\xbf<p>\xc3\xa9", "windows-1252", "utf-8", 2},
+        {"<p>\xc3\xa9", "utf-16le", "windows-1252", 4},
+        {"<p>\xc3\xa9", "no-such-label", "windows-1252", 4},
+        {"<p>\xc3\xa9", NULL, "windows-1252", 4},
+    };
+    for (size_t i = 0; i < H_ARRAY(inherit); i++) {
+        os64_html_options_t io = os64_html_options_default();
+        io.inherited_charset = inherit[i].inherited;
+        allocations = 0;
+        fail_at = 0;
+        os64_html_document_t *d = parse_raw((const unsigned char *)inherit[i].markup, strlen(inherit[i].markup), 0, &io);
+        char got[16];
+        size_t got_len = 0;
+        if (d && !d->refusal)
+            collect_text(d->document, got, sizeof(got), &got_len);
+        check(d && !d->refusal && d->charset && strcmp(d->charset, inherit[i].want) == 0 && got_len == inherit[i].text,
+              "inherited %s over %s: charset %s, %zu text bytes", inherit[i].inherited ? inherit[i].inherited : "(none)",
+              inherit[i].markup, d && d->charset ? d->charset : "(none)", got_len);
+        os64_html_document_free(d);
+    }
 }
 /* These small ownership fixtures include template fragments in their walk. */
 static HNode *node_with_id(HNode *n, const char *id)
@@ -1052,9 +1083,14 @@ static void open_text_checks(void)
     check(open != NULL && open == find_named(os64_html_parser_document(p)->document, "style") &&
               open->first_child != NULL && !strcmp(open->first_child->text, "p{col"),
           "open text: the style is open, with the text that has come");
+    check(os64_html_text_unfinished(open) && !os64_html_text_unfinished(open->parent) &&
+              !os64_html_text_unfinished(open->first_child) && !os64_html_text_unfinished(NULL),
+          "open text: it is the one node whose text is unfinished");
     check(feed_text(p, "or:red}</style><title>ti") == OS64_HTML_OK &&
               os64_html_parser_open_text(p) == find_named(os64_html_parser_document(p)->document, "title"),
           "open text: the style closes and a title cut mid-text is open");
+    check(!os64_html_text_unfinished(open) && os64_html_text_unfinished(os64_html_parser_open_text(p)),
+          "open text: the style's text is finished and the title's is not");
     check(feed_text(p, "</title><p>x<textarea>ab") == OS64_HTML_OK &&
               os64_html_parser_open_text(p) != NULL && os64_html_parser_open_text(p)->first_child != NULL,
           "open text: a textarea cut mid-text is open");
@@ -1105,16 +1141,25 @@ static void stop_checks(void)
           "at a stop the tree ends with the script");
     version = os64_html_version(doc);
     size_t bytes = doc->input_bytes;
+    check(os64_html_script_stopped(one) && !os64_html_script_stopped(one->parent) &&
+              !os64_html_script_stopped(one->first_child) && !os64_html_script_stopped(NULL),
+          "stopped at: the script the parse stopped at, and no other node");
     check(feed_text(p, "<p>later") == OS64_HTML_SCRIPT && os64_html_parser_script(p) == one &&
               os64_html_version(doc) == version && doc->input_bytes == bytes + 8 && !one->next,
           "a feed while stopped is kept and counted, and parses nothing");
     status = os64_html_parser_resume(p);
     HNode *two = os64_html_parser_script(p);
+    check(!os64_html_script_stopped(one) && os64_html_script_stopped(two),
+          "stopped at: the next script, once the parse has gone on to it");
     check(status == OS64_HTML_SCRIPT && two && two != one &&
               strcmp(script_source(two), "two") == 0,
           "resume stops at the next script");
     check(!find_named(doc->document, "i"), "scripting on: noscript holds text");
-    check(os64_html_parser_resume(p) == OS64_HTML_OK && !os64_html_parser_script(p) &&
+    int64_t gone_on = os64_html_parser_resume(p);
+    check(!os64_html_script_stopped(two), "stopped at: none once the parse has gone on");
+    os64_html_script_taken(two);
+    os64_html_script_taken(NULL);
+    check(gone_on == OS64_HTML_OK && !os64_html_parser_script(p) &&
               !p->hold,
           "the last resume parses what was kept, and gives the hold back");
     version = os64_html_version(doc);
@@ -1444,9 +1489,79 @@ static bool spliced_as(os64_html_parser_t *p, const char *spliced)
     free(want);
     return same;
 }
+/* A stop is held until the host takes it, or the script writes; what a
+ * write stops the parse at is held in its turn. */
+static void stop_held_checks(void)
+{
+    os64_html_options_t on = scripted();
+    os64_html_parser_t *p = stopped_at(&on, "<script id=a>a</script><p>b<script id=b>b</script>");
+    HNode *first = os64_html_parser_script(p);
+    check(os64_html_script_stopped(first), "held: the script the parse stopped at");
+    os64_html_script_taken(first->parent);
+    check(os64_html_script_stopped(first), "held: taking another node takes nothing");
+    check(write_text(p, "<script id=w>w</script>") == OS64_HTML_SCRIPT, "held: the write stops at its script");
+    HNode *wrote = os64_html_parser_script(p);
+    check(wrote != first && !os64_html_script_stopped(first) && os64_html_script_stopped(wrote),
+          "held: the writer is running, and the script it wrote is held");
+    check(os64_html_parser_resume(p) == OS64_HTML_SCRIPT && os64_html_parser_script(p) == wrote &&
+              os64_html_script_stopped(wrote), "held: still, as the next stop");
+    os64_html_script_taken(wrote);
+    check(!os64_html_script_stopped(wrote) && os64_html_parser_script(p) == wrote, "held: no longer, once taken");
+    check(os64_html_parser_resume(p) == OS64_HTML_SCRIPT && os64_html_script_stopped(os64_html_parser_script(p)),
+          "held: the next script of the page");
+    os64_html_document_free(os64_html_parser_finish(p));
+}
+/* A script a write stopped at, passed by: the rest of the write is parsed
+ * before the writer goes on, and the writer writes after it. */
+static void write_pass_checks(void)
+{
+    os64_html_options_t on = scripted();
+    os64_html_parser_t *p = stopped_at(&on, "<body><script id=a>a</script><i>z</i>");
+    HNode *writer = os64_html_parser_script(p);
+    check(os64_html_parser_pass(p) == OS64_HTML_BAD_ARGUMENT && os64_html_script_stopped(writer),
+          "pass: refused at a stop no write made, and nothing changes");
+    check(write_text(p, "<b>x</b>") == OS64_HTML_SCRIPT && os64_html_parser_pass(p) == OS64_HTML_BAD_ARGUMENT &&
+              os64_html_parser_script(p) == writer, "pass: refused when the write stopped at nothing");
+    check(write_text(p, "<script id=w></script><u>y</u><script id=v>v</script><s>t</s>") == OS64_HTML_SCRIPT,
+          "pass: the write stops at its first script");
+    HNode *first = os64_html_parser_script(p);
+    check(first != writer && first->next == NULL && os64_html_parser_pass(p) == OS64_HTML_SCRIPT &&
+              os64_html_parser_script(p) != first && os64_html_parser_script(p) != writer &&
+              first->next != NULL && first->next->next == os64_html_parser_script(p),
+          "pass: goes on to the write's next script");
+    check(!os64_html_script_stopped(first) && os64_html_script_stopped(os64_html_parser_script(p)),
+          "pass: one passed by is held no longer, the next one is");
+    check(os64_html_parser_pass(p) == OS64_HTML_SCRIPT && os64_html_parser_script(p) == writer &&
+              !os64_html_script_stopped(writer), "pass: at the write's end the parse is with its writer, taken");
+    check(write_text(p, "<q>r</q>") == OS64_HTML_SCRIPT && os64_html_parser_script(p) == writer,
+          "pass: which writes on");
+    check(os64_html_parser_resume(p) == OS64_HTML_OK, "pass: and the page goes on after it");
+    os64_html_document_t *d = os64_html_parser_finish(p);
+    const HNode *n = writer->next;
+    static const char *const kOrder[] = {"b", "script", "u", "script", "s", "q", "i"};
+    bool order = true;
+    for (size_t i = 0; i < sizeof(kOrder) / sizeof(*kOrder); i++, n = n != NULL ? n->next : NULL)
+        order = order && n != NULL && n->name != NULL && strcmp(n->name, kOrder[i]) == 0;
+    check(order && n == NULL, "pass: everything in the order it was written, the page's own after it");
+    os64_html_document_free(d);
+
+    /* A write cut at the byte limit past such a script: what fits is parsed,
+     * the writer is still running, and the end is met when it is done. */
+    p = stopped_at(&on, "<body><script id=a>a</script><i>z</i>");
+    writer = os64_html_parser_script(p);
+    p->opt.max_bytes = os64_html_parser_document(p)->input_bytes + 20;
+    check(write_text(p, "<script></script><b>and more</b>") == OS64_HTML_SCRIPT &&
+              os64_html_parser_script(p) != writer && os64_html_parser_pass(p) == OS64_HTML_SCRIPT &&
+              os64_html_parser_script(p) == writer && writer->next != NULL && writer->next->next != NULL &&
+              strcmp(writer->next->next->name, "b") == 0, "pass: a write that was cut goes on as far as it goes");
+    check(os64_html_parser_resume(p) == OS64_HTML_TOO_LARGE, "pass: and the end is met after the writer");
+    os64_html_document_free(os64_html_parser_finish(p));
+}
 static void write_checks(void)
 {
     os64_html_options_t on = scripted();
+    stop_held_checks();
+    write_pass_checks();
 
     /* Who may write: only while the parse is stopped at a script. */
     os64_html_parser_t *p = os64_html_parser_new(&on);
@@ -1807,8 +1922,11 @@ static void known_scan(os64_html_parser_t *p)
     known_doc = &p->d->pub;
     known_add(&p->d->root);
     known_add(&p->d->html);
+    /* A declarative template is on the stack and in no tree, and no verb
+     * can name it: nothing a host is given leads to it. */
     for (size_t i = 0; i < p->stack.n; i++)
-        known_add(p->stack.v[i]);
+        if (!h_declarative_template(p->stack.v[i]))
+            known_add(p->stack.v[i]);
     for (size_t i = 0; i < p->formatting.n; i++)
         known_add(p->formatting.v[i]);
     known_add(p->form);
@@ -2446,6 +2564,8 @@ static void act_at_random(os64_html_parser_t *p, os64_html_document_t *doc, HNod
     for (unsigned turn = 2 + roll(12); turn; turn--) {
         HNode *a = roll(4) ? any_node() : roll(2) || !p->stack.n ? script
                                                                 : p->stack.v[roll((uint32_t)p->stack.n)];
+        if (h_declarative_template(a))
+            a = script;
         HNode *b = roll(5) ? any_node() : &p->d->root;
         int64_t why = OS64_HTML_OK;
         HNode *fresh = NULL;
@@ -2536,8 +2656,19 @@ static void random_walks(unsigned walks, unsigned first)
         size_t len = roll(2) ? (size_t)snprintf(markup, 2048, "%s", window()) : 0;
         if (!roll(4))
             len += (size_t)sprintf(markup + len, "<!DOCTYPE html>");
-        for (unsigned n = 20 + roll(120); n; n--)
-            len += (size_t)sprintf(markup + len, "%s", pieces[roll(H_ARRAY(pieces))]);
+        /* A quarter of the walks parse with declarative shadow roots, and
+         * half their templates ask for one. Chosen by the walk's number so
+         * the other walks roll what they always rolled. */
+        static const os64_html_declarative_t declarative = {NULL, NULL};
+        bool roots = walk % 4 == 3;
+        if (roots)
+            opt.declarative = &declarative;
+        for (unsigned n = 20 + roll(120); n; n--) {
+            const char *piece = pieces[roll(H_ARRAY(pieces))];
+            if (roots && !strcmp(piece, "<template>") && roll(2))
+                piece = roll(2) ? "<div><template shadowrootmode=open>" : "<template shadowrootmode=closed>";
+            len += (size_t)sprintf(markup + len, "%s", piece);
+        }
         size_t chunk = roll(3) ? 1 + roll(64) : 0;
         size_t abandon_at = roll(5) ? 0 : 1 + roll(6);
         os64_html_document_t *doc =
@@ -2550,6 +2681,12 @@ static void random_walks(unsigned walks, unsigned first)
         if (doc->refusal == OS64_HTML_WORK_EXHAUSTED &&
             opt.max_work == os64_html_options_default().max_work)
             safety_fail("a small document spent the whole work budget");
+        /* Nothing a host can name holds a declarative template, so each
+         * left the stack freed. */
+        os64_html_census_t census;
+        os64_html_census(doc, &census);
+        if (census.templates_kept)
+            safety_fail("a declarative template kept with nothing able to hold it");
         walk_stops += stops;
         walk_refusals += doc->refusal != 0;
         walk_abandoned += abandon_at && stops == abandon_at;
@@ -2634,11 +2771,47 @@ static void read_exact(void *p, size_t n)
 }
 #ifndef HTML_TOKENIZER_ONLY
 #include "test_html_fragment.inc"
+#include "test_html_declarative.inc"
+#include "test_html_dsd_document.inc"
+/* A node freed to its arena's free list is poisoned under AddressSanitizer
+ * (internal.h, h_slot_poison), all but the link that keeps the list, so a
+ * read through a pointer kept to it is a report; the next node made in the
+ * slot is readable again. A build without the sanitizer has nothing to
+ * check. */
+#ifdef H_POISON_SLOTS
+int __asan_address_is_poisoned(void const volatile *addr);
+#endif
+static void freed_slot_checks(void)
+{
+#ifdef H_POISON_SLOTS
+    os64_html_document_t *doc = fragment_document();
+    os64_html_census_t before, after;
+    os64_html_census(doc, &before);
+    HNode *span = os64_html_create_element(doc, OS64_HTML_NS_HTML, "span", NULL);
+    bool placed = span && os64_html_insert(doc, doc->body, span, NULL) == OS64_HTML_OK &&
+                  os64_html_remove(doc, span) == OS64_HTML_OK;
+    os64_html_census(doc, &after);
+    check(placed && after.free_slots == before.free_slots + 1, "a removed node's slot went to the free list (%zu, then %zu)",
+          before.free_slots, after.free_slots);
+    if (placed && after.free_slots == before.free_slots + 1) {
+        check(__asan_address_is_poisoned(&span->kind) && __asan_address_is_poisoned(&span->form_owner) &&
+                  __asan_address_is_poisoned(&h_meta(span)->serial),
+              "a freed node's fields are poisoned");
+        check(!__asan_address_is_poisoned(&span->next), "a freed node's free-list link is readable");
+        HNode *again = os64_html_create_element(doc, OS64_HTML_NS_HTML, "b", NULL);
+        check(again == span && !__asan_address_is_poisoned(&span->kind) &&
+                  !__asan_address_is_poisoned(&h_meta(span)->serial) && span->kind == OS64_HTML_ELEMENT,
+              "the node made in a freed slot is readable");
+    }
+    os64_html_document_free(doc);
+#endif
+}
 #endif
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--fragments")) {
         fragment_checks();
+        declarative_checks();
         printf("html fragments: %zu run, %zu failed\n", checks_run, checks_failed);
         return checks_failed ? 1 : 0;
     }
@@ -2651,6 +2824,9 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && strcmp(argv[1], "--checks") == 0) {
         fragment_checks();
+        declarative_checks();
+        dsd_document_checks();
+        freed_slot_checks();
         encoding_exports();
         form_owners();
         integration_end_tags();

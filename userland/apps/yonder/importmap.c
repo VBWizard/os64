@@ -75,6 +75,37 @@ static bool ends_with_slash(const char *text)
     return n != 0 && text[n - 1] == '/';
 }
 
+// Whether `at` begins a specifier's NUL (os64_js_module_loader_t's meta).
+static bool nul_at(const char *at)
+{
+    return (unsigned char)at[0] == 0xC0 && (unsigned char)at[1] == 0x80;
+}
+
+// `input` as a URL's parse reads the NULs in it, in memory of its own: one
+// among the controls and spaces at either end goes with them, and one
+// inside is `%00`. NULL on no memory.
+static char *nuls_read(const char *input)
+{
+    while (*input != '\0' && ((unsigned char)*input <= 0x20 || nul_at(input)))
+        input += nul_at(input) ? 2 : 1;
+    size_t end = os64_strlen(input), at = 0;
+    while (end > 0 && ((unsigned char)input[end - 1] <= 0x20 || (end > 1 && nul_at(input + end - 2))))
+        end -= (unsigned char)input[end - 1] <= 0x20 ? 1 : 2;
+    char *out = os64_malloc(end * 3 / 2 + 1);
+    for (size_t i = 0; out != NULL && i < end; i++) {
+        if (nul_at(input + i)) {
+            os64_memcpy(out + at, "%00", 3);
+            at += 3;
+            i++;
+        } else {
+            out[at++] = input[i];
+        }
+    }
+    if (out != NULL)
+        out[at] = '\0';
+    return out;
+}
+
 // The URL Standard's parse of `input` against `base` (NULL: none),
 // serialized by the page's rule, in memory of its own; NULL when it is no
 // URL (an address with no scheme included), when it is longer than an
@@ -83,7 +114,14 @@ static bool ends_with_slash(const char *text)
 // itself.
 static char *url_parse(const char *input, const char *base)
 {
-    char *out = os64_page_resolve_in_alloc(NULL, base, input);
+    const char *nul = input;
+    while (*nul != '\0' && !nul_at(nul))
+        nul++;
+    char *read = *nul != '\0' ? nuls_read(input) : NULL;
+    if (*nul != '\0' && read == NULL)
+        return NULL;
+    char *out = os64_page_resolve_in_alloc(NULL, base, read != NULL ? read : input);
+    os64_free(read);
     char scheme[OS64_URL_SCHEME_MAX];
     if (out != NULL && !os64_url_scheme_of(out, scheme, sizeof(scheme))) {
         os64_free(out);
@@ -497,8 +535,10 @@ typedef enum { MATCH_NONE, MATCH_FOUND, MATCH_BLOCKED, MATCH_FAILED } Match;
 // specifier). Every such key is a prefix of `normalized`, and of two
 // prefixes of one string the longer sorts first, so the first is the
 // longest that is there: looked up, longest first. FOUND with the answer
-// in `*out`, in memory of its own.
-static Match imports_match(const Rules *list, const char *normalized, const char *as_url, char **out)
+// in `*out`, in memory of its own. `*by` is the rule that decided, left as
+// it was when none did.
+static Match imports_match(const Rules *list, const char *normalized, const char *as_url, char **out,
+                           const Rule **by)
 {
     size_t len = os64_strlen(normalized);
     bool prefixes = as_url == NULL || special(as_url);
@@ -510,6 +550,7 @@ static Match imports_match(const Rules *list, const char *normalized, const char
         if (!found)
             continue;
         const Rule *rule = &list->rules[at];
+        *by = rule;
         if (rule->url == NULL)
             return MATCH_BLOCKED;
         if (n == len)
@@ -533,6 +574,14 @@ static Match imports_match(const Rules *list, const char *normalized, const char
 yonder_specifier_t yonder_import_map_resolve(yonder_import_map_t *window, const char *base, const char *specifier,
                                              char **out)
 {
+    return yonder_import_map_resolve_by(window, base, specifier, out, NULL);
+}
+
+yonder_specifier_t yonder_import_map_resolve_by(yonder_import_map_t *window, const char *base, const char *specifier,
+                                                char **out, yonder_specifier_block_t *block)
+{
+    if (block != NULL)
+        *block = (yonder_specifier_block_t){0};
     if (out == NULL)
         return YONDER_SPECIFIER_FAILED;
     *out = NULL;
@@ -547,6 +596,7 @@ yonder_specifier_t yonder_import_map_resolve(yonder_import_map_t *window, const 
     bool url = as_url != NULL;
     const char *normalized = url ? as_url : specifier;
     Match match = too_long ? MATCH_FAILED : MATCH_NONE;
+    const Rule *by = NULL;
     if (window != NULL) {
         // The scopes that apply, most specific first: the base URL itself,
         // then each prefix of it ending in a slash, longest first, which is
@@ -557,14 +607,16 @@ yonder_specifier_t yonder_import_map_resolve(yonder_import_map_t *window, const 
                 continue;
             const Scope *scope = scope_of(window, serialized, n, false);
             if (scope != NULL)
-                match = imports_match(&scope->rules, normalized, as_url, out);
+                match = imports_match(&scope->rules, normalized, as_url, out, &by);
         }
         if (match == MATCH_NONE)
-            match = imports_match(&window->imports, normalized, as_url, out);
+            match = imports_match(&window->imports, normalized, as_url, out, &by);
     }
     yonder_specifier_t result = match == MATCH_BLOCKED ? YONDER_SPECIFIER_BLOCKED
                               : match == MATCH_FAILED ? YONDER_SPECIFIER_FAILED
                               : match == MATCH_FOUND || url ? YONDER_SPECIFIER_OK : YONDER_SPECIFIER_BARE;
+    if (result == YONDER_SPECIFIER_BLOCKED && block != NULL)
+        *block = (yonder_specifier_block_t){copy(normalized), by->key, by->url == NULL};
     if (result == YONDER_SPECIFIER_OK && window != NULL)
         record_add(window, serialized, normalized, !url || special(as_url));
     if (result == YONDER_SPECIFIER_OK && match == MATCH_NONE) {

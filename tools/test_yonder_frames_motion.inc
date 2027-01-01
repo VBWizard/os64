@@ -65,14 +65,18 @@ static size_t frames_motion_navigated(void) {
                 "<style>@keyframes k{to{margin-left:5px}}#b{animation:k 1000s paused}</style>");
     frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
     frames_motion_settle();
-    check(frames_of(&g.page,"a")!=NULL && flow_timeline_size(frames_of(&g.page,"a")->timeline)==1,
-          "frames motion: a frame's layout builds its CSS animation into its own timeline");
+    check(frames_of(&g.page,"a")!=NULL && flow_timeline_size(frames_of(&g.page,"a")->timeline)==1 &&
+          frames_of(&g.page,"a")->laid_ticks!=0,
+          "frames motion: a frame's layout builds its CSS animation into its own timeline, and its time is kept");
     check(frames_js("document.getElementById('a').src='g.html'"),"frames motion: the parent navigates the frame");
     frames_scripts_settle();
     frames_resources();
     check(frames_of(&g.page,"a")!=NULL && frames_of(&g.page,"a")->way.doc!=NULL &&
           probe_id_in(frames_of(&g.page,"a")->way.doc,"b")!=NULL && frames_of(&g.page,"a")->timeline==NULL,
           "frames motion: a frame's timeline goes with the document it leaves");
+    check(frames_of(&g.page,"a")!=NULL && frames_of(&g.page,"a")->laid_ticks==0 &&
+          frames_of(&g.page,"a")->least_ticks==0,
+          "frames motion: and so do its layouts' times");
     (void)frames_lay_all();
     Page *a=frames_of(&g.page,"a");
     uint32_t *px=stand_in_shot();
@@ -218,18 +222,30 @@ static void frames_motion_refused_entries(void) {
 /* A frame whose trees have all gone holds back none of its page's buried
  * effects: its frame is removed, then the page's own animation is given
  * new keyframes before each of the page's layouts, and those rounds leave
- * the heap as rounds without them do. */
-static size_t frames_motion_page_rounds(bool bury) {
+ * the heap as rounds without them do. What the cascade retains between its
+ * renewals rises and falls with where a renewal lands, and rounds that
+ * bury renew it sooner, so the heap is read at renewals: the rounds run
+ * until the cascade has been renewed twice, and what stayed between the two
+ * is the rounds' own, counted with the rounds it took. */
+typedef struct { size_t blocks; int rounds; } frames_motion_rounds_t;
+static frames_motion_rounds_t frames_motion_page_rounds(bool bury) {
     char code[512];
-    size_t from=live;
-    for (int i=1;i<=FRAMES_MOTION_ROUNDS;i++) {
+    size_t floor=0;
+    int renewed=0, at=0;
+    uint64_t generation=garb_cascade_generation(g.page.cascade);
+    for (int i=1;renewed<2 && i<=FRAMES_MOTION_ROUNDS*4;i++) {
         snprintf(code,sizeof(code),"%sdocument.body.className='r%d'",
                  bury ? "panim.effect.setKeyframes([{backgroundColor:'#ff0000',marginLeft:(document.body.className"
                         "=='r0'?'1px':'2px')},{backgroundColor:'#ff0000'}]);" : "",i%2);
         check(frames_js(code),"frames motion: the page laid out again");
         frames_motion_settle();
+        if (garb_cascade_generation(g.page.cascade)==generation) continue;
+        generation=garb_cascade_generation(g.page.cascade);
+        if (renewed++==0) floor=live, at=i;
+        else return (frames_motion_rounds_t){live-floor,i-at};
     }
-    return live-from;
+    check(false,"frames motion: the rounds renewed the page's cascade twice");
+    return (frames_motion_rounds_t){0,0};
 }
 static size_t frames_motion_gone_frame(void) {
     const char *html_type="Content-Type: text/html\r\n";
@@ -243,10 +259,13 @@ static size_t frames_motion_gone_frame(void) {
     check(frames_js("document.getElementById('a').remove()"),"frames motion: the parent removes the frame");
     frames_motion_settle();
     (void)frames_motion_page_rounds(true);
-    size_t kept=frames_motion_page_rounds(false), buried=frames_motion_page_rounds(true);
-    check(frames_of(&g.page,"a")==NULL && buried==kept,
+    frames_motion_rounds_t kept=frames_motion_page_rounds(false), buried=frames_motion_page_rounds(true);
+    check(frames_of(&g.page,"a")==NULL && kept.rounds>0 && buried.rounds>0 &&
+              buried.blocks*(size_t)kept.rounds==kept.blocks*(size_t)buried.rounds,
           "frames motion: a frame whose trees have gone holds back none of its page's buried effects");
-    if (buried!=kept) printf("  %zu blocks left by burying rounds, %zu by the others\n",buried,kept);
+    if (buried.blocks*(size_t)kept.rounds!=kept.blocks*(size_t)buried.rounds)
+        printf("  %zu blocks left by %d burying rounds, %zu by %d others\n",buried.blocks,buried.rounds,
+               kept.blocks,kept.rounds);
     frames_load_drop();
     return live-before;
 }
@@ -1075,10 +1094,10 @@ static size_t frames_motion_unrecorded(void) {
         relayout(true);
         frames_motion_settle();
         Page *a=frames_of(&g.page,"a");
-        uint64_t start=frames_motion_start(a), laid_ms=g.laid_ms;
+        uint64_t start=frames_motion_start(a);
         check(a!=NULL && a->moving && start!=0 && tick_next()!=YONDER_NEVER,"frames motion: the page and a frame each tick");
-        if (stopped) g.laid_ms=MOTION_COST_MS+100;
         motion_rate_pin();
+        if (stopped) least_layout_set(&g.page,MOTION_COST_MS+100);
         cost_tree=g.page.tree; cost_us=FRAMES_MOTION_SLOW_TICK; tick_refuse_tree=g.page.tree;
         /* The ticks' stop is recorded as a failure, and a new count on the
          * badge lays the host's bars out again in a window of no size,
@@ -1097,7 +1116,6 @@ static size_t frames_motion_unrecorded(void) {
                       : "frames motion: the page's tick laid out instead costs the page its tick, and a frame nothing");
         if (!cheap) printf("  frame %lu us\n",(unsigned long)a->motion.tick.us);
         motion_rate_unpin();
-        g.laid_ms=laid_ms;
         frames_load_drop();
     }
     for (int stopped=0;stopped<2;stopped++) {
@@ -1113,7 +1131,7 @@ static size_t frames_motion_unrecorded(void) {
         check(first!=NULL && second!=NULL && start!=0 && tick_next()!=YONDER_NEVER,
               "frames motion: the page and two frames each tick");
         motion_rate_pin();
-        if (stopped) second->laid_ticks=(uint64_t)FRAMES_MOTION_SLOW_TICK*COST_TICKS_PER_US;
+        if (stopped) least_layout_set(second,MOTION_COST_MS+100);
         cost_tree=second->tree; cost_us=FRAMES_MOTION_SLOW_TICK; tick_refuse_tree=second->tree;
         frames_motion_one(start+500,1000);
         tick_refuse_tree=NULL; cost_tree=NULL;
@@ -1133,9 +1151,10 @@ static size_t frames_motion_unrecorded(void) {
 }
 
 /* JUDGED BY ITS OWN LAYOUT (cold read B): before its first frame of the
- * layouts' half, a frame is held to its own last layout, so a slow page
+ * layouts' half, a frame is held to its own quickest layout, so a slow page
  * on screen stops none of a cheap frame's animations, and a frame whose
- * own first layout was slow moves none until something changes. */
+ * own first layout was slow moves none until one of its layouts is quick
+ * (let_go_case, test_yonder_stopped.inc). */
 static size_t frames_motion_own_last(void) {
     const char *html_type="Content-Type: text/html\r\n";
     size_t before=live;
@@ -1143,15 +1162,14 @@ static size_t frames_motion_own_last(void) {
     frames_load_page(FRAMES_PAINT_PARENT FRAMES_MOTION_MOVING("a"),"https://fixture.test/page",true);
     frames_motion_settle();
     Page *a=frames_of(&g.page,"a");
-    uint64_t start=frames_motion_start(a), owed=s_frames_motion_owed, laid_ms=g.laid_ms;
-    g.laid_ms=MOTION_COST_MS+100;
+    uint64_t start=frames_motion_start(a), owed=s_frames_motion_owed;
+    least_layout_set(&g.page,MOTION_COST_MS+100);
     bool due=motion_next_of(a)!=YONDER_NEVER;
     frames_motion_one(start+500,0);
     const char *record=frames_motion_record();
     check(a!=NULL && start!=0 && due && s_frames_motion_owed==owed+1 && a->motion.layout.had &&
           strstr(record,"animations in frame")==NULL,
           "frames motion: a slow page on screen stops none of a cheap frame's animations, nor is it said of the frame");
-    g.laid_ms=laid_ms;
     frames_load_drop();
     /* A frame whose own first layout was slow. */
     motion_rate_pin();
@@ -1162,7 +1180,7 @@ static size_t frames_motion_own_last(void) {
     cost_frames=false;
     a=frames_of(&g.page,"a");
     record=frames_motion_record();
-    check(a!=NULL && a->moving && !a->motion.layout.had && counter_us(a->laid_ticks)>FRAMES_MOTION_OVER &&
+    check(a!=NULL && a->moving && !a->motion.layout.had && counter_us(a->least_ticks)>FRAMES_MOTION_OVER &&
           motion_next_of(a)==YONDER_NEVER && frames_motion_next()==YONDER_NEVER &&
           strstr(record,"animations in frame https://fixture.test/go.html: paused: the layout took")!=NULL,
           "frames motion: a frame whose own first layout was slow is held before its first frame, and it is said");
@@ -1214,6 +1232,79 @@ static size_t frames_motion_refused_layout(void) {
     tick_refuse=false;
     check(s_frames_motion_owed==owed_count && !a->motion_owed && !ticks_run(a),
           "frames motion: a tick not taken while a refusal holds stops the ticks and owes nothing");
+    /* A layout owed whatever asked for it, at the door every attempt goes
+     * through: the refusal standing there answers it, with no attempt. */
+    uint64_t given=a->tree_given;
+    a->motion_owed=true;
+    frame_lay_out_run(a,(os64_gui_rect_t){0,0,a->frame_judged.w,a->frame_judged.h},g.page.laid_zoom);
+    check(motion_refused(a) && a->tree_given==given && !a->motion_owed,
+          "frames motion: a refusal that stands answers a layout owed, which is not made");
+    frames_load_drop();
+    return live-before;
+}
+
+/* A FRAME FREED BETWEEN THE TWO PARTS of one rendering step, here with no
+ * script of the step's own run: the callbacks due, found before it went,
+ * may name it, so they are found again and it is not among them. */
+static size_t frames_motion_freed_between(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,html_type,"<p>f</p>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_motion_settle();
+    check(frames_js("document.getElementById('a').contentWindow.requestAnimationFrame(function(){})"),
+          "frames motion: a frame asks for an animation frame");
+    host_frame();
+    PassClock pass={0};
+    FramesRendering rendering={0};
+    (void)frames_web_animations(&pass,animation_time_us(),&rendering);
+    bool named=rendering.callbacks.n==1 && !rendering.ran;
+    uint64_t freed=s_frames_freed;
+    check(frames_js("document.getElementById('a').remove()"),"frames motion: the parent removes the frame");
+    frames_motion_settle();
+    check(named && frames_of(&g.page,"a")==NULL && s_frames_freed!=freed,
+          "frames motion: a frame whose callback is due is freed before the callbacks run");
+    (void)frames_animation_frames(&pass,animation_time_us(),&rendering);
+    check(rendering.callbacks.n==0,"frames motion: the callbacks due are found again once a frame is freed");
+    frame_close();
+    frames_load_drop();
+    return live-before;
+}
+
+/* A FRAME PAST THE PAINT'S BOUND has no place, whatever size its tree was
+ * laid out at: the levels a place holds are as many as the paint draws,
+ * and the climb answers that such a frame may be on the screen. A script
+ * builds the chain, and a read lays out the frame past the bound. */
+static size_t frames_motion_past_the_depth(void) {
+    size_t before=live;
+    frames_load_page("<style>html,body{margin:0}</style>","https://fixture.test/page",true);
+    frames_motion_settle();
+    char code[600];
+    snprintf(code,sizeof(code),
+             "var d=document,f;for(var i=0;i<%d;i++){f=d.createElement('iframe');f.id='k';"
+             "f.style.cssText='display:block;border:0;width:300px;height:200px';"
+             "(d.body||d.documentElement).appendChild(f);d=f.contentDocument}",FRAME_PAINT_DEPTH+1);
+    check(frames_js(code),"frames motion: a script builds a chain of frames one past the paint's bound");
+    frames_motion_settle();
+    /* The record's badge lays the window out, which has no size here. */
+    g.view.bounds=(os64_gui_rect_t){0,0,800,600};
+    snprintf(code,sizeof(code),"var d=document;for(var i=0;i<%d;i++)d=d.getElementById('k').contentDocument;"
+             "d.documentElement.getBoundingClientRect()",FRAME_PAINT_DEPTH+1);
+    check(frames_js(code),"frames motion: a script reads a box in the last of them");
+    Page *past=&g.page;
+    for (Page *k=frames_of(past,"k");k!=NULL;k=frames_of(k,"k")) past=k;
+    Page *last=past->parent;
+    bool built=frame_depth(past)==FRAME_PAINT_DEPTH+1 && past->tree!=NULL && last!=NULL && last->tree!=NULL;
+    check(built,"frames motion: the frame past the bound has a tree, as has the last one drawn");
+    if (built) {
+        check(frame_place(last) && last->place.depth==FRAME_PAINT_DEPTH,
+              "frames motion: a frame at the paint's bound has a place, a level for each frame down to it");
+        int32_t w=past->laid_width, h=past->laid_height;
+        past->laid_width=300; past->laid_height=200;
+        past->place.judged=false;
+        check(!frame_place(past),"frames motion: a frame past the paint's bound has none");
+        past->laid_width=w; past->laid_height=h;
+    }
     frames_load_drop();
     return live-before;
 }
@@ -1355,13 +1446,46 @@ static size_t frames_motion_struck(void) {
         bool active=s_fs.active; const os64_html_node_t *top=s_fs.top;
         if (how==2 && a!=NULL) s_fs.active=true, s_fs.top=a->frame;
         if (how==0) frame_tree_drop(a);
-        else frames_going(a);
+        else frames_going(a,true);
         bool after=i!=NULL && frame_place(i);
         s_fs.active=active; s_fs.top=top;
         static const char *const what[]={"frames motion: a frame holding a moving frame loses its tree: it is not shown",
             "frames motion: a frame holding a moving frame goes: it is not shown",
             "frames motion: a frame holding a moving frame goes under the full screen layer: it is not shown"};
         check(shown && !after,what[how]);
+        frames_load_drop();
+    }
+    return live-before;
+}
+
+/* A TREE LET GO FOR THE ROOM, whose layout stopped partway and whose retry
+ * is refused, strikes the places of the moving frames inside it: with no
+ * tree given in its place, nothing else says they moved. The frame holding
+ * the moving one, then the page on screen. */
+static size_t frames_motion_reclaimed(void) {
+    const char *html_type="Content-Type: text/html\r\n";
+    size_t before=live;
+    for (int root=0;root<2;root++) {
+        fake_answer(NULL,"https://fixture.test/go.html",200,html_type,FRAMES_MOTION_CHILD("") FRAMES_MOTION_GO);
+        fake_answer(NULL,"https://fixture.test/o.html",200,html_type,
+                    "<style>html,body{margin:0}iframe{width:100px;height:50px;border:0}</style><iframe id=i src=go.html></iframe>");
+        frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=o.html></iframe>","https://fixture.test/page",true);
+        frames_motion_settle();
+        frames_motion_settle();
+        Page *a=frames_of(&g.page,"a"), *i=a!=NULL ? frames_of(a,"i") : NULL;
+        bool shown=i!=NULL && i->moving && frame_place(i);
+        uint64_t given=s_trees_given;
+        Page *held=root ? &g.page : a;
+        geometry_partial_doc=held!=NULL ? page_doc(held) : NULL;
+        geometry_refused_doc_tries=0;
+        if (root) (void)relayout(true);
+        else if (a!=NULL) frame_lay_out_run(a,(os64_gui_rect_t){0,0,a->laid_width,a->laid_height},g.page.laid_zoom);
+        bool gone=held!=NULL && held->tree==NULL && geometry_refused_doc_tries==1 && s_trees_given==given;
+        geometry_partial_doc=geometry_refuse_doc=NULL;
+        check(shown && gone,root ? "frames motion: the page on screen's tree goes for the room, its retry refused"
+                                 : "frames motion: a frame's tree goes for the room, its retry refused");
+        check(i!=NULL && !frame_place(i),"frames motion: and the moving frame inside it is not shown");
+        (void)relayout(true);
         frames_load_drop();
     }
     return live-before;
@@ -2428,6 +2552,59 @@ static size_t frames_motion_controls(void) {
     return live-before;
 }
 
+/* A FRAME'S TRANSITION EVENTS, the reset idiom in its own realm
+ * (TRANSITIONS.md § 8): a listener on #a's transitionend that reads layout
+ * lays the frame out inside the frame's update step, which cancels #b's
+ * transition; that step never listed the cancel, so the frame's Page is
+ * not settled (transitions_stepped), and the next display frame's step
+ * sends #b's cancel at the time it was cancelled, after #a's end. A pass
+ * here is the window loop's, in its order: the display frame's start, the
+ * turns, the settle, the motion's tick, the frames' gathering (a task may
+ * have written into the frame's document) and their layouts, and the
+ * paint. */
+static void frames_tr_pass(uint64_t at) {
+    now_ms=at;
+    host_frame();
+    bool ready=transitions_ready();
+    (void)turns_pass();
+    if (transitions_settle_owed(ready)) transitions_settle();
+    motion_tick();
+    frames_resources();
+    (void)frames_lay_all();
+    ticks_before_paint();
+    host_paint(1000);
+    motion_painted();
+    frame_close();
+}
+static size_t frames_motion_transition_events(void) {
+    size_t before=live;
+    fake_answer(NULL,"https://fixture.test/f.html",200,"Content-Type: text/html\r\n",
+        "<style>html,body{margin:0}#a{transition:width 100ms linear;width:100px;height:10px}"
+        "#b{transition:width 200ms linear;width:100px;height:10px}#a.off,#b.off{width:300px}</style>"
+        "<div id=a></div><div id=b></div><p id=log>-</p><script>var L=document.getElementById('log');"
+        "for(const id of ['a','b'])for(const t of ['transitionrun','transitionstart','transitionend',"
+        "'transitioncancel'])document.getElementById(id).addEventListener(t,e=>{L.textContent+=id+'.'+"
+        "e.type.slice(10)+':'+e.elapsedTime+'|'});"
+        "document.getElementById('a').addEventListener('transitionend',()=>{var b=document.getElementById('b');"
+        "b.style.transition='none';b.style.width='100px';void b.offsetWidth;b.style.transition='';});</script>");
+    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a src=f.html></iframe>","https://fixture.test/page",true);
+    frames_motion_settle();
+    uint64_t at=now_ms;
+    check(frames_js("var d=document.getElementById('a').contentWindow.document;"
+                    "d.getElementById('a').className='off';d.getElementById('b').className='off'"),
+          "frames motion transitions: the frame's two class changes");
+    for (int i=1;i<=20;i++)
+        frames_tr_pass(at+(uint64_t)i*20);
+    Page *a=frames_of(&g.page,"a");
+    const char *got=a!=NULL ? frames_text_in(a,"log") : "(no frame)";
+    check(os64_streq(got,"-a.run:0|a.start:0|b.run:0|b.start:0|a.end:0.1|b.cancel:0.1|"),
+          "frames motion transitions: the cancel a listener's read made, at its time, after the end");
+    if (!os64_streq(got,"-a.run:0|a.start:0|b.run:0|b.start:0|a.end:0.1|b.cancel:0.1|"))
+        printf("  log %s\n",got);
+    frames_load_drop();
+    return live-before;
+}
+
 static void frames_motion_cases(void) {
     if (!s_frames_switch) {
         /* Frames off: no Page, no member, nothing of it drawn. */
@@ -2449,7 +2626,9 @@ static void frames_motion_cases(void) {
         frames_motion_unrecorded,frames_motion_own_last,frames_motion_refused_layout,frames_motion_owed_later,frames_motion_counts,
         frames_motion_struck,frames_motion_came_in_refused,frames_motion_step_script,frames_motion_asked_in_step,
         frames_motion_scrolls,frames_motion_two_levels,frames_motion_stamp_view,frames_motion_grouped,
-        frames_motion_resets,frames_motion_forced,frames_motion_charged,frames_motion_answered,frames_motion_controls};
+        frames_motion_resets,frames_motion_forced,frames_motion_charged,frames_motion_answered,frames_motion_controls,
+        frames_motion_transition_events,frames_motion_freed_between,frames_motion_past_the_depth,
+        frames_motion_reclaimed};
     static const char *const names[]={"frames motion: the effects' drop returns the heap",
         "frames motion: the navigated frame's drop returns the heap",
         "frames motion: the buried effects' drop returns the heap",
@@ -2489,7 +2668,11 @@ static void frames_motion_cases(void) {
         "frames motion: the forced whole views' drop returns the heap",
         "frames motion: the charged whole views' drop returns the heap",
         "frames motion: the answered trees' drop returns the heap",
-        "frames motion: the moving controls' drop returns the heap"};
+        "frames motion: the moving controls' drop returns the heap",
+        "frames motion: the transition events' drop returns the heap",
+        "frames motion: the frame freed between the parts' drop returns the heap",
+        "frames motion: the chain past the bound's drop returns the heap",
+        "frames motion: the trees let go for the room's drop returns the heap"};
     /* Each run twice: the second returns the heap (the first may make what
      * the program keeps once made). */
     for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {

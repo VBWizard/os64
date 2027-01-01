@@ -213,9 +213,16 @@ A cleared timer whose callback is running finishes running.
 `form.submit()` and `form.reset()` (and `element.click()` on a link or
 button, which the old web uses for "submit on Enter"): libdom records the
 ask in the dom (one slot: the LAST ask of a task wins, as the last
-`location=` wins in a browser) and returns to the script. After the task
+`location=` wins in a browser) and returns to the script. A link's ask
+carries what the link said when its click's listeners had run (its
+address against the base then, `target`, `rel`, `download`:
+`os64_page_link_ask`) and not the link, so what the script does to the
+link or its page after that, taking it out included, changes nothing
+followed, as in Chrome 159; a `#name` in it is looked for in the page as
+it is at the follow. After the task
 ends, yonder reads it with `os64_dom_take_navigation(dom, &ask)` and
-performs it — through `os64_page_activate` and `request_navigate` with
+performs it — through `os64_page_activate` (a link through
+`os64_page_activate_link_ask`) and `request_navigate` with
 `WAY_ASK_GO` for a URL or a form (DOM.md § The event loop: "the page chose
 where and nobody pressed anything"; the refresh chain cap applies, and a
 script cannot take a person from https to http without the bar), through
@@ -243,7 +250,8 @@ parser with scripting on). When a verb CONNECTS a script element that is
 not already started and not from innerHTML (`appendChild` of a script
 made with `createElement`, the old web's dynamic loader), libdom tells
 the host through `options.script_connected(opaque, node)`, and the host
-queues it (below).
+queues it (below), or answers RUN for a classic inline one, which libdom
+runs inside the verb (SCRIPT_INSIDE.md).
 
 ## The loop, in yonder
 
@@ -262,7 +270,8 @@ holds instead, all as NODES with holds (never values):
 - `async[]`: `async` scripts and connected scripts with `src`, run as
   each arrives, in arrival order;
 - `ready[]`: scripts whose source is in hand and whose turn it is: an
-  inline connected script, an arrived async script, the next deferred
+  import map a script connected (or an inline one refused, to be reported
+  in its turn), an arrived async script, the next deferred
   script once the parse has ended — one is run per turn.
 
 The runtime and dom are created at the FIRST script that will run, which
@@ -276,6 +285,9 @@ the models, as D5b orders it. The script host also carries the page's
 execution limit, read from the setting when the host is made.
 
 ### The stream's turn
+
+(Steps 6 and 7 are the order D7 was built with. LOAD_ORDER.md holds what
+runs between the parse's end and `load`, and in what order.)
 
 `stream_turn` today feeds a slice and resumes every stop. After D7:
 
@@ -566,9 +578,9 @@ record:
    from its first stop: at every stop and at `end`, the `link
    rel=stylesheet` and `style` elements the tree holds that the table does
    not are added in document order — a `style` parsed at once as
-   `sheets_start` parses it, a `link` sent as `sheet_fetch` sends it, with
-   the stream's serial, so `sheet_arrived` finds the stream's page as a
-   third home beside the coming page and the page on screen. Whether the
+   `sheets_start` parses it, a `link` sent as `sheet_fetch` sends it, its
+   entry one `sheet_arrived` finds in the stream's page as a third home
+   beside the coming page and the page on screen. Whether the
    new elements come from a model built on the partial tree or a walk of
    the tree since the last look is the builder's, measured on the saved
    Wikipedia page as item 3 says. At `stream_finish` the table MOVES to the
@@ -681,7 +693,6 @@ Then the guest, on a scratch copy of the image, never Chris's, with
 
 | Debt | Why it waits | Trigger |
 |---|---|---|
-| An inserted INLINE script runs at the next task, not synchronously inside `appendChild` | the standard runs it inside the verb; that is a nested evaluation libjs refuses by contract, and the old web's dynamic loader uses `src` | a page that depends on the synchronous run |
 | `load` does not wait for pictures | the old web's `onload` wants the tree; waiting on lazily fetched pictures would hold `load` for a scroll | a page whose `onload` reads a picture's size (D10 has the reader) |
 | `mousemove` and `keypress` repeat rate | one dispatch per GUI event, each a task; a page that listens to `mousemove` pays a task per pointer sample | a page whose drag is visibly slow |
 | `window.open`, `window.close`, `window.name` | tabs and popups are a different browser | a page that cannot be used without a popup |

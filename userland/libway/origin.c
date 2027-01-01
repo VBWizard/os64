@@ -4,6 +4,7 @@
 // rule is one function; the job and libdom only ever ask these.
 
 #include "way/origin.h"
+#include "way/suffix.h"
 #include "os64/fmt.h"
 #include "os64/lock.h"
 #include "os64/mem.h"
@@ -105,7 +106,8 @@ static bool is_token(const char *s, size_t len)
 // ── Origins ─────────────────────────────────────────────────────────────
 
 // The URL Standard's special schemes with a host, and their ports. file is
-// special too, and its origin is opaque: os64 treats every file as its own.
+// special too, and its origin is opaque: os64 treats every file as its own
+// (way_origin_t's `file` mark says it was a file's).
 uint16_t way_scheme_default_port(const char *scheme)
 {
     static const struct { const char *scheme; uint16_t port; } kSpecial[] = {
@@ -124,40 +126,51 @@ static void opaque(way_origin_t *out, uint64_t id)
     out->id = id;
 }
 
-void way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out)
+bool way_origin_of(const char *url, uint64_t opaque_id, way_origin_t *out)
 {
     if (url == NULL) {
         opaque(out, opaque_id);
-        return;
+        return true;
+    }
+    char scheme[OS64_URL_SCHEME_MAX];
+    bool schemed = os64_url_scheme_of(url, scheme, sizeof(scheme));
+    // A file's origin is opaque whatever follows the scheme, and the URL
+    // parser refuses the usual spelling, file:/// with no host.
+    if (schemed && os64_streq(scheme, "file")) {
+        opaque(out, opaque_id);
+        out->file = true;
+        return true;
     }
     // URL § origin: a blob: URL has its inner URL's origin when that is
     // http or https, and an opaque one otherwise.
-    char scheme[OS64_URL_SCHEME_MAX];
-    if (os64_url_scheme_of(url, scheme, sizeof(scheme)) && os64_streq(scheme, "blob")) {
+    if (schemed && os64_streq(scheme, "blob")) {
         const char *inner = url + 5;
         char inner_scheme[OS64_URL_SCHEME_MAX];
         if (os64_url_scheme_of(inner, inner_scheme, sizeof(inner_scheme)) &&
             (os64_streq(inner_scheme, "http") || os64_streq(inner_scheme, "https"))) {
-            way_origin_of(inner, opaque_id, out);
-            return;
+            return way_origin_of(inner, opaque_id, out);
         }
         opaque(out, opaque_id);
-        return;
+        return true;
     }
     os64_url_t *parsed = os64_malloc(sizeof(*parsed));
-    if (parsed == NULL || os64_url_parse(url, parsed) != OS64_URL_OK) {
-        os64_free(parsed);
+    if (parsed == NULL) {
         opaque(out, opaque_id);
-        return;
+        return false;
     }
-    way_origin_of_url(parsed, opaque_id, out);
+    if (os64_url_parse(url, parsed) != OS64_URL_OK)
+        opaque(out, opaque_id);
+    else
+        way_origin_of_url(parsed, opaque_id, out);
     os64_free(parsed);
+    return true;
 }
 
 void way_origin_of_url(const os64_url_t *url, uint64_t opaque_id, way_origin_t *out)
 {
     if (way_scheme_default_port(url->scheme) == 0) {
         opaque(out, opaque_id);
+        out->file = os64_streq(url->scheme, "file");
         return;
     }
     os64_memset(out, 0, sizeof(*out));
@@ -173,15 +186,26 @@ bool way_origin_same(const way_origin_t *a, const way_origin_t *b)
     return a->port == b->port && os64_streq(a->scheme, b->scheme) && os64_streq(a->host, b->host);
 }
 
+// The host half of a tuple origin's site (HTML § obtain a site): its
+// registrable domain (way/suffix.h), or the host itself where it has none,
+// an IP literal or a host that is itself a public suffix. Two hosts are of
+// one site exactly when these are equal, which is HTML's "the same host,
+// or the same non-null registrable domain": a host with none cannot equal
+// another's registrable domain, since that domain is its own.
+static const char *host_site(const char *host)
+{
+    const char *site = way_suffix_site(host);
+    return site != NULL ? site : host;
+}
+
 bool way_origin_same_site(const way_origin_t *a, const way_origin_t *b)
 {
     // HTML § same site: two opaque origins are same site when they are the
-    // same origin. A tuple's site is its scheme and its host's registrable
-    // domain; without the public-suffix list (DEBTS) the host itself stands
-    // in for that, which only ever splits one site into several.
+    // same origin; two tuples when their schemes are the same and their
+    // hosts are of one site.
     if (a->opaque || b->opaque)
         return way_origin_same(a, b);
-    return os64_streq(a->scheme, b->scheme) && os64_streq(a->host, b->host);
+    return os64_streq(a->scheme, b->scheme) && os64_streq(host_site(a->host), host_site(b->host));
 }
 
 // An IPv6 literal (os64's URL keeps it without its brackets, so it holds a
@@ -198,29 +222,11 @@ bool way_host_is_ip(const char *host)
     return !letters && host[0] != '\0';
 }
 
-// The last two labels of a host, or the whole of a host with fewer.
-static const char *last_two_labels(const char *host)
-{
-    size_t n = os64_strlen(host);
-    int32_t dots = 0;
-    for (size_t i = n; i > 0; i--)
-        if (host[i - 1] == '.' && ++dots == 2)
-            return host + i;
-    return host;
-}
-
 way_site_t way_origin_site(const way_origin_t *a, const way_origin_t *b)
 {
     if (way_origin_same(a, b))
         return WAY_SITE_SAME_ORIGIN;
-    if (a->opaque || b->opaque || !os64_streq(a->scheme, b->scheme))
-        return WAY_SITE_CROSS_SITE;
-    if (os64_streq(a->host, b->host))
-        return WAY_SITE_SAME_SITE;
-    if (way_host_is_ip(a->host) || way_host_is_ip(b->host) ||
-        !os64_streq(last_two_labels(a->host), last_two_labels(b->host)))
-        return WAY_SITE_CROSS_SITE;
-    return WAY_SITE_UNKNOWN;
+    return way_origin_same_site(a, b) ? WAY_SITE_SAME_SITE : WAY_SITE_CROSS_SITE;
 }
 
 bool way_origin_serialize(const way_origin_t *o, char *out, size_t cap)
@@ -231,6 +237,19 @@ bool way_origin_serialize(const way_origin_t *o, char *out, size_t cap)
         ? os64_snprintf(out, cap, "%s://%s:%u", o->scheme, o->host, (unsigned)o->port)
         : os64_snprintf(out, cap, "%s://%s", o->scheme, o->host);
     return n > 0 && (size_t)n < cap;
+}
+
+bool way_file_refused(const way_origin_t *asker, const char *url)
+{
+    char scheme[OS64_URL_SCHEME_MAX];
+    if (!os64_url_scheme_of(url, scheme, sizeof(scheme)) || !os64_streq(scheme, "file"))
+        return false;
+    return asker == NULL || !asker->opaque || !asker->file;
+}
+
+bool way_origin_named(const way_origin_t *o)
+{
+    return o->opaque || o->scheme[0] != '\0';
 }
 
 bool way_origin_prohibits_mixed(const way_origin_t *page)
@@ -699,9 +718,7 @@ int32_t way_cors_unsafe_names(const char *block, size_t len, char *out, size_t c
 
 // ── MIME types ──────────────────────────────────────────────────────────
 
-// MIME Sniffing's "HTTP quoted-string token code point": tab, the printable
-// ASCII range and the bytes a header's isomorphic decoding makes U+0080..FF.
-static bool quoted_token_byte(unsigned char c)
+bool way_mime_quoted_byte(unsigned char c)
 {
     return c == 0x09 || (c >= 0x20 && c <= 0x7E) || c >= 0x80;
 }
@@ -777,7 +794,7 @@ static bool mime_walk(const char *value, size_t len, char *essence, size_t ecap,
                         c = value[at++];
                     }
                 }
-                if (!quoted_token_byte((unsigned char)c))
+                if (!way_mime_quoted_byte((unsigned char)c))
                     valid = false;
                 if (got_len + 1 < sizeof(got))
                     got[got_len++] = c;
@@ -796,7 +813,7 @@ static bool mime_walk(const char *value, size_t len, char *essence, size_t ecap,
             if (to == from)
                 continue;
             for (size_t i = from; i < to; i++) {
-                if (!quoted_token_byte((unsigned char)value[i]))
+                if (!way_mime_quoted_byte((unsigned char)value[i]))
                     valid = false;
                 if (got_len + 1 < sizeof(got))
                     got[got_len++] = value[i];
@@ -881,6 +898,31 @@ bool way_mime_extract(const char *value, size_t len, char *essence, size_t ecap,
     size_t part_len;
     bool own;
     return mime_extract(value, len, essence, ecap, charset, ccap, &part, &part_len, &own);
+}
+
+bool way_mime_of_headers(const char *headers, size_t len, char *essence, size_t ecap, char *charset, size_t ccap)
+{
+    essence[0] = '\0';
+    if (charset != NULL)
+        charset[0] = '\0';
+    char *types = os64_malloc(len + 1);
+    if (types == NULL)
+        return false;
+    // Each value came with its name, the colon and the line's end, so the
+    // values and a comma between them fit in the block's own length.
+    size_t at = 0, n = 0;
+    way_header_t h;
+    while (way_header_next(headers, len, &at, &h)) {
+        if (!is_nocase(h.name, h.name_len, "Content-Type"))
+            continue;
+        if (n != 0)
+            types[n++] = ',';
+        os64_memcpy(types + n, h.value, h.value_len);
+        n += h.value_len;
+    }
+    (void)way_mime_extract(types, n, essence, ecap, charset, ccap);
+    os64_free(types);
+    return true;
 }
 
 bool way_mime_extract_serialized(const char *value, size_t len, char *out, size_t cap)
@@ -1025,6 +1067,7 @@ void way_request_start(way_request_t *r, const char *url)
 {
     r->tainting = WAY_TAINT_BASIC;
     r->rtaint = WAY_RTAINT_SAME_ORIGIN;
+    r->left = false;
     way_origin_of(url, 0, &r->current);
     r->urls = 1;
 }
@@ -1043,6 +1086,11 @@ const char *way_refusal_name(way_refusal_t why)
     return "?";
 }
 
+bool way_request_mixed(const way_request_t *r, const char *url)
+{
+    return way_mixed_blocked(&r->origin, url) || (r->prohibits_mixed && !way_url_trustworthy(url));
+}
+
 way_hop_t way_main_fetch(way_request_t *r, const char *url, way_refusal_t *why)
 {
     *why = WAY_REFUSE_NONE;
@@ -1054,7 +1102,7 @@ way_hop_t way_main_fetch(way_request_t *r, const char *url, way_refusal_t *why)
         *why = WAY_REFUSE_PORT;
         return WAY_HOP_REFUSED;
     }
-    if (way_mixed_blocked(&r->origin, url)) {
+    if (way_request_mixed(r, url)) {
         *why = WAY_REFUSE_MIXED;
         return WAY_HOP_REFUSED;
     }
@@ -1119,16 +1167,21 @@ bool way_origin_header(const way_request_t *r, const char *url, char *out, size_
 {
     if (r->tainting == WAY_TAINT_CORS)
         return way_request_origin(r, out, cap);
-    if (os64_streq(r->method, "GET") || os64_streq(r->method, "HEAD"))
+    if ((os64_streq(r->method, "GET") || os64_streq(r->method, "HEAD")) &&
+        !(r->names_origin && r->mode == WAY_MODE_CORS))
         return false;
     if (!way_request_origin(r, out, cap))
         return false;
     if (r->mode == WAY_MODE_CORS)
         return true;
+    if (r->left)
+        return os64_strcopy(out, cap, "null") < cap;
+    if (r->post_names_origin)
+        return true;
     way_origin_t to;
     way_origin_of(url, 0, &to);
     bool null = false;
-    switch (r->policy) {
+    switch (way_policy_or(r->policy, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN)) {
     case WAY_POLICY_NO_REFERRER:
         null = true;
         break;
@@ -1148,38 +1201,188 @@ bool way_origin_header(const way_request_t *r, const char *url, char *out, size_
     return true;
 }
 
-// Referrer Policy § 8.4 "strip url for use as a referrer": the address
-// without its fragment (os64's URL never holds userinfo), or its origin
-// alone as a URL ("https://a.test/"). Only http(s) pages are referrers
-// here; the standard lets file: be one, Chrome does not, and neither does
-// way_referrer.
-static bool strip_referrer(const char *referrer, bool origin_only, char *out, size_t cap)
+bool way_navigation_origin(const way_metadata_t *m, way_policy_t policy, bool left, const way_origin_t *to,
+                           char *out, size_t cap)
 {
-    if (!http_scheme(referrer))
+    if (m->site == WAY_SITE_NONE)
         return false;
+    way_request_t r = {
+        .origin = m->origin, .mode = WAY_MODE_NO_CORS, .method = "POST", .tainting = WAY_TAINT_BASIC, .policy = policy,
+        .left = left,
+    };
+    // An origin's text is an address of it, and of an address the rules
+    // read its origin alone.
+    char at[WAY_ORIGIN_TEXT_MAX];
+    return way_origin_serialize(to, at, sizeof(at)) && way_origin_header(&r, at, out, cap);
+}
+
+way_policy_t way_policy_or(way_policy_t word, way_policy_t document)
+{
+    if ((unsigned)word < WAY_POLICY_UNSAID)
+        return word;
+    return (unsigned)document < WAY_POLICY_UNSAID ? document : WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN;
+}
+
+// The origin of the page at `page`, false when it can be no referrer: only
+// an http(s) page is one here (the standard lets file: be one, and Chrome
+// does not). Read from the address up to its path, since a page may stand at
+// one longer than OS64_URL_REF_MAX, which os64_url_parse refuses whole.
+static bool referrer_origin(const char *page, way_origin_t *out)
+{
+    if (!http_scheme(page))
+        return false;
+    char start[OS64_URL_SCHEME_MAX + OS64_URL_HOST_MAX + sizeof("://:65535")];
+    const char *host = page;
+    while (*host != ':')
+        host++;
+    host++;
+    while (*host == '/')
+        host++;
+    size_t n = (size_t)(host - page);
+    while (page[n] != '\0' && page[n] != '/' && page[n] != '?' && page[n] != '#')
+        n++;
+    if (n >= sizeof(start))
+        return false;
+    os64_memcpy(start, page, n);
+    start[n] = '\0';
+    way_origin_of(start, 0, out);
+    return !out->opaque;
+}
+
+// Referrer Policy § 8.4 "strip url for use as a referrer": the address
+// without its fragment (os64's URL never holds userinfo).
+static bool strip_referrer(const char *referrer, char *out, size_t cap)
+{
     os64_url_t *u = os64_malloc(sizeof(*u));
     if (u == NULL)
         return false;
-    bool ok = os64_url_parse(referrer, u) == OS64_URL_OK;
-    if (ok && origin_only)
-        os64_strcopy(u->path, sizeof(u->path), "/");
-    ok = ok && os64_url_spell(u, out, cap);
+    bool ok = os64_url_parse(referrer, u) == OS64_URL_OK && os64_url_spell(u, out, cap);
     os64_free(u);
     return ok;
 }
 
-bool way_referrer_for(const way_request_t *r, const char *referrer, const char *url, char *out,
-                      size_t cap)
+static const char *const kPolicyNames[WAY_POLICY_UNSAID] = {
+    [WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN] = "strict-origin-when-cross-origin",
+    [WAY_POLICY_NO_REFERRER] = "no-referrer",
+    [WAY_POLICY_NO_REFERRER_WHEN_DOWNGRADE] = "no-referrer-when-downgrade",
+    [WAY_POLICY_SAME_ORIGIN] = "same-origin",
+    [WAY_POLICY_ORIGIN] = "origin",
+    [WAY_POLICY_STRICT_ORIGIN] = "strict-origin",
+    [WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN] = "origin-when-cross-origin",
+    [WAY_POLICY_UNSAFE_URL] = "unsafe-url",
+};
+
+const char *way_policy_name(way_policy_t policy)
 {
-    if (referrer == NULL || referrer[0] == '\0' || r->policy == WAY_POLICY_NO_REFERRER)
+    return (unsigned)policy < WAY_POLICY_UNSAID ? kPolicyNames[policy] : "";
+}
+
+bool way_policy_named(const char *word, size_t len, way_policy_t *policy)
+{
+    for (size_t i = 0; i < WAY_POLICY_UNSAID; i++)
+        if (is_nocase(word, len, kPolicyNames[i])) {
+            *policy = (way_policy_t)i;
+            return true;
+        }
+    return false;
+}
+
+way_policy_t way_policy_written(way_policy_writer_t who, const char *word)
+{
+    static const struct { const char *word; way_policy_t policy; bool picture; } kOld[] = {
+        {"never", WAY_POLICY_NO_REFERRER, true},
+        {"default", WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN, false},
+        {"always", WAY_POLICY_UNSAFE_URL, false},
+        {"origin-when-crossorigin", WAY_POLICY_ORIGIN_WHEN_CROSS_ORIGIN, false},
+    };
+    if (word == NULL)
+        return WAY_POLICY_UNSAID;
+    size_t len = os64_strlen(word);
+    way_policy_t policy = WAY_POLICY_UNSAID;
+    if (way_policy_named(word, len, &policy) || who == WAY_POLICY_WRITER_PLAIN)
+        return policy;
+    for (size_t i = 0; i < sizeof(kOld) / sizeof(kOld[0]); i++)
+        if ((who == WAY_POLICY_WRITER_META || kOld[i].picture) && is_nocase(word, len, kOld[i].word))
+            return kOld[i].policy;
+    return WAY_POLICY_UNSAID;
+}
+
+// § 8.1 over one Referrer-Policy line's value: the last word it knows.
+static bool policy_of_value(const char *value, size_t len, way_policy_t *policy)
+{
+    bool named = false;
+    for (size_t i = 0; i < len;) {
+        while (i < len && (value[i] == ',' || value[i] == ' ' || value[i] == '\t'))
+            i++;
+        size_t start = i;
+        while (i < len && value[i] != ',')
+            i++;
+        size_t end = i;
+        while (end > start && (value[end - 1] == ' ' || value[end - 1] == '\t'))
+            end--;
+        named |= way_policy_named(value + start, end - start, policy);
+    }
+    return named;
+}
+
+bool way_policy_of_headers(const char *block, size_t len, way_policy_t *policy)
+{
+    bool named = false;
+    way_header_t h;
+    for (size_t at = 0; way_header_next(block, len, &at, &h);)
+        if (is_nocase(h.name, h.name_len, "referrer-policy"))
+            named |= policy_of_value(h.value, h.value_len, policy);
+    return named;
+}
+
+void way_referer_start(way_referer_t *r, const char *page, way_policy_t policy)
+{
+    r->asked = r->policy = way_policy_or(policy, WAY_POLICY_STRICT_ORIGIN_WHEN_CROSS_ORIGIN);
+    r->heard = WAY_POLICY_UNSAID;
+    // The address as the most open policy would send it, which is what every
+    // hop cuts from; "" when there is none to name, or no memory to say.
+    static const way_origin_t kNowhere = {.opaque = true};
+    if (!way_referrer_for(WAY_POLICY_UNSAFE_URL, page, &kNowhere, r->from, sizeof(r->from)))
+        r->from[0] = '\0';
+}
+
+const char *way_referer_hop(way_referer_t *r, const way_origin_t *to)
+{
+    r->policy = way_policy_or(r->heard, r->policy);
+    r->heard = WAY_POLICY_UNSAID;
+    char sent[sizeof(r->from)];
+    if (r->from[0] == '\0' || !way_referrer_for(r->policy, r->from, to, sent, sizeof(sent)))
+        sent[0] = '\0';
+    os64_strcopy(r->from, sizeof(r->from), sent);
+    return r->from;
+}
+
+void way_referer_hear(way_referer_t *r, const char *name, size_t name_len, const char *value, size_t value_len)
+{
+    if (!is_nocase(name, name_len, "referrer-policy"))
+        return;
+    if (value == NULL)
+        r->heard = WAY_POLICY_NO_REFERRER;
+    else
+        (void)policy_of_value(value, value_len, &r->heard);
+}
+
+bool way_referer_told(const way_referer_t *r, const way_origin_t *to, char *out, size_t cap)
+{
+    return way_referrer_for(r->asked, r->from, to, out, cap);
+}
+
+bool way_referrer_for(way_policy_t policy, const char *page, const way_origin_t *to, char *out, size_t cap)
+{
+    if (page == NULL || page[0] == '\0' || policy == WAY_POLICY_NO_REFERRER)
         return false;
-    way_origin_t from, to;
-    way_origin_of(referrer, 0, &from);
-    way_origin_of(url, 0, &to);
-    bool same = way_origin_same(&from, &to);
-    bool downgrade = way_url_trustworthy(referrer) && !way_url_trustworthy(url);
+    way_origin_t from;
+    if (!referrer_origin(page, &from))
+        return false;
+    bool same = way_origin_same(&from, to);
+    bool downgrade = os64_streq(from.scheme, "https") && (to->opaque || !os64_streq(to->scheme, "https"));
     bool whole;
-    switch (r->policy) {
+    switch (policy) {
     case WAY_POLICY_ORIGIN: whole = false; break;
     case WAY_POLICY_UNSAFE_URL: whole = true; break;
     case WAY_POLICY_STRICT_ORIGIN:
@@ -1208,11 +1411,15 @@ bool way_referrer_for(const way_request_t *r, const char *referrer, const char *
         whole = false;
         break;
     }
-    if (!strip_referrer(referrer, !whole, out, cap))
+    // § 8.3 step 7: an address longer than WAY_REFERER_BYTES goes as its
+    // origin, and so does one longer than the caller has room for.
+    if (whole && strip_referrer(page, out, cap) && os64_strlen(out) <= WAY_REFERER_BYTES)
+        return true;
+    if (cap < 2 || !way_origin_serialize(&from, out, cap - 1))
         return false;
-    // § 8.3 step 7: an address longer than 4096 bytes goes as its origin.
-    if (whole && os64_strlen(out) > 4096)
-        return strip_referrer(referrer, true, out, cap);
+    size_t n = os64_strlen(out);
+    out[n] = '/';
+    out[n + 1] = '\0';
     return true;
 }
 
@@ -1229,9 +1436,9 @@ void way_metadata_navigation(way_metadata_t *m, way_initiator_t by, const way_or
     // Fetch Metadata § 2.4: a navigation request whose user-activation is
     // true. HTML's "create navigation params by fetching" sets it once,
     // from the source's transient activation, before the fetch, and its
-    // redirects are the same request, so it holds on every hop. yonder
-    // tracks no transient activation: a person's own act is one, a page's
-    // script never (way_initiator_t).
+    // redirects are the same request, so it holds on every hop. Here the
+    // caller's word is that activation: WAY_BY_PAGE has none
+    // (way_initiator_t).
     m->activation = by != WAY_BY_PAGE;
 }
 
@@ -1254,7 +1461,7 @@ void way_metadata_request(way_metadata_t *m, const way_origin_t *page, way_dest_
 way_metadata_t way_metadata_preflight(const way_metadata_t *m)
 {
     way_metadata_t p = *m;
-    p.dest = WAY_DEST_EMPTY;
+    p.dest = m->dest == WAY_DEST_BEACON ? WAY_DEST_BEACON : WAY_DEST_EMPTY;
     p.mode = WAY_MODE_CORS;
     p.activation = false;
     p.preflight = true;
@@ -1263,7 +1470,7 @@ way_metadata_t way_metadata_preflight(const way_metadata_t *m)
 }
 
 // Fetch Metadata § 2.3 step 5, one URL at a time: the furthest answer so
-// far stands (same-origin, same-site, unknown, cross-site, in that order),
+// far stands (same-origin, same-site, cross-site, in that order),
 // and none stays none.
 void way_metadata_hop(way_metadata_t *m, const way_origin_t *to)
 {
@@ -1277,20 +1484,52 @@ void way_metadata_hop(way_metadata_t *m, const way_origin_t *to)
 way_order_t way_order_of(const way_metadata_t *m)
 {
     if (way_dest_navigates(m->dest))
-        return WAY_ORDER_NAVIGATE;
+        return m->reload || m->unopened ? WAY_ORDER_BROWSER : WAY_ORDER_NAVIGATE;
     if (m->preflight)
         return WAY_ORDER_PREFLIGHT;
+    if (m->dest == WAY_DEST_WORKER)
+        return WAY_ORDER_WORKER;
     return m->mode == WAY_MODE_NO_CORS ? WAY_ORDER_NO_CORS : WAY_ORDER_CORS;
 }
 
 const char *way_identity_order(const way_identity_t *id, const way_metadata_t *m)
 {
-    return id != NULL ? id->order[way_order_of(m)] : NULL;
+    if (id == NULL)
+        return NULL;
+    way_order_t order = way_order_of(m);
+    // A worker's script is a same-origin request: a browser not captured
+    // asking for one is taken to order it as its cors requests.
+    if (order == WAY_ORDER_WORKER && id->order[order] == NULL)
+        order = WAY_ORDER_CORS;
+    // A browser that orders its navigations one way has no row for these.
+    if (order == WAY_ORDER_BROWSER && id->order[order] == NULL)
+        order = WAY_ORDER_NAVIGATE;
+    return id->order[order];
 }
 
 const char *way_identity_accept(const way_identity_t *id, way_dest_t dest)
 {
     return id != NULL && dest < WAY_DESTS ? id->accept[dest] : NULL;
+}
+
+bool way_identity_element_origin(const way_identity_t *id)
+{
+    return id != NULL && id->element_origin;
+}
+
+bool way_identity_poster_cors(const way_identity_t *id)
+{
+    return id != NULL && id->poster_cors;
+}
+
+bool way_identity_post_origin(const way_identity_t *id)
+{
+    return id != NULL && id->post_origin;
+}
+
+bool way_identity_unload_asks(const way_identity_t *id)
+{
+    return id != NULL && id->unload_asks;
 }
 
 bool way_identity_keep_alive(const way_identity_t *id)
@@ -1313,7 +1552,6 @@ void way_identity_h2(const way_identity_t *id, way_dest_t dest, const struct os6
         *http1 = id != NULL && id->http1;
 }
 
-// UNKNOWN has no token: a request whose site is unknown says none of it.
 static const char *site_token(way_site_t site)
 {
     switch (site) {
@@ -1321,7 +1559,6 @@ static const char *site_token(way_site_t site)
     case WAY_SITE_SAME_SITE: return "same-site";
     case WAY_SITE_CROSS_SITE: return "cross-site";
     case WAY_SITE_NONE: return "none";
-    case WAY_SITE_UNKNOWN: break;
     }
     return "cross-site";
 }
@@ -1348,7 +1585,10 @@ static const char *dest_token(way_dest_t dest)
     case WAY_DEST_IMAGE: return "image";
     case WAY_DEST_FONT: return "font";
     case WAY_DEST_AUDIO: return "audio";
+    case WAY_DEST_VIDEO: return "video";
     case WAY_DEST_IFRAME: return "iframe";
+    case WAY_DEST_WORKER: return "worker";
+    case WAY_DEST_BEACON: return "empty";
     }
     return "empty";
 }
@@ -1377,21 +1617,21 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
     size_t at = 0;
     // Fetch Metadata § 3 step 1: none of it to a URL that is not
     // potentially trustworthy. The client hints are a secure-context
-    // feature, so they follow the same rule.
+    // feature, so they follow the same rule; and Chrome leaves them off a
+    // preflight, a worker's script and whatever a worker then asks for.
     bool trustworthy = way_origin_trustworthy(to);
+    bool hinted = trustworthy && !m->preflight && !m->from_worker && m->dest != WAY_DEST_WORKER;
     bool ok = true;
-    if (m->reload && id != NULL && id->reload_cache_control != NULL)
-        ok = lines_add(out, cap, &at, "Cache-Control: ", id->reload_cache_control) &&
+    if ((m->reload || m->posted) && id != NULL && id->fresh_cache_control != NULL)
+        ok = lines_add(out, cap, &at, "Cache-Control: ", id->fresh_cache_control) &&
              lines_add(out, cap, &at, "\r\n", NULL);
-    if (ok && trustworthy && !m->preflight && id != NULL && id->hints != NULL)
+    if (ok && hinted && id != NULL && id->hints != NULL)
         ok = lines_add(out, cap, &at, id->hints, NULL);
     // Upgrade Insecure Requests § 3.2: every navigation asks, wherever it
     // goes; a trustworthy one is the answer it prefers.
     if (ok && way_dest_navigates(m->dest))
         ok = lines_add(out, cap, &at, "Upgrade-Insecure-Requests: 1", "\r\n");
-    // A site nobody can name yet (WAY_SITE_UNKNOWN) silences all four:
-    // the others alone would describe a request whose site is missing.
-    if (ok && trustworthy && m->site != WAY_SITE_UNKNOWN) {
+    if (ok && trustworthy) {
         ok = lines_add(out, cap, &at, "Sec-Fetch-Site: ", site_token(m->site)) &&
              lines_add(out, cap, &at, "\r\n", NULL) &&
              lines_add(out, cap, &at, "Sec-Fetch-Mode: ", mode_token(m)) &&
@@ -1404,11 +1644,11 @@ bool way_identity_lines(const way_identity_t *id, const way_metadata_t *m, const
     if (ok && !(given & WAY_GIVEN_LANGUAGE) && id != NULL && id->language != NULL)
         ok = lines_add(out, cap, &at, "Accept-Language: ", id->language) &&
              lines_add(out, cap, &at, "\r\n", NULL);
-    // A preflight's destination is empty (way_metadata_preflight), and so
-    // is its Priority's row, as Firefox sends it.
-    if (ok && !(given & WAY_GIVEN_PRIORITY) && id != NULL && m->dest < WAY_DESTS &&
-        id->priority[m->dest] != NULL)
-        ok = lines_add(out, cap, &at, "Priority: ", id->priority[m->dest]) &&
+    // A preflight's Priority is the empty destination's row, a beacon's
+    // too, as Firefox sends it.
+    way_dest_t row = m->preflight ? WAY_DEST_EMPTY : m->dest;
+    if (ok && !(given & WAY_GIVEN_PRIORITY) && id != NULL && row < WAY_DESTS && id->priority[row] != NULL)
+        ok = lines_add(out, cap, &at, "Priority: ", id->priority[row]) &&
              lines_add(out, cap, &at, "\r\n", NULL);
     if (!ok)
         out[0] = '\0';
@@ -1745,7 +1985,7 @@ struct way_preflight {
 };
 
 // An entry's key, in three pieces, so that looking one up allocates nothing:
-// § 4.9's network partition key (the page's site, by the same-host stand-in),
+// § 4.9's network partition key (way_partition_of, the page's site),
 // the serialized request origin, and the URL.
 typedef struct {
     char partition[WAY_PARTITION_MAX];
@@ -1767,10 +2007,11 @@ static uint64_t hash_bytes(uint64_t h, const char *p, size_t n)
 
 void way_partition_of(const way_origin_t *page, char *out, size_t cap)
 {
-    if (page->opaque)
+    if (page->opaque) {
         os64_snprintf(out, cap, "opaque %lu", (unsigned long)page->id);
-    else
-        os64_snprintf(out, cap, "%s %s", page->scheme, page->host);
+        return;
+    }
+    os64_snprintf(out, cap, "%s %s", page->scheme, host_site(page->host));
 }
 
 static bool key_of(const way_request_t *r, const char *url, Key *k)
@@ -2096,6 +2337,7 @@ way_follow_t way_redirect_follow(way_request_t *r, int32_t status, const char *f
     if (!way_origin_same(&was, &next))
         delete_headers(r, way_header_non_wildcard);
     taint_step(r, &r->current, &next);
+    r->left = r->left || !way_origin_same(&r->current, &next);
     r->current = next;
     r->urls++;
     return WAY_FOLLOW_GO;
@@ -2189,4 +2431,67 @@ bool way_response_has_body(const way_request_t *r, way_type_t type, int32_t stat
     if (r != NULL && (os64_streq(r->method, "HEAD") || os64_streq(r->method, "CONNECT")))
         return false;
     return status != 101 && status != 103 && status != 204 && status != 205 && status != 304;
+}
+
+// ── The Chrome agent ────────────────────────────────────────────────────
+
+unsigned way_chrome_major(const char *agent)
+{
+    static const char kName[] = "Chrome/";
+    for (const char *at = agent; at != NULL && *at != '\0'; at++) {
+        size_t matched = 0;
+        while (matched < sizeof(kName) - 1 && at[matched] == kName[matched])
+            matched++;
+        if (matched != sizeof(kName) - 1)
+            continue;
+        const char *digit = at + matched;
+        unsigned major = 0, n = 0;
+        for (; digit[n] >= '0' && digit[n] <= '9' && n < 5; n++)
+            major = major * 10 + (unsigned)(digit[n] - '0');
+        // A version is digits up to a dot, a space or the end; a sixth
+        // digit or anything else after them is no version.
+        if (n != 0 && major != 0 && (digit[n] == '.' || digit[n] == ' ' || digit[n] == '\0'))
+            return major;
+    }
+    return 0;
+}
+
+// Chromium's GenerateBrandVersionList and GetGreasedUserAgentBrandVersion,
+// seeded by the major version: the made-up brand is "Not", a GREASE
+// character, "A", the next one, "Brand", at one of three low versions, and
+// the list [made-up, Chromium, Google Chrome] is placed by one of the six
+// orders of three, each entry i going to place order[i].
+void way_chrome_brands(unsigned major, way_brand_t out[WAY_CHROME_BRANDS])
+{
+    static const char kGrease[] = " (:-./);=?_";
+    static const unsigned kVersions[] = {8, 99, 24};
+    static const unsigned char kOrders[6][WAY_CHROME_BRANDS] = {
+        {0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    const unsigned chars = sizeof(kGrease) - 1;
+    way_brand_t made[WAY_CHROME_BRANDS] = {{"Not?A?Brand", kVersions[major % 3]},
+                                           {"Chromium", major}, {"Google Chrome", major}};
+    made[0].brand[3] = kGrease[major % chars];
+    made[0].brand[5] = kGrease[(major + 1) % chars];
+    const unsigned char *order = kOrders[major % 6];
+    for (unsigned i = 0; i < WAY_CHROME_BRANDS; i++)
+        out[order[i]] = made[i];
+}
+
+size_t way_chrome_brand_list(unsigned major, char *out, size_t cap)
+{
+    if (cap == 0)
+        return 0;
+    way_brand_t brands[WAY_CHROME_BRANDS];
+    way_chrome_brands(major, brands);
+    size_t at = 0;
+    for (unsigned i = 0; i < WAY_CHROME_BRANDS; i++) {
+        int32_t n = os64_snprintf(out + at, cap - at, "%s\"%s\";v=\"%u\"", i == 0 ? "" : ", ", brands[i].brand,
+                                  brands[i].version);
+        if (n < 0 || (size_t)n >= cap - at) {
+            out[0] = '\0';
+            return 0;
+        }
+        at += (size_t)n;
+    }
+    return at;
 }

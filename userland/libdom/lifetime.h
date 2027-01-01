@@ -8,6 +8,9 @@ typedef struct {
     size_t window_proxy_roots, window_descriptor_roots;
     size_t location_backing_roots, location_descriptor_roots;
     size_t window_identity_aliases;
+    /* Handles listed where the binding files them (window_open.inc): not
+     * roots, but what a collection must have unlisted. */
+    size_t handles_listed;
 } DExposureCounts;
 typedef struct {
     JSOwnerRealmSnapshot relevant, active, last_window;

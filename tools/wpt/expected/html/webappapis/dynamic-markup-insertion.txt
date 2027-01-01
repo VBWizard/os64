@@ -73,3 +73,4 @@ document-write/script_013.html	document.write
 document-writeln/document.writeln-02.html	Calling document.writeln with null and undefined
 opening-the-input-stream/002.html	document.open during parsing
 opening-the-input-stream/custom-element.window.html	document.open() works in custom element constructor for createElement()
+opening-the-input-stream/document.open-02.html	document.open should throw when it has no window and is called with three arguments

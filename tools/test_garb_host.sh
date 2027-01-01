@@ -10,8 +10,11 @@
 # it was, a cascade's sheets held to one read budget, a cascade's parse
 # scratch started once however many rules it reads, and @keyframes at
 # scale held to a sort's cost; then the Modern Web arc's mark,
-# on the names GARB_MODERN_PROBE marks for the purpose, and `:defined` with
-# the switch on and off.
+# on the names GARB_MODERN_PROBE marks for the purpose, `:defined` with
+# the switch on and off, the CSS writers (test_garb_writers.inc;
+# test_garb_suite.py runs them over the suite's inputs and the corpus), and
+# the value writer's walk (test_garb_val_write.inc): every longhand value a
+# style split writes reads back as the same value.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
@@ -29,7 +32,9 @@ trap cleanup EXIT
 # float-cast-overflow is not in GCC's `undefined`: a double cast to an
 # integer it does not fit is the undefined behaviour a number parser invites.
 . tools/host_build.sh
+# trace-pc is the long run's measure of work (test_garb_updates.inc).
 host_flags=(-std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined,float-cast-overflow
+   -fsanitize-coverage=trace-pc
    -fno-sanitize-recover=all -fno-builtin -fno-tree-loop-distribute-patterns -DGARB_MEDIA_COUNT
    -I userland/libgarb/include -I userland/libgarb -I userland/libhtml/include
    -I userland/libos64/include -I userland -I abi/include
@@ -38,7 +43,7 @@ host_sources=(tools/test_garb_host.c
    userland/libgarb/tokenize.c userland/libgarb/parse.c userland/libgarb/decode.c
    userland/libgarb/dump.c userland/libgarb/select.c
    userland/libgarb/values.c userland/libgarb/props.c
-   userland/libgarb/media.c userland/libgarb/cascade.c userland/libgarb/timing.c
+   userland/libgarb/media.c userland/libgarb/cascade.c userland/libgarb/timing.c userland/libgarb/write.c
    userland/libhtml/core.c userland/libhtml/encoding.c
    userland/libhtml/tokenizer.c userland/libhtml/tree.c userland/libhtml/dom.c
    userland/libhtml/fragment.c userland/libhtml/serialize.c userland/libhtml/shadow.c userland/libhtml/range.c
@@ -67,3 +72,6 @@ python3 tools/test_garb_suite.py "$work/garb_driver"
 "$work/garb_driver" --faces-cap
 "$work/garb_driver" --modern
 "$work/garb_driver" --defined
+"$work/garb_driver" --placeholder
+"$work/garb_driver" --writers
+"$work/garb_driver" --val-write

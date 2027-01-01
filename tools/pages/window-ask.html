@@ -1,0 +1,121 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Windows a page asks for</title>
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:920px;margin:24px auto;padding:0 24px}
+h1{font-size:32px;margin:6px 0 10px}h2{font-size:21px;margin:26px 0 6px}
+.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+.door{margin:10px 0;padding:8px 12px;background:#f7f5f0;border-left:4px solid #b9ab8f}
+#heard li{font-family:monospace}
+</style>
+<main>
+<p class="eyebrow">YONDER / WINDOWS / ASK, ALLOW, OFF</p>
+<h1>Windows a page asks for</h1>
+<p>A page asks for a window by a script's <code>window.open</code>, or by a
+link or a form aimed at <code>target=_blank</code>. Settings' windows row
+decides what yonder does with each ask: <b>Let pages open windows</b> off
+is <code>popups = off</code>; on, with <b>Ask before each one</b> ticked, is
+<code>popups = ask</code>, the default; on and unticked is
+<code>popups = allow</code>. Scripts must be on for the script doors.</p>
+<p>When yonder asks, the bar at the foot of this window, above its last
+line, reads <i>A page wants to open a window. Open it?</i> (a
+<code>file:</code> page has no origin to name). Yes opens the window; No,
+or Esc, does not. That last line says why an ask was refused. What this
+page's script saw is listed under Heard, at the foot of the page.</p>
+<p>A form is sent only to a web address, never to a <code>file:</code>
+one, so the form doors are the window-open fixture's
+<code>/forms.html</code> (WINDOW_OPEN.md, Trying it).</p>
+
+<h2>The doors</h2>
+<div class="door"><button id="open">A. window.open at a press</button>
+A script opens a window with a handle, which reads not closed while the
+question is up.</div>
+<div class="door"><button id="late">B. window.open six seconds after a press</button>
+By then the press no longer counts as the person's, so this is a page
+asking on its own.</div>
+<div class="door"><a id="blank" href="window-ask-child.html" target="_blank">C. A link aimed at _blank</a>,
+pressed by you. Its window has no opener.</div>
+<div class="door"><a href="window-ask-child.html" target="_blank" rel="opener">D. The same link with rel=opener</a>:
+its window says hello to this page.</div>
+<div class="door"><button id="click">E. A script clicks link C</button>
+The same link, but the page's script follows it, not you.</div>
+<div class="door"><button id="eight">F. window.open eight times at one press</button>
+Eight windows is as many as yonder starts at once; with them open, press C
+for a ninth.</div>
+<div class="door"><a href="window-ask-load.html">G. A page that asks for a window as it loads</a>,
+before anyone has used it.</div>
+
+<h2>What to see</h2>
+<p><b>Under ask</b> (the default):</p>
+<ol>
+<li>Press A. The bar asks, and Heard says <i>A: a handle, closed:
+false</i>. Say Yes: the window opens and says hello, and Heard lists it.</li>
+<li>Press C. No question: your own press opens the window at once, and it
+has no opener. Press D: the same, and it says hello.</li>
+<li>Press E. The bar asks, because the script followed the link. Say No.</li>
+<li>Press B and wait six seconds: nothing asks, and the window's last line
+says it was refused after a No. Press A: a press asks again.</li>
+<li>Press G. Its page arrives and the bar asks at once.</li>
+</ol>
+<p><b>Under allow</b>:</p>
+<ol>
+<li>Press A, B, C, D and E. Each opens a window, none asks: the press was
+this page's use.</li>
+<li>Press G. A page nobody has used yet is asked about all the same: the
+bar asks. Say No.</li>
+<li>Close the windows, press F: eight open. Press C: nothing opens, and the
+window's last line says the ninth was refused.</li>
+</ol>
+<p><b>Under off</b>:</p>
+<ol>
+<li>Press A: nothing opens, Heard says the open answered null, and the
+window's last line says Settings has windows off.</li>
+<li>Press C: the link opens in this window instead; Back returns here.</li>
+</ol>
+
+<h2>Heard</h2>
+<ol id="heard"></ol>
+<script>
+var heard = document.getElementById('heard');
+function line(text) {
+    var item = document.createElement('li');
+    item.textContent = text;
+    heard.appendChild(item);
+    console.log(text);
+}
+// A handle's `closed` read at once, and again when it changes.
+function opened(w, door) {
+    if (w === null) {
+        line(door + ': open answered null');
+        return;
+    }
+    line(door + ': a handle, closed: ' + w.closed);
+    var polls = setInterval(function () {
+        if (!w.closed) return;
+        clearInterval(polls);
+        line(door + ': closed: true');
+    }, 250);
+}
+window.addEventListener('message', function (e) {
+    if (typeof e.data === 'string' && e.data.indexOf('hello from ') === 0)
+        line('heard: ' + e.data);
+});
+document.getElementById('open').addEventListener('click', function () {
+    opened(window.open('window-ask-child.html', '', 'width=520,height=360'), 'A');
+});
+document.getElementById('late').addEventListener('click', function () {
+    line('B: asking in six seconds');
+    setTimeout(function () {
+        opened(window.open('window-ask-child.html', '', 'width=520,height=360'), 'B');
+    }, 6000);
+});
+document.getElementById('click').addEventListener('click', function () {
+    document.getElementById('blank').click();
+});
+document.getElementById('eight').addEventListener('click', function () {
+    for (var i = 1; i <= 8; i++)
+        opened(window.open('window-ask-child.html', 'eight' + i, 'width=360,height=240'), 'F' + i);
+});
+</script>
+</main>

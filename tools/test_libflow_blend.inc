@@ -43,6 +43,99 @@ static void glog_close(void *ctx, const flow_box_t *b)
     glog(ctx, ")");
 }
 
+// A walk whose first open walks another tree with the same scratch
+// (flow_walk_scratch_t's `busy`): the inner walk's log, and the outer's.
+// The inner tree has more groups than the outer, so an inner walk that
+// took the scratch would grow it, freeing the bounds the outer walk is
+// still reading.
+typedef struct {
+    GroupLog outer, inner;
+    const flow_tree_t *tree;        // the inner walk's
+    flow_point_t scroll;
+    flow_walk_scratch_t *scratch;
+    bool nested;
+} NestLog;
+
+static void nest_visit(void *ctx, const flow_box_t *b)
+{
+    glog_visit(&((NestLog *)ctx)->outer, b);
+}
+
+static void nest_open(void *ctx, const flow_box_t *b, os64_gui_rect_t bounds)
+{
+    NestLog *nl = ctx;
+    glog_open(&nl->outer, b, bounds);
+    if (nl->nested)
+        return;
+    nl->nested = true;
+    flow_visitor_t iv = {glog_visit, glog_open, glog_close, &nl->inner, NULL, NULL, nl->scratch};
+    flow_visit_groups(nl->tree, (os64_gui_rect_t){0, 0, 400, 600}, nl->scroll, &iv);
+}
+
+static void nest_close(void *ctx, const flow_box_t *b)
+{
+    glog_close(&((NestLog *)ctx)->outer, b);
+}
+
+// Whether walk log `a` is `was`: the same order, the same groups, the same
+// bounds.
+static bool glog_same(const GroupLog *a, const GroupLog *was)
+{
+    if (strcmp(a->log, was->log) != 0 || a->opens != was->opens)
+        return false;
+    for (int32_t i = 0; i < a->opens && i < 4; i++)
+        if (a->bounds[i].x != was->bounds[i].x || a->bounds[i].y != was->bounds[i].y ||
+            a->bounds[i].w != was->bounds[i].w || a->bounds[i].h != was->bounds[i].h)
+            return false;
+    return true;
+}
+
+// The walk's scratch (flow_visitor_t.scratch) over tree `t`, against `was`,
+// the walk without one: the first walk grows it, the next allocates
+// nothing, both hand over what `was` did; a walk inside a walk finds it
+// busy and works in storage of its own, the two still right; and a tree
+// with more groups grows it again.
+static void walk_scratch_cases(const flow_tree_t *t, flow_point_t scroll, const GroupLog *was)
+{
+    Sheeted q;
+    sheeted_open(&q, "<!doctype html><style>body{margin:0} div{opacity:0.5;height:10px}</style>"
+                     "<div>a</div><div>a</div><div>a</div><div>a</div><div>a</div><div>a</div>",
+                 400, 600);
+    flow_tree_t *big = flow_layout(q.doc, q.page, 400, &q.env);
+    GroupLog big_was = {{0}, 0, {{0}}, 0};
+    flow_visitor_t wv = {glog_visit, glog_open, glog_close, &big_was, NULL, NULL, NULL};
+    flow_visit_groups(big, (os64_gui_rect_t){0, 0, 400, 600}, scroll, &wv);
+    expect("walk scratch: the larger tree has more groups than the first",
+           big != NULL && big_was.opens == 6 && big_was.opens > was->opens, big_was.log);
+    flow_walk_scratch_t s = {0};
+    GroupLog a = {{0}, 0, {{0}}, 0}, b = {{0}, 0, {{0}}, 0};
+    flow_visitor_t av = {glog_visit, glog_open, glog_close, &a, NULL, NULL, &s};
+    flow_visitor_t bv = {glog_visit, glog_open, glog_close, &b, NULL, NULL, &s};
+    flow_visit_groups(t, (os64_gui_rect_t){0, 0, 400, 600}, scroll, &av);
+    size_t before = allocations;
+    flow_visit_groups(t, (os64_gui_rect_t){0, 0, 400, 600}, scroll, &bv);
+    size_t made = allocations - before;
+    expect("walk scratch: a walk in a scratch hands over what one without it does",
+           glog_same(&a, was) && glog_same(&b, was) && s.cap > 0 && !s.busy, b.log);
+    expect("walk scratch: the next walk in it allocates nothing", made == 0, NULL);
+    int32_t cap = s.cap;
+    NestLog nl = {{{0}, 0, {{0}}, 0}, {{0}, 0, {{0}}, 0}, big, scroll, &s, false};
+    flow_visitor_t nv = {nest_visit, nest_open, nest_close, &nl, NULL, NULL, &s};
+    flow_visit_groups(t, (os64_gui_rect_t){0, 0, 400, 600}, scroll, &nv);
+    expect("walk scratch: a walk inside a walk of the same scratch is right, and so is the outer",
+           nl.nested && glog_same(&nl.inner, &big_was) && glog_same(&nl.outer, was) && !s.busy &&
+               s.cap == cap, nl.inner.log);
+    GroupLog c = {{0}, 0, {{0}}, 0};
+    flow_visitor_t cv = {glog_visit, glog_open, glog_close, &c, NULL, NULL, &s};
+    flow_visit_groups(big, (os64_gui_rect_t){0, 0, 400, 600}, scroll, &cv);
+    expect("walk scratch: a tree with more groups grows it, and is right",
+           glog_same(&c, &big_was) && s.cap >= big_was.opens && !s.busy, c.log);
+    flow_walk_scratch_release(&s);
+    expect("walk scratch: released is empty", s.bounds == NULL && s.open == NULL && s.cap == 0, NULL);
+    flow_free(big);
+    sheeted_close(&q);
+}
+
 static void blend_cases(void)
 {
     flow_point_t top = {0, 0};
@@ -58,7 +151,7 @@ static void blend_cases(void)
     flow_tree_t *t = flow_layout(q.doc, q.page, 400, &q.env);
     const flow_box_t *h = box_with_id(t, q.doc->document, "h");
     GroupLog g = {{0}, 0, {{0}}, 0};
-    flow_visitor_t v = {glog_visit, glog_open, glog_close, &g, NULL, NULL};
+    flow_visitor_t v = {glog_visit, glog_open, glog_close, &g, NULL, NULL, NULL};
     flow_visit_groups(t, (os64_gui_rect_t){0, 0, 400, 600}, top, &v);
     expect("blend: a block below full opacity is stacked, not positioned, and one group",
            h != NULL && h->stacked && !h->positioned && flow_npositioned(t) == 0 &&
@@ -85,11 +178,12 @@ static void blend_cases(void)
     t = flow_layout(q.doc, q.page, 400, &q.env);
     const flow_box_t *ib = box_with_id(t, q.doc->document, "ib");
     GroupLog n = {{0}, 0, {{0}}, 0};
-    flow_visitor_t nv = {glog_visit, glog_open, glog_close, &n, NULL, NULL};
+    flow_visitor_t nv = {glog_visit, glog_open, glog_close, &n, NULL, NULL, NULL};
     flow_visit_groups(t, (os64_gui_rect_t){0, 0, 400, 600}, top, &nv);
     expect("blend: a group holds its positioned members, and groups nest",
            n.opens == 3 && strcmp(n.log, "( ( ) ) ( t ) ") == 0 && n.bounds[0].y == 0 &&
                n.bounds[0].h == 60 && n.bounds[1].h == 5, n.log);
+    walk_scratch_cases(t, top, &n);
     expect("blend: an inline-block below full opacity is stacked as its atom, once",
            ib != NULL && ib->kind == FLOW_BOX_ATOMIC && ib->stacked && ib->first != NULL &&
                !ib->first->stacked, NULL);
@@ -119,7 +213,7 @@ static void blend_cases(void)
                  400, 600);
     t = flow_layout(q.doc, q.page, 400, &q.env);
     GroupLog z = {{0}, 0, {{0}}, 0};
-    flow_visitor_t zv = {glog_visit, glog_open, glog_close, &z, NULL, NULL};
+    flow_visitor_t zv = {glog_visit, glog_open, glog_close, &z, NULL, NULL, NULL};
     flow_visit_groups(t, (os64_gui_rect_t){0, 0, 400, 600}, top, &zv);
     expect("blend: opacity 0 opens no group and paints nothing",
            strcmp(z.log, "( b ) ") == 0, z.log);

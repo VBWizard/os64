@@ -112,8 +112,12 @@ static void dom_window_authority_cases(void)
             "const d=desc(A,name),before=A[name];assert(typeof d.set==='function',name);"
             "Reflect.apply(d.set,C,[123]);assert(C[name]===123&&A[name]===before,name);}"
             "retireB();Reflect.apply(B.alert,C,[]);denied(()=>Reflect.apply(A.alert,B,[]));"
-            "retireA();denied(()=>Reflect.apply(B.alert,C,[]));",
-            "Window authority: Replaceable writes receiver; retired defining owner differs from retired target/source");
+            /* A retired source is asked its origin alone: Chrome 159 shows
+             * a removed frame's code's alert on a window of its origin (kit
+             * chrome_f36_retired.txt, `rt_al_removed_alert_t`). */
+            "retireA();Reflect.apply(B.alert,C,[]);",
+            "Window authority: Replaceable writes receiver; retired defining owner differs from retired target, "
+            "and a retired source is asked its origin");
         ce_close(&f);
     }
     for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++) {

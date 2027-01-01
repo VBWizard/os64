@@ -146,6 +146,33 @@ static void window_redirect_case(const char *final, bool muted) {
     loop_drop();
 }
 
+/* A classic script's crossorigin is its request's, and what the page is told
+ * of its errors follows the request made, not the attribute as it is when
+ * the script runs. One its server refuses does not run: its `error` is
+ * fired. `word` NULL: no attribute. */
+static void window_crossorigin_case(const char *word, bool cors, way_credentials_t credentials, bool refused) {
+    char page[1024], what[320];
+    snprintf(page,sizeof(page),"<p id=log>-</p><script>var log=[];"
+        "function say(t){log.push(t);document.getElementById('log').textContent=log.join('|')}"
+        "onerror=function(m,f){say(m+' '+f)}</script>"
+        "<script async id=s %s%s%s onload=\"say('load')\" onerror=\"say('refused')\" src=http://other.test/lib.js></script>"
+        "<script>document.getElementById('s').removeAttribute('crossorigin')</script>",
+        word!=NULL ? "crossorigin='" : "",word!=NULL ? word : "",word!=NULL ? "'" : "");
+    loop_page(page);
+    snprintf(what,sizeof(what),"window: a classic script with crossorigin '%s' is asked as it says",word!=NULL ? word : "(none)");
+    check(loop_settle() && nscript_jobs==1 && script_jobs[0].job->cors==cors &&
+          script_jobs[0].job->credentials==credentials && !script_jobs[0].job->prohibits_mixed,what);
+    check(script_land("/lib.js",refused ? NULL : "throw new Error('thrown')"),"window: its answer comes back");
+    for (int i=0;i<8 && loop_settle() && script_turn();i++) continue;
+    snprintf(what,sizeof(what),"window: with crossorigin '%s', the page hears %s (heard \"%s\")",word!=NULL ? word : "(none)",
+             refused ? "that it was refused" : cors ? "its error whole" : "\"Script error.\"",probe_text_of("log"));
+    check(probe_text_is("log",refused ? "refused" : cors ? "Uncaught Error: thrown http://other.test/lib.js|load"
+                                                        : "Script error. |load"),what);
+    check(window_record_has_quietly("request: GET http://other.test/lib.js: CORS: not this page's (1)")==refused,
+          "window: a refused one's reason is in the record, and nobody else's");
+    loop_drop();
+}
+
 /* Where a script failed, on its FAILED line (scripts.c's
  * yonder_scripts_failure): in a function of another script, that script's
  * address, the function's name and the line; in its own, the line alone. */
@@ -207,7 +234,7 @@ static void window_message_case(void) {
     for(int i=0;i<10 && script_turn();i++) {}
     if(!probe_text_is("out","s,t,m2,m3,m4")) fprintf(stderr,"window: the page says %s\n",window_text("out"));
     check(script_rebuild() && probe_text_is("out","s,t,m2,m3,m4"),
-        "window: its script, then the due timer (queued no later), then each message a task of its own");
+        "window: its script, then the zero timer (queued first), then each message a task of its own");
     check(!scripts_owed(g.page.scripts) && strstr(window_record_text(),"FAILED")==NULL,
         "window: and nothing more is owed");
     loop_drop();
@@ -252,6 +279,50 @@ static void window_idle_case(void) {
     loop_drop();
 }
 
+/* The Chrome agent's words for a stack that ran out are V8's, and its line
+ * on the record names the callers as the default's does. */
+static void window_overflow_under_chrome(void) {
+    const char *chrome=NULL;
+    for(size_t i=0;i<yonder_agent_npresets();i++)
+        if(way_chrome_major(yonder_agent_preset(i)->agent)!=0) chrome=yonder_agent_preset(i)->agent;
+    check(chrome!=NULL,"window: a Chrome agent among the presets");
+    probe_agent=chrome;
+    loop_page("<script>function deep(n){return deep(n+1)+1}\ndeep(0)</script>");
+    probe_agent=NULL;
+    check(loop_settle(),"window: the same page under the Chrome agent settles");
+    check(window_record_has("FAILED script http://fixture.test/final#inline-1: RangeError: Maximum call stack size "
+                            "exceeded, at deep inline:1:") &&
+          window_record_has(", called from deep 1:29, deep 1:29, deep 1:29 (1)"),
+        "window: under the Chrome agent a stack overflow names the callers that recurse too");
+    loop_drop();
+}
+
+/* A script nested past the parser's stack, compiled with no script running:
+ * a RangeError the page hears with the script's address and no place in it,
+ * as Chrome 159 gives an external script's and a timer's string, and the
+ * scripts after it run. */
+static void window_overflow_in_a_parse(void) {
+    enum { DEPTH = 50000 };
+    static char html[2*DEPTH+600];
+    char nest[2*DEPTH+2];
+    memset(nest,'(',DEPTH); nest[DEPTH]='1'; memset(nest+DEPTH+1,')',DEPTH); nest[2*DEPTH+1]='\0';
+    snprintf(html,sizeof(html),"<p id=out>-</p><script>var heard=[];addEventListener('error',function(e){"
+        "heard.push([e.message,e.error instanceof RangeError,e.filename,e.lineno,e.colno].join(' '))})</script>"
+        "<script>\n\n%s</script>"
+        "<script>setTimeout('('.repeat(%d),0);setTimeout(function(){"
+        "document.getElementById('out').textContent=heard.join('; ')},0)</script>",nest,DEPTH);
+    loop_page(html);
+    check(loop_settle(),"window: a page with a script nested past the parser's stack settles");
+    now_ms+=20;
+    check(loop_settle() && probe_text_is("out",
+            "Uncaught RangeError: stack overflow true http://fixture.test/final 0 0; "
+            "Uncaught RangeError: stack overflow true http://fixture.test/final 0 0"),
+        "window: a parse's overflow is a RangeError at the script's address, with no place in it");
+    check(window_record_has("FAILED script http://fixture.test/final#inline-2: RangeError: stack overflow (1)"),
+        "window: and the record has it with no place and no callers");
+    loop_drop();
+}
+
 /* A stack overflow says where it recursed: its place, and the callers that
  * show the cycle (scripts.c's yonder_scripts_failure). Every new failure is
  * said on the console too, once, prefixed "yonder:" (diag.c). */
@@ -259,11 +330,11 @@ static void window_overflow_case(void) {
     yonder_host_console_clear();
     loop_page("<script>function deep(n){return deep(n+1)+1}\ndeep(0)</script>");
     check(loop_settle(),"window: a page whose script recurses without end settles");
-    check(window_record_has("FAILED script http://fixture.test/final#inline-1: InternalError: stack overflow, "
+    check(window_record_has("FAILED script http://fixture.test/final#inline-1: RangeError: stack overflow, "
                             "at deep inline:1:") &&
           window_record_has(", called from deep 1:29, deep 1:29, deep 1:29 (1)"),
         "window: a stack overflow names its place and the callers that recurse");
-    check(strstr(yonder_host_console,"yonder: FAILED script http://fixture.test/final#inline-1: InternalError: "
+    check(strstr(yonder_host_console,"yonder: FAILED script http://fixture.test/final#inline-1: RangeError: "
                                      "stack overflow, at deep inline:1:")!=NULL &&
           strstr(yonder_host_console,", called from deep 1:29, deep 1:29, deep 1:29\n")!=NULL,
         "window: and says it on the console, prefixed yonder:");
@@ -273,6 +344,9 @@ static void window_overflow_case(void) {
                                              "cannot read property 'a' of null, at inline:1:5 (1)"),
         "window: another failure's place is its first frame alone");
     loop_drop();
+
+    window_overflow_under_chrome();
+    window_overflow_in_a_parse();
 
     // Once a page: the same failure twice is one console line.
     yonder_diag_t *d=yonder_diag_new("https://fixture.test/twice",1,0);
@@ -296,11 +370,11 @@ static void window_overflow_case(void) {
         "window: a long address is cut on the console to its host and last part, its place kept");
     // A comma after the address (a stack overflow's callers) is not the
     // address's: the first frame's place survives the cut (Codex #437 rd1).
-    snprintf(message,sizeof(message),"InternalError: stack overflow, at https://cdn.test/%s/bundle.js?v=1:777:731, "
+    snprintf(message,sizeof(message),"RangeError: stack overflow, at https://cdn.test/%s/bundle.js?v=1:777:731, "
              "called from deep 1:29",long_path);
     yonder_host_console_clear();
     yonder_diag_failed(d,"script z",message);
-    check(strcmp(yonder_host_console,"yonder: FAILED script z: InternalError: stack overflow, at "
+    check(strcmp(yonder_host_console,"yonder: FAILED script z: RangeError: stack overflow, at "
                                      "https://cdn.test/.../bundle.js:777:731, called from deep 1:29\n")==0,
         "window: a place before a stack overflow's callers survives the cut");
     // A control byte or one past ASCII in a page's error text is escaped
@@ -387,6 +461,11 @@ static void window_cases(void) {
     window_idle_case();
     window_redirect_case("http://other.test/lib.js",true);
     window_redirect_case("http://fixture.test/moved/lib.js",false);
+    window_crossorigin_case(NULL,false,WAY_CREDENTIALS_SAME_ORIGIN,false);
+    window_crossorigin_case("",true,WAY_CREDENTIALS_SAME_ORIGIN,false);
+    window_crossorigin_case("nonsense",true,WAY_CREDENTIALS_SAME_ORIGIN,false);
+    window_crossorigin_case("USE-credentials",true,WAY_CREDENTIALS_INCLUDE,false);
+    window_crossorigin_case("anonymous",true,WAY_CREDENTIALS_SAME_ORIGIN,true);
     window_frame_case();
     window_rejection_case();
     window_rejection_flood_case();

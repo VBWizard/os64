@@ -269,8 +269,8 @@ void yonder_fetch_pipe_look(yonder_fetch_pipe_t *p, yonder_fetch_pipe_state_t *o
 {
     os64_lock_acquire(&p->lock);
     p->rung = false;
-    *out = (yonder_fetch_pipe_state_t){
-        .headed = p->headed, .unread = yonder_fetch_ring_unread(&p->g), .ended = p->ended, .ok = p->ok};
+    *out = (yonder_fetch_pipe_state_t){.headed = p->headed, .unread = yonder_fetch_ring_unread(&p->g),
+                                       .ended = p->ended, .ok = p->ok, .alone = p->holders < 2};
     os64_lock_release(&p->lock);
 }
 
@@ -326,4 +326,18 @@ void yonder_fetch_pipe_give_back(yonder_fetch_pipe_t *p, size_t length)
     }
     os64_lock_release(&p->lock);
     os64_free(spent);
+}
+
+void yonder_fetched_response(const yonder_fetched_t *got, os64_dom_response_t *out)
+{
+    if (got == NULL) {
+        *out = (os64_dom_response_t){.ok = false};
+        return;
+    }
+    *out = (os64_dom_response_t){
+        .ok = got->ok, .type = got->type, .status = got->status,
+        .status_text = got->status_text, .url = got->url != NULL ? got->url : "", .redirected = got->redirected,
+        .headers = got->headers, .headers_length = got->headers_len, .has_body = got->has_body,
+        .body = got->body, .body_length = got->body_len,
+    };
 }

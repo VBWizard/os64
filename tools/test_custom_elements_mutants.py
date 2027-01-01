@@ -33,6 +33,7 @@ SELECT_C = 'userland/libgarb/select.c'
 CASCADE_C = 'userland/libgarb/cascade.c'
 COLLECTION_C = 'userland/libdom/collection.c'
 YONDER_C = 'userland/apps/yonder/yonder.c'
+SCRIPTS_C = 'userland/apps/yonder/scripts.c'
 CUSTOM_C = 'userland/libdom/custom.c'
 OBSERVER_C = 'userland/libdom/observer.c'
 NODE_C = 'userland/libdom/node.c'
@@ -61,8 +62,8 @@ mutants = [
     ('seen-move-siblings', DOM_C, '        seen->from_prev = node->prev;', '        seen->from_prev = NULL;', [HTML]),
     ('drained-record', DOM_C, '            tell(d, &drained);', '            (void)drained;', [HTML]),
     ('replace-record-removed', DOM_C, '.nremoved = replaced != NULL,', '.nremoved = 0,', [HTML]),
-    ('placed-next-sibling', DOM_C, '.previous_sibling = seen->previous, .next_sibling = before};',
-     '.previous_sibling = seen->previous, .next_sibling = before ? before->next : NULL};', [HTML]),
+    ('placed-next-sibling', DOM_C, '.previous_sibling = seen->previous, .next_sibling = before,',
+     '.previous_sibling = seen->previous, .next_sibling = before ? before->next : NULL,', [HTML]),
     ('removed-siblings', DOM_C,
      '    os64_html_change_t c = {.kind = OS64_HTML_CHANGE_CHILDREN, .target = parent, .removed = node,\n'
      '                            .nremoved = 1, .previous_sibling = prev, .next_sibling = next};',
@@ -87,7 +88,7 @@ mutants = [
      '    HNode *previous = old->prev;\n    moved(d);\n    bool touched = is_landmark_parent(d, parent);\n'
      '    take_out(d, old, NULL);\n    HSeen seen;\n    d_seen(d, parent, node, before, &seen);\n'
      '    seen.previous = previous;\n', [HTML]),
-    ('replace-previous', DOM_C, '    seen.previous = old->prev;\n    moved(d);', '    moved(d);', [HTML]),
+    ('replace-previous', DOM_C, '    seen.previous = old->prev;\n    seen.adopted_from', '    seen.adopted_from', [HTML]),
     ('remove-tells-before-reclaim', DOM_C,
      '    d_tell_removed(d, parent, node, prev, next);\n    d_detached(d, node);\n    d_collect(d);',
      '    d_detached(d, node);\n    d_collect(d);\n    d_tell_removed(d, parent, node, prev, next);', [HTML]),
@@ -132,8 +133,8 @@ mutants = [
     ('parser-detach-tells', TREE_C, '    d_tell_removed(d, parent, n, prev, next);\n}',
      '    (void)prev;\n    (void)next;\n}', [HTML]),
     ('parser-text-before-link', TREE_C,
-     '        if (h_text_put(p, n, c))\n            attach(p, parent, before, n);',
-     '        if (attach(p, parent, before, n))\n            h_text_put(p, n, c);', [HTML]),
+     '        if (h_text_put(p, p->d, n, c))\n            attach(p, parent, before, n);',
+     '        if (attach(p, parent, before, n))\n            h_text_put(p, p->d, n, c);', [HTML]),
     ('parser-append-tells', TREE_C,
      '    if (h_text_put(p, n, c))\n        d_tell_text(p->d, n, n->text, had);',
      '    (void)had;\n    h_text_put(p, n, c);', [HTML]),
@@ -164,8 +165,8 @@ mutants = [
      '               !os64_html_custom_name(el->name);', [GARB]),
     ('selectors-keep-switch', SELECT_C, '    s->modern_off = modern_off;', '    s->modern_off = modern_off && !modern_off;',
      [GARB]),
-    ('cascade-passes-switch', CASCADE_C, 'c->quirks,\n                                                 c->env.modern_off);',
-     'c->quirks,\n                                                 false);', [GARB]),
+    ('cascade-passes-switch', CASCADE_C, 'rule_kind(owner, r, c->quirks, c->env.modern_off, &sel)',
+     'rule_kind(owner, r, c->quirks, false, &sel)', [GARB]),
     ('query-passes-switch', COLLECTION_C, '                               !dom->options.modern) : NULL;',
      '                               false) : NULL;', [DOM]),
     # ── yonder's census ─────────────────────────────────────────────────
@@ -186,8 +187,9 @@ mutants = [
      '        if (true) {\n            const os64_html_node_t *n = c->removed;', [DOMC]),
     ('ce-connect-needs-document', CUSTOM_C, '        if (!connected) continue;\n',
      '        if (!connected && false) continue;\n', [DOMC]),
-    ('ce-adopt-other-document-only', CUSTOM_C, 'if (from != NULL && from != document) {', 'if (from != NULL) {',
-     [DOMC]),
+    ('ce-adopt-other-document-only', DOM_C,
+     '    return was != os64_html_node_document(parent) ? (HNode *)was : NULL;',
+     '    (void)parent;\n    return (HNode *)was;', [DOMC]),
     ('ce-upgrade-window-only', CUSTOM_C,
      '    if (element->ce != OS64_HTML_CE_PLAIN || definition_for(dom, element) == NULL ||\n'
      '        !d_window_document(dom, element))',
@@ -262,8 +264,48 @@ mutants = [
     ('ce-node-kind-failed', 'userland/libdom/node.c', ' && node->ce != OS64_HTML_CE_FAILED', '', [DOMC]),
     ('ce-drain-takes-listener', CUSTOM_C, '    if (dom->custom != NULL) os64_html_observe(dom->document, NULL, NULL);',
      '    (void)dom;', [DOMC]),
-    ('ce-stream-checkpoint', YONDER_C, '            stream_sheets();\n            stream_reactions();\n            return r;',
-     '            stream_sheets();\n            return r;', [WINDOW]),
+    ('ce-stream-checkpoint', YONDER_C, '    stream_births();\n    stream_reactions();\n}',
+     '    stream_births();\n}', [WINDOW]),
+    # An observer's callback is heard before the script is prepared, and one
+    # it took out of the tree is not prepared.
+    ('ce-stream-checkpoint-late', YONDER_C,
+     '        stream_checkpoint();\n        if (stream_stop(os64_html_parser_script(g.stream.parser)) != YONDER_STOP_RESUME) {\n',
+     '        if (stream_stop(os64_html_parser_script(g.stream.parser)) != YONDER_STOP_RESUME) {\n            stream_checkpoint();\n',
+     [WINDOW]),
+    ('ce-stop-script-not-held', 'userland/libdom/window.c',
+     '        os64_html_script_stopped(script);\n', '        false;\n', [WINDOW]),
+    # Handed over as the host begins to prepare it: a policy that moves the
+    # script it is asked about prepares it again.
+    ('ce-stop-held-while-prepared', 'userland/libdom/window.c', '    os64_html_script_taken(node);\n', '', [WINDOW]),
+    # Inside the write: one filled by its writer runs there, and once.
+    ('ce-written-empty-left', YONDER_C,
+     '           !os64_dom_script_written(os64_html_parser_script(parser)))\n        r = os64_html_parser_pass(parser);\n',
+     '           false)\n        r = os64_html_parser_pass(parser);\n', [WINDOW]),
+    ('ce-written-empty-untold', 'userland/libdom/window.c',
+     '    (void)os64_dom_script_parsed(node);\n    return false;\n', '    return false;\n', [WINDOW]),
+    ('ce-written-unconnected-left', 'userland/libdom/window.c',
+     '    if (script_runs(node) && d_connected(node)) return true;\n', '    if (script_runs(node)) return true;\n', [WINDOW]),
+    ('ce-stop-out-of-the-tree', SCRIPTS_C,
+     '    if (os64_html_shadow_including_root(script)->kind != OS64_HTML_DOCUMENT)\n        return YONDER_STOP_RESUME;\n',
+     '', [WINDOW]),
+    # The same checkpoint in a frame: its parse stops undecided, the frame's
+    # turn runs what is owed, and the script is decided after it.
+    ('ce-frame-stop-decided-early', YONDER_C,
+     '        if (yonder_scripts_reactions_owed(yonder_frame_member(c->frame_host))) {\n            l->stopped = l->undecided = true;',
+     '        if (false) {\n            l->stopped = l->undecided = true;', [WINDOW]),
+    ('ce-frame-checkpoint', YONDER_C, '        ran = yonder_frame_reactions_fire(c->frame_host, out);\n',
+     '        ran = false;\n', [WINDOW]),
+    # A callback that writes replaces the load it was called for.
+    ('ce-frame-load-replaced', YONDER_C, '            if (c->load != l || !l->undecided || !yonder_scripts_alive(m))\n                return ran;\n',
+     '', [WINDOW]),
+    # Another realm's turn can run what the agent owes; the script is then
+    # decided with no task run, and may be one the parse waits for.
+    ('ce-frame-decided-not-ready', YONDER_C, '        if (ran || !frame_stop_due(c))\n', '        if (ran)\n', [WINDOW]),
+    # A turn that decided the script and ran no task rings for what the
+    # parse left due.
+    ('ce-frame-moved-on-unheard', YONDER_C, '            frame_goes_on(c);\n            if (!ran)\n                work_left();\n',
+     '            frame_goes_on(c);\n', [WINDOW]),
+    ('ce-frame-abort-undecided', YONDER_C, '        if (l->undecided)\n            (void)frame_stop(', '        if (false)\n            (void)frame_stop(', [WINDOW]),
     ('ce-census-message', YONDER_C,
      '        else if (yonder_scripts_custom_failure(scripts, custom[c].name, why, sizeof(why))) {',
      '        else if (false && yonder_scripts_custom_failure(scripts, custom[c].name, why, sizeof(why))) {', [WINDOW]),
@@ -300,7 +342,7 @@ mutants = [
      '        bool setter = false && kind == D_CE_SETTER &&', [DOMC]),
     ('ce-wrap-keeps-attributes', CUSTOM_C,
      '            int flags = desc.flags & (JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);',
-     '            int flags = JS_PROP_C_W_E | (desc.flags & 0);', [DOMC]),
+     '            int flags = desc.flags & (JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);', [DOMC]),
     ('ce-wrap-keeps-getter', CUSTOM_C, 'JS_DefinePropertyGetSet(ctx, owner, key, JS_DupValue(ctx, desc.getter), wrapper,',
      'JS_DefinePropertyGetSet(ctx, owner, key, JS_UNDEFINED, wrapper,', [DOMC]),
     ('ce-wrap-keeps-length', CUSTOM_C, '    JSValue wrapper = JS_NewCFunctionData(ctx, trampoline, length, 0, 2, data);',

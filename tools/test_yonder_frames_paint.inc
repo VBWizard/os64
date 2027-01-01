@@ -197,8 +197,8 @@ static void frames_paint_round(void) {
     os64_free(px);
     frames_load_drop();
 
-    /* A sandboxed frame has no Page: the stand-in. */
-    frames_load_page(FRAMES_PAINT_PARENT "<iframe id=a sandbox src=f.html></iframe>","https://fixture.test/page",true);
+    /* A frameset's frame has no Page: the stand-in. */
+    frames_load_page("<frameset><frame id=a src=f.html></frameset>","https://fixture.test/page",true);
     frames_paint_settle();
     px=stand_in_shot();
     check(g.page.first_child==NULL && frames_px(px,150,80)==0xf0f0f0u,

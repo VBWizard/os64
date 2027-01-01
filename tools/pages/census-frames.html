@@ -1,0 +1,90 @@
+<!doctype html>
+<html>
+<head>
+<title>yonder census: frames and instances</title>
+<!-- The census across a page's windows and on instances of platform
+     interfaces, in the guest (YONDER_DIAGNOSTICS.md, CHROME_LIKE.md CL.36):
+     this page reads and asks made-up names of its own window, of its
+     frame's window (census-frames-inner.html, which reads its parent's in
+     turn), and of instances of platform interfaces. Serve tools/pages with
+     tools/pages_serve.py and open this page from it with frames = on,
+     scripts on and yonder.conf's `diagnostics` set, then read the record it
+     writes; this page says what the record should hold. Opened from a file,
+     the frame is another origin, so nothing read across the two windows is
+     a line: a refusal is no miss. Nothing here uses the network beyond the
+     two pages. -->
+<style>
+body { font-family: sans-serif; margin: 1em }
+code { white-space: pre }
+iframe { width: 30em; height: 3em }
+</style>
+</head>
+<body>
+<h1>The census: frames and instances</h1>
+<p>Each answer below is what the page got. Every one should read
+<code>undefined</code>, <code>false</code>, or <code>true</code> for the two
+listings, as in any browser; a name followed by <code>!</code> threw.</p>
+<pre id=answers>answers: not asked</pre>
+<iframe id=f src="census-frames-inner.html"></iframe>
+<p>The page record should hold, besides its other lines (the frame's window
+shares the record):</p>
+<ul>
+<li><code>MISSING global zzOwnGlobal (1)</code> and <code>MISSING member
+Navigator.zzOwnMember (1)</code>: this window's own.</li>
+<li><code>MISSING global zzCrossGlobal (1)</code>, <code>MISSING asked-global
+zzCrossAsked (1)</code> and <code>MISSING asked-global zzCrossOwn (1)</code>:
+read and asked of the frame's window from here.</li>
+<li><code>MISSING member Navigator.zzCrossMember (1)</code>, <code>MISSING
+asked-member Navigator.zzCrossMemberAsked (1)</code>, <code>MISSING member
+Navigator::zzCrossStatic (1)</code> and <code>MISSING member
+Navigator.zzCrossProto (1)</code>: the frame's navigator, its constructor and
+its prototype.</li>
+<li><code>MISSING member CanvasRenderingContext2D.zzInstCanvas (1)</code>,
+<code>MISSING asked-member CanvasRenderingContext2D.zzInstAsked (1)</code>,
+<code>MISSING member URL.zzInstUrl (1)</code> and <code>MISSING member
+EventTarget.zzInstTarget (1)</code>: instances of platform interfaces.</li>
+<li>From the frame: <code>MISSING global zzFrameGlobal (1)</code>,
+<code>MISSING member Navigator.zzFrameMember (1)</code>, <code>MISSING
+asked-global zzFrameAsked (1)</code>, and, read of this window,
+<code>MISSING global zzParentGlobal (1)</code> and <code>MISSING member
+Navigator.zzParentMember (1)</code>.</li>
+<li>A <code>listed:</code> line naming <code>Window</code> and
+<code>Navigator</code>, the listings of both windows.</li>
+<li>No line for <code>zzInstStyle</code> (a style declaration),
+<code>zzInstElement</code> (an element), <code>zzInstPlain</code> (a plain
+object) nor <code>zzInstMine</code> (an instance of the page's own subclass),
+and none for <code>then</code>, which the language asks of the navigator and
+the context each promise below was resolved with.</li>
+</ul>
+<script>
+addEventListener('load', function () {
+    var w = document.getElementById('f').contentWindow;
+    var out = [];
+    function t(name, fn) { try { out.push(name + ' ' + String(fn())); } catch (e) { out.push(name + '! ' + e.name); } }
+    var context = document.createElement('canvas').getContext('2d');
+    t('own-global', function () { return window.zzOwnGlobal; });
+    t('own-member', function () { return navigator.zzOwnMember; });
+    t('cross-global-read', function () { return w.zzCrossGlobal; });
+    t('cross-global-in', function () { return 'zzCrossAsked' in w; });
+    t('cross-global-own', function () { return w.hasOwnProperty('zzCrossOwn'); });
+    t('cross-member-read', function () { return w.navigator.zzCrossMember; });
+    t('cross-member-in', function () { return 'zzCrossMemberAsked' in w.navigator; });
+    t('cross-static-read', function () { return w.Navigator.zzCrossStatic; });
+    t('cross-prototype-read', function () { return w.Navigator.prototype.zzCrossProto; });
+    t('cross-list', function () { return Object.getOwnPropertyNames(w).length > 0; });
+    t('cross-list-navigator', function () { return Object.keys(w.navigator).length >= 0; });
+    t('instance-context', function () { return context.zzInstCanvas; });
+    t('instance-context-in', function () { return 'zzInstAsked' in context; });
+    t('instance-url', function () { return new URL('http://a.test/').zzInstUrl; });
+    t('instance-target', function () { return new EventTarget().zzInstTarget; });
+    t('instance-style', function () { return document.body.style.zzInstStyle; });
+    t('instance-element', function () { return document.body.zzInstElement; });
+    t('instance-plain', function () { return {}.zzInstPlain; });
+    t('instance-mine', function () { class Mine extends EventTarget {} return new Mine().zzInstMine; });
+    Promise.resolve(navigator);
+    Promise.resolve(context);
+    document.getElementById('answers').textContent = out.join('\n');
+});
+</script>
+</body>
+</html>

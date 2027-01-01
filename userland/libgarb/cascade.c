@@ -33,7 +33,7 @@
 
 // How deep @media, @supports and @layer may nest, and var() substitution
 // may recurse, before the rest is ignored and the cascade marked incomplete.
-#define NEST_MAX 16
+#define NEST_MAX GARB_NEST_MAX
 #define VAR_DEPTH_MAX 32
 // What one custom property's value may grow to once its own var()s are
 // replaced: the shape that makes `--a: var(--b) var(--b)` ten levels deep a
@@ -91,12 +91,23 @@ typedef struct {
     int32_t universal;
 } Index;
 
-// The targets a cascade files for: an element's own rules, ::before's and
-// ::after's, a shadow host's from its own shadow tree (`:host`), and a
-// slotted element's from a slot's tree (`::slotted()`), the last two part
-// of the element's own winners (SHADOW_DOM.md § 6). A rule for another
-// pseudo-element is read and not filed.
-enum { TARGET_ELEMENT, TARGET_BEFORE, TARGET_AFTER, TARGET_HOST, TARGET_SLOTTED, TARGETS };
+// The targets a cascade files for: an element's own rules, ::before's,
+// ::after's and a text control's ::placeholder's, a shadow host's from its
+// own shadow tree (`:host`), and a slotted element's from a slot's tree
+// (`::slotted()`), the last two part of the element's own winners
+// (SHADOW_DOM.md § 6). A rule for another pseudo-element is read and not
+// filed. The pseudo-elements' targets run in a row from TARGET_BEFORE to
+// TARGET_PSEUDO_LAST, each with its winners in the slot's `pseudo`.
+enum {
+    TARGET_ELEMENT,
+    TARGET_BEFORE,
+    TARGET_AFTER,
+    TARGET_PLACEHOLDER,
+    TARGET_HOST,
+    TARGET_SLOTTED,
+    TARGETS,
+    TARGET_PSEUDO_LAST = TARGET_PLACEHOLDER
+};
 
 // The custom properties an element sees: its own, then those of the element
 // it inherits from (inherit_from).
@@ -167,9 +178,9 @@ typedef struct {
 typedef struct {
     const os64_html_node_t *node;
     garb_style_t style;
-    // Its ::before's and ::after's winners (TARGET_BEFORE - 1, TARGET_AFTER
-    // - 1), none when no rule for it matched.
-    garb_style_t pseudo[TARGET_AFTER];
+    // Its pseudo-elements' winners, at their target - 1 (TARGET_BEFORE to
+    // TARGET_PSEUDO_LAST), none when no rule for it matched.
+    garb_style_t pseudo[TARGET_PSEUDO_LAST];
     const CustomMap *customs;
     OwnFrames *frames;
     int32_t nframes;
@@ -196,10 +207,11 @@ typedef struct {
     // What :empty answered at it when the cascade last styled it or asked at
     // a change, kept while the rules hold :empty (empty_turned).
     bool empty;
-    // Its attributes changed in the update being made (mark_attribute): its
-    // record counts as restyled even where its winners come out the same,
-    // since what it lays out may read the attribute itself.
-    bool attr_touched;
+    // Its attributes changed in the update being made (mark_attribute), or
+    // a state bit the host's own styles read (mark_state): its record
+    // counts as restyled even where its winners come out the same, since
+    // what it lays out may read the attribute or the bit itself.
+    bool own_touched;
     // Its `class` and `id` values when the cascade last styled it (the
     // document's own strings: a change retires the old one, and the
     // cascade's pin keeps it), NULL when absent: what a change of either is
@@ -253,15 +265,31 @@ static const char *attr_value(const os64_html_node_t *el, const char *name);
 // A reader's key in the index (reader_keys): sorted by kind, then the
 // folded name's hash, then the folded name, so a change finds the readers
 // of its key by a search. A reader that reads every key is under the kind
-// GARB_KEYS_ANY.
+// GARB_KEYS_ANY. The readers of one key are sorted by their token
+// (garb_reader_token) and its folded hash, so those that can pass at an
+// element are found by a search too (state_readers). `reach` is what this
+// reader and those after it with the same key and token reach (REACH_BIT,
+// REACH_BIT_DOWN).
 typedef struct {
     uint32_t hash;
-    uint8_t kind;
+    uint8_t kind, token, reach;
     const char *name;
     size_t len;
     int32_t reader;
+    uint32_t token_hash;
 } ReaderKey;
-#define GARB_KEYS_ANY 3
+#define REACH_BIT(reach) (1u << (reach))
+#define REACH_BIT_DOWN (1u << 7)
+// Entries [from, to) of the index and what their readers reach together.
+typedef struct {
+    int32_t from, to;
+    uint8_t reach;
+} ReaderRun;
+// The bits of an element's state, a run of readers each (state_runs), and
+// after them the run of the readers of every key.
+#define STATE_BITS 8
+#define ANY_RUN STATE_BITS
+#define GARB_KEYS_ANY (GARB_KEY_STATE + 1)
 // The keys read at an ancestor too (garb_key_t.up), a bit each.
 enum { UP_DISABLED = 1, UP_LANG = 2, UP_DIR = 4 };
 // THE READ (KEPT_READ.md; cascade.h § THE KEPT READ): everything build()
@@ -320,13 +348,14 @@ typedef struct garb_read {
     int32_t nsubjects, nbare_subjects;
     garb_style_reader_t *style_readers;
     int32_t nstyle_readers;
-    bool style_bare;
+    bool style_bare, declares_transitions;
     garb_reader_t *readers;
     int32_t nreaders, nbare_readers, nplace_readers;
     uint16_t reads_any;
     bool readers_short;
     ReaderKey *reader_keys;
     int32_t nreader_keys;
+    ReaderRun state_runs[STATE_BITS + 1];
     uint8_t up_keys;
     garb_selector_dependencies_t dependencies;
     garb_update_refusal_t untrackable;
@@ -451,6 +480,9 @@ struct garb_cascade {
     garb_style_reader_t *style_readers;
     int32_t nstyle_readers;
     bool style_bare;
+    // A declaration of a `transition-*` longhand has been read, in a sheet
+    // or a style attribute (garb_cascade_declares_transitions).
+    bool declares_transitions;
     // The readers of every rule (select.h § A READER), `nbare_readers` of
     // them bare, the first `nplace_readers` those reading more than keys
     // (the ones a change of children asks, readers_at), and what any of
@@ -461,10 +493,13 @@ struct garb_cascade {
     int32_t nreaders, nbare_readers, nplace_readers;
     uint16_t reads_any;
     bool readers_short;
-    // The readers' keys, for a change of an attribute (reader_keys), and
-    // the keys some reader reads at an ancestor too (UP_*).
+    // The readers' keys, for a change of an attribute or of a state bit
+    // (reader_keys); where in it each state bit's readers lie, and those
+    // that read every key, so an ask of a bit searches for neither; and the
+    // keys some reader reads at an ancestor too (UP_*).
     ReaderKey *reader_keys;
     int32_t nreader_keys;
+    ReaderRun state_runs[STATE_BITS + 1];
     uint8_t up_keys;
     // THE BATCH, as an update reads it before it marks (batch_take): the
     // nodes its changes of children took out and put in, and the elements
@@ -481,9 +516,9 @@ struct garb_cascade {
     // grows, so the climbs that follow visit again what they pass.
     uint64_t *subjects_union, *subjects_now;
     uint32_t subject_width;
-    // The keys of the change of an attribute being marked (attribute_keys):
-    // `change_unknown` where they cannot be named, `change_up` where one is
-    // read at an ancestor too.
+    // The keys of the change being marked: an attribute's (attribute_keys),
+    // with `change_unknown` where they cannot be named and `change_up` where
+    // one is read at an ancestor too.
     garb_key_t change_keys[CHANGE_KEYS];
     int32_t nchange_keys;
     bool change_unknown, change_up;
@@ -703,7 +738,8 @@ static const char *const kPrefixedRead[] = {
     "-webkit-transition-timing-function", "-webkit-transition",
     "-webkit-box-align", "-webkit-box-flex", "-webkit-box-ordinal-group", "-webkit-box-orient",
     "-webkit-box-pack", "-webkit-text-fill-color", "-webkit-text-stroke-color",
-    "-webkit-text-stroke-width", "-webkit-text-stroke", "-webkit-line-clamp", NULL,
+    "-webkit-text-stroke-width", "-webkit-text-stroke", "-webkit-line-clamp",
+    "-webkit-appearance", NULL,
 };
 
 static bool prefixed_read(const char *name, size_t len)
@@ -937,8 +973,21 @@ static const garb_value_t *format_hint(const garb_value_t *v, int32_t n)
     return want_string ? NULL : first;
 }
 
-// One `src` entry in [i, n): url() [format()] — tech() drops it — or
-// local(<family-name>). False for one written wrong, or with tech().
+// A supported technology list contains the variations keyword alone.
+// Conditional queries use identifiers, distinct from legacy format strings.
+static bool font_hint(const garb_value_t *t, bool tech)
+{
+    int32_t i=0,n=t->nchildren;
+    trim(t->children,&i,&n);
+    if (n!=i+1 || t->children[i].kind!=GARB_IDENT)
+        return false;
+    const garb_value_t *v=t->children+i;
+    if (tech) return ieq(v->text,v->len,"variations");
+    return ieq(v->text,v->len,"woff2") || ieq(v->text,v->len,"woff") ||
+           ieq(v->text,v->len,"truetype") || ieq(v->text,v->len,"opentype");
+}
+
+// One source is local(), or url() with optional format() then tech().
 static bool face_src(garb_cascade_t *c, const garb_value_t *v, int32_t i, int32_t n, garb_face_src_t *out)
 {
     trim(v, &i, &n);
@@ -972,8 +1021,11 @@ static bool face_src(garb_cascade_t *c, const garb_value_t *v, int32_t i, int32_
             continue;
         if (v[i].kind != GARB_FUNCTION)
             return false;
-        if (ieq(v[i].text, v[i].len, "tech"))
-            return false;
+        if (ieq(v[i].text, v[i].len, "tech")) {
+            if (i + 1 != n || c->env.modern_off || !font_hint(&v[i], true))
+                return false;
+            break;
+        }
         if (!ieq(v[i].text, v[i].len, "format") || out->format != NULL)
             return false;
         const garb_value_t *hint = format_hint(v[i].children, v[i].nchildren);
@@ -1098,8 +1150,8 @@ static bool range_part(garb_cascade_t *c, const garb_value_t *v, int32_t a, int3
 // A face's weight: `normal` (400), `bold` (700) or a number from 1 to
 // 1000, a fraction kept (matching does not round); two make a range, in
 // either order (Fonts 4 § 4.5). `auto` selects as `normal` (§ 4.4: it
-// only spares a variable face's axis its clamp, and no axis is read here).
-static bool face_weight(const garb_decl_t *d, float *lo, float *hi)
+// leaves the implied axis free to follow the requested weight).
+static bool face_weight(const garb_decl_t *d, double *lo, double *hi, bool *unclamped)
 {
     double w[2];
     int32_t k = 0;
@@ -1124,8 +1176,10 @@ static bool face_weight(const garb_decl_t *d, float *lo, float *hi)
         return false;
     if (k == 1)
         w[1] = w[0];
-    *lo = (float)(w[0] < w[1] ? w[0] : w[1]);
-    *hi = (float)(w[0] < w[1] ? w[1] : w[0]);
+    *lo = w[0] < w[1] ? w[0] : w[1];
+    *hi = w[0] < w[1] ? w[1] : w[0];
+    *unclamped = d->nvalue==1 && d->value[0].kind==GARB_IDENT &&
+                 ieq(d->value[0].text,d->value[0].len,"auto");
     return true;
 }
 
@@ -1178,21 +1232,26 @@ static bool face_style(const garb_decl_t *d, garb_face_style_t *out)
     return true;
 }
 
+// The descriptors add_face reads; a declaration of any other name is
+// passed over.
+bool garb_face_descriptor(const char *name, size_t len)
+{
+    static const char *const kRead[] = {"font-family", "src", "font-weight", "font-style", "unicode-range", "font-variation-settings"};
+    for (size_t k = 0; k < sizeof(kRead) / sizeof(kRead[0]); k++)
+        if (ieq(name, len, kRead[k]))
+            return true;
+    return false;
+}
+
 // An @font-face rule, read whole and kept (garb_cascade_font_faces). Each
 // descriptor's last valid declaration is the one kept; one written wrong
 // is dropped, as a property's is. A face any allocation failed for is
 // dropped whole and counted lost: half a source list is not the rule.
+// `r` is one rule_kind answers FONT_FACE for, so its shape is checked.
 static void add_face(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t *r, int32_t sheet)
 {
     garb_item_t *items;
     int32_t n;
-    if (!r->has_block)
-        return;
-    // The rule has no prelude (Fonts 4 § 4.1): one written with one is no
-    // rule at all.
-    for (int32_t i = 0; i < r->nprelude; i++)
-        if (r->prelude[i].kind != GARB_WHITESPACE)
-            return;
     // Past the cap, a rule is counted and nothing of it read or kept.
     if (c->nfaces == GARB_FONT_FACES_MAX) {
         c->faces_lost++;
@@ -1204,10 +1263,11 @@ static void add_face(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t 
         return;
     }
     uint32_t failed = c->allocs_failed;
-    garb_font_face_t face = {NULL, 0, NULL, 0, 400, 400, GARB_FACE_NORMAL, NULL, 0, sheet};
+    garb_font_face_t face = {.weight_min=400,.weight_max=400,.weight_unclamped=true,
+                             .style=GARB_FACE_NORMAL,.sheet=sheet};
     for (int32_t i = 0; i < n; i++) {
         const garb_decl_t *d = &items[i].decl;
-        if (items[i].kind != GARB_ITEM_DECL)
+        if (items[i].kind != GARB_ITEM_DECL || !garb_face_descriptor(d->name, d->len))
             continue;
         if (ieq(d->name, d->len, "font-family")) {
             size_t len;
@@ -1223,7 +1283,26 @@ static void add_face(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t 
             if (got > 0)
                 face.src = src, face.nsrc = got;
         } else if (ieq(d->name, d->len, "font-weight")) {
-            (void)face_weight(d, &face.weight_min, &face.weight_max);
+            (void)face_weight(d, &face.weight_min, &face.weight_max, &face.weight_unclamped);
+        } else if (ieq(d->name, d->len, "font-variation-settings")) {
+            garb_set_t sets[GARB_SETS_MAX];
+            if (garb_read_declaration(owner,d,reading(c),sets)!=1)
+                continue;
+            const garb_val_t *v=&sets[0].value;
+            if (v->kind==GARB_V_WIDE)
+                continue;
+            garb_variation_t *axes=NULL;
+            if (v->nitems) {
+                axes=alloc(c,(size_t)v->nitems*sizeof(*axes));
+                if (!axes) continue;
+                for (int32_t j=0;j<v->nitems;j++) {
+                    const garb_val_t *pair=v->items[j].items;
+                    axes[j]=(garb_variation_t){.value=pair[1].number};
+                    os64_memcpy(axes[j].tag,pair[0].text,4);
+                }
+            }
+            face.variations=axes;
+            face.nvariations=(uint32_t)v->nitems;
         } else if (ieq(d->name, d->len, "font-style")) {
             (void)face_style(d, &face.style);
         } else if (ieq(d->name, d->len, "unicode-range")) {
@@ -1297,15 +1376,20 @@ static bool read_decl(garb_cascade_t *c, garb_parsed_t *owner, const garb_decl_t
     }
     garb_prop_t props[GARB_SETS_MAX];
     if (garb_decl_has_var(d)) {
-        if (prop_longhands(d->name, d->len, c->env.modern_off, props) == 0) {
+        int32_t nprops = prop_longhands(d->name, d->len, c->env.modern_off, props);
+        if (nprops == 0) {
             skipped(c, GARB_SKIP_PROPERTY, d->name, d->len);
             return false;
         }
+        for (int32_t k = 0; k < nprops; k++)
+            c->declares_transitions |= props[k] >= GARB_TRANSITION_PROPERTY && props[k] <= GARB_TRANSITION_BEHAVIOR;
         out->pending = true;
         return true;
     }
     garb_set_t sets[GARB_SETS_MAX];
     int32_t n = garb_read_declaration(owner, d, reading(c), sets);
+    for (int32_t k = 0; k < n; k++)
+        c->declares_transitions |= sets[k].prop >= GARB_TRANSITION_PROPERTY && sets[k].prop <= GARB_TRANSITION_BEHAVIOR;
     if (n <= 0) {
         // Which it was is asked only of what was dropped: the property
         // table is a walk.
@@ -1335,13 +1419,10 @@ static bool read_decl(garb_cascade_t *c, garb_parsed_t *owner, const garb_decl_t
     return true;
 }
 
+// `sel` is the rule's selector list, parsed by rule_kind.
 static void add_style_rule(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t *r,
-                           uint32_t *order, int32_t sheet)
+                           garb_selectors_t *sel, uint32_t *order, int32_t sheet)
 {
-    garb_selectors_t *sel = garb_selectors_parse(owner, r->prelude, r->nprelude, c->quirks,
-                                                 c->env.modern_off);
-    if (sel == NULL)
-        return;                         // an invalid selector drops the rule
     garb_item_t *items;
     int32_t nitems;
     (void)garb_items_of(owner, r->block, r->nblock, &items, &nitems);
@@ -1380,6 +1461,8 @@ static void add_style_rule(garb_cascade_t *c, garb_parsed_t *owner, const garb_r
             file_selector(c, index, s, TARGET_BEFORE);
         else if (pseudo == GARB_PSEUDO_AFTER)
             file_selector(c, index, s, TARGET_AFTER);
+        else if (pseudo == GARB_PSEUDO_PLACEHOLDER)
+            file_selector(c, index, s, TARGET_PLACEHOLDER);
     }
 }
 
@@ -1422,19 +1505,14 @@ static bool keyframes_name(const garb_rule_t *r, const char **name, size_t *len)
 
 // A keyframe block's offsets: `from`, `to` or a percentage in [0%, 100%],
 // comma-separated, as fractions; 0 for a selector anything else is
-// written in, which drops the block.
-static int32_t key_offsets(garb_cascade_t *c, const garb_rule_t *r, double **out)
+// written in, which drops the block. Walks the selector without
+// allocating, so the writer asks the same question (garb_rule_write).
+int32_t garb_key_offsets(const garb_value_t *v, int32_t nv, double *at_, int32_t cap)
 {
-    int32_t most = 1;
-    for (int32_t i = 0; i < r->nprelude; i++)
-        most += r->prelude[i].kind == GARB_COMMA;
-    double *at_ = alloc(c, (size_t)most * sizeof(double));
-    if (at_ == NULL)
-        return 0;
     int32_t n = 0;
     bool want = true;           // an offset next, not a comma
-    for (int32_t i = 0; i < r->nprelude; i++) {
-        const garb_value_t *t = &r->prelude[i];
+    for (int32_t i = 0; i < nv; i++) {
+        const garb_value_t *t = &v[i];
         if (t->kind == GARB_WHITESPACE)
             continue;
         if (!want) {
@@ -1443,33 +1521,48 @@ static int32_t key_offsets(garb_cascade_t *c, const garb_rule_t *r, double **out
             want = true;
             continue;
         }
+        double offset;
         if (t->kind == GARB_IDENT && ieq(t->text, t->len, "from"))
-            at_[n] = 0;
+            offset = 0;
         else if (t->kind == GARB_IDENT && ieq(t->text, t->len, "to"))
-            at_[n] = 1;
+            offset = 1;
         else if (t->kind == GARB_PERCENTAGE && t->number >= 0 && t->number <= 100)
-            at_[n] = t->number / 100;
+            offset = t->number / 100;
         else
             return 0;
+        if (at_ != NULL && n < cap)
+            at_[n] = offset;
         n++;
         want = false;
     }
-    if (want)
-        return 0;               // empty, or ending in a comma
-    *out = at_;
+    return want ? 0 : n;        // empty, or ending in a comma
+}
+
+static int32_t key_offsets(garb_cascade_t *c, const garb_rule_t *r, double **out)
+{
+    int32_t most = 1;
+    for (int32_t i = 0; i < r->nprelude; i++)
+        most += r->prelude[i].kind == GARB_COMMA;
+    double *at_ = alloc(c, (size_t)most * sizeof(double));
+    if (at_ == NULL)
+        return 0;
+    int32_t n = garb_key_offsets(r->prelude, r->nprelude, at_, most);
+    if (n > 0)
+        *out = at_;
     return n;
 }
 
 // Whether a keyframe drops a declaration of `name`: every longhand of
 // Animations 1 is dropped there but its timing function, which is the
-// keyframe's own easing (§ 3, § 3.1).
-static bool key_dropped(const garb_cascade_t *c, const garb_decl_t *d, bool *easing)
+// keyframe's own easing (§ 3, § 3.1), and so is every `transition-*`
+// longhand (Transitions 1 and 2), none of which is animatable either.
+bool garb_key_dropped(const garb_decl_t *d, bool modern_off, bool *easing)
 {
     garb_prop_t props[GARB_SETS_MAX];
-    int32_t n = prop_longhands(d->name, d->len, c->env.modern_off, props);
+    int32_t n = prop_longhands(d->name, d->len, modern_off, props);
     *easing = n == 1 && props[0] == GARB_ANIMATION_TIMING_FUNCTION;
     for (int32_t k = 0; k < n && !*easing; k++)
-        if (props[k] >= GARB_ANIMATION_NAME && props[k] <= GARB_ANIMATION_FILL_MODE)
+        if (props[k] >= GARB_ANIMATION_NAME && props[k] <= GARB_TRANSITION_BEHAVIOR)
             return true;
     return false;
 }
@@ -1479,13 +1572,14 @@ static bool key_dropped(const garb_cascade_t *c, const garb_decl_t *d, bool *eas
 // blocks' declarations are read as a style rule's are, and a block's last
 // timing function kept apart from them as its easing; `!important` ones,
 // and the custom properties a keyframe would set (PILE3.md § Animations,
-// Booked), are not kept.
+// Booked), are not kept. `r` is one rule_kind answers KEYFRAMES for, so it
+// has a block and a name.
 static void add_keyframes(garb_cascade_t *c, garb_parsed_t *owner, const garb_rule_t *r,
                           int32_t sheet)
 {
     const char *name;
     size_t len;
-    if (!r->has_block || !keyframes_name(r, &name, &len))
+    if (!keyframes_name(r, &name, &len))
         return;
     garb_item_t *inner;
     int32_t ninner;
@@ -1516,7 +1610,7 @@ static void add_keyframes(garb_cascade_t *c, garb_parsed_t *owner, const garb_ru
             const garb_decl_t *d = &items[j].decl;
             bool is_easing;
             if (items[j].kind != GARB_ITEM_DECL || d->important || garb_decl_is_custom(d) ||
-                key_dropped(c, d, &is_easing))
+                garb_key_dropped(d, c->env.modern_off, &is_easing))
                 continue;
             Decl read;
             if (!read_decl(c, owner, d, &read))
@@ -1542,6 +1636,73 @@ static void add_keyframes(garb_cascade_t *c, garb_parsed_t *owner, const garb_ru
     c->keyframes[c->nkeyframes++] = (Keyframes){name, len, blocks, nblocks, sheet, pending, NULL, 0};
 }
 
+static bool read_import(const garb_rule_t *r, garb_import_t *out);
+
+// Which rule `r` is to the cascade (garb_rule_kind): the one test add_rules
+// dispatches on. A style rule's selectors are parsed here, into `owner`, and
+// handed back in `*sel` (NULL for any other kind) so the reader that keeps
+// them parses them once. `owner->incomplete` is cleared for that parse and
+// set again after it to what it was or what the parse made it, since a
+// list that is NULL is either invalid or short and only the mark tells
+// which.
+static garb_rule_kind_t rule_kind(garb_parsed_t *owner, const garb_rule_t *r, os64_html_quirks_t quirks,
+                                  bool modern_off, garb_selectors_t **sel)
+{
+    if (sel != NULL)
+        *sel = NULL;
+    if (!r->at) {
+        if (!r->has_block)
+            return GARB_RULE_NONE;
+        bool was = owner->incomplete;
+        owner->incomplete = false;
+        garb_selectors_t *list = garb_selectors_parse(owner, r->prelude, r->nprelude, quirks, modern_off);
+        bool short_ = owner->incomplete;
+        owner->incomplete = was || short_;
+        if (sel != NULL)
+            *sel = list;
+        return list != NULL ? GARB_RULE_STYLE : short_ ? GARB_RULE_SHORT : GARB_RULE_NONE;
+    }
+    if (at(r, "media"))
+        return r->has_block ? GARB_RULE_MEDIA : GARB_RULE_NONE;
+    if (at(r, "supports"))
+        return r->has_block ? GARB_RULE_SUPPORTS : GARB_RULE_NONE;
+    if (at(r, "layer"))
+        return r->has_block ? GARB_RULE_LAYER_BLOCK : GARB_RULE_LAYER_STATEMENT;
+    if (at(r, "import")) {
+        garb_import_t import;
+        return !r->has_block && read_import(r, &import) ? GARB_RULE_IMPORT : GARB_RULE_NONE;
+    }
+    if (at(r, "font-face")) {
+        // The rule has no prelude (Fonts 4 § 4.1): one written with one is
+        // no rule at all.
+        if (!r->has_block)
+            return GARB_RULE_NONE;
+        for (int32_t i = 0; i < r->nprelude; i++)
+            if (r->prelude[i].kind != GARB_WHITESPACE)
+                return GARB_RULE_NONE;
+        return GARB_RULE_FONT_FACE;
+    }
+    if (at(r, "keyframes") || at(r, "-webkit-keyframes")) {
+        const char *name;
+        size_t len;
+        return r->has_block && keyframes_name(r, &name, &len) ? GARB_RULE_KEYFRAMES : GARB_RULE_NONE;
+    }
+    if (at(r, "charset"))
+        return GARB_RULE_CHARSET;
+    return GARB_RULE_NONE;
+}
+
+garb_rule_kind_t garb_rule_kind_sel(garb_parsed_t *owner, const garb_rule_t *r, garb_reading_t how,
+                                    garb_selectors_t **sel)
+{
+    return rule_kind(owner, r, how.quirks ? OS64_HTML_QUIRKS : OS64_HTML_NO_QUIRKS, how.modern_off, sel);
+}
+
+garb_rule_kind_t garb_rule_kind(garb_parsed_t *owner, const garb_rule_t *rule, garb_reading_t how)
+{
+    return garb_rule_kind_sel(owner, rule, how, NULL);
+}
+
 // A sheet's rules, `items`, joined to the cascade. `owner` keeps what is
 // read of them, through every helper below it: the cascade's reading of
 // its sheets (`reads`), never the sheet's own parse.
@@ -1556,29 +1717,43 @@ static void add_rules(garb_cascade_t *c, garb_parsed_t *owner, const garb_item_t
         if (items[i].kind != GARB_ITEM_RULE)
             continue;
         const garb_rule_t *r = items[i].rule;
-        if (!r->at) {
-            if (r->has_block)
-                add_style_rule(c, owner, r, order, sheet);
+        garb_selectors_t *sel = NULL;
+        // The grouping rules' contents join the sheet when they hold.
+        // @layer's contents are cascaded as if unlayered (booked: layers).
+        // @keyframes and @font-face are kept apart. What is read elsewhere
+        // is passed over without a word: @import's sheet is the face's to
+        // fetch, and joins at its place (GARB.md, G4); @charset was the
+        // decoder's; a @layer statement names layers, which are booked.
+        bool group;
+        switch (rule_kind(owner, r, c->quirks, c->env.modern_off, &sel)) {
+        case GARB_RULE_STYLE:
+            add_style_rule(c, owner, r, sel, order, sheet);
+            continue;
+        case GARB_RULE_FONT_FACE:
+            add_face(c, owner, r, sheet);
+            continue;
+        case GARB_RULE_KEYFRAMES:
+            add_keyframes(c, owner, r, sheet);
+            continue;
+        case GARB_RULE_MEDIA:
+            group = garb_media_matches(r->prelude, r->nprelude, c->env);
+            break;
+        case GARB_RULE_SUPPORTS:
+            group = supports(reading(c), owner, r->prelude, r->nprelude);
+            break;
+        case GARB_RULE_LAYER_BLOCK:
+            group = true;
+            break;
+        case GARB_RULE_NONE:
+            // A style rule whose selectors do not parse is dropped as the
+            // standard drops it; an at-rule is recorded as passed over.
+            if (r->at)
+                skipped(c, GARB_SKIP_AT_RULE, r->name, r->len);
+            continue;
+        default:
             continue;
         }
-        // The grouping rules whose contents join the sheet when they hold.
-        // @layer's contents are cascaded as if unlayered (booked: layers).
-        // @keyframes is kept apart (add_keyframes). Every other at-rule is
-        // passed over here, @import among them: its sheet is the face's to
-        // fetch, and joins at its place (GARB.md, G4).
-        bool group = at(r, "media") ? garb_media_matches(r->prelude, r->nprelude, c->env)
-                   : at(r, "supports") ? supports(reading(c), owner, r->prelude, r->nprelude)
-                   : at(r, "layer") && r->has_block;
-        // What is read elsewhere is not passed over: @import's sheet is the
-        // face's, @charset was the decoder's.
-        if (at(r, "font-face"))
-            add_face(c, owner, r, sheet);
-        else if (at(r, "keyframes") || at(r, "-webkit-keyframes"))
-            add_keyframes(c, owner, r, sheet);
-        else if (!at(r, "media") && !at(r, "supports") && !at(r, "layer") && !at(r, "import") &&
-                 !at(r, "charset"))
-            skipped(c, GARB_SKIP_AT_RULE, r->name, r->len);
-        if (!group || !r->has_block)
+        if (!group)
             continue;
         garb_item_t *inner;
         int32_t ninner;
@@ -1630,8 +1805,9 @@ static bool declaration_tokens(const garb_value_t *v, int32_t n, bool top)
 }
 
 // Whether a custom property's value is a <declaration-value> (Syntax 3
-// § 8.2): declaration_tokens over its value.
-static bool declaration_value(const garb_decl_t *d)
+// § 8.2): declaration_tokens over its value. The cascade's own reading of
+// a custom property does not ask it (DEBTS.md).
+bool garb_declaration_value(const garb_decl_t *d)
 {
     return declaration_tokens(d->value, d->nvalue, true);
 }
@@ -1644,7 +1820,7 @@ static bool declaration_value(const garb_decl_t *d)
 static bool supports_declaration(garb_reading_t how, garb_parsed_t *owner, const garb_decl_t *d)
 {
     if (garb_decl_is_custom(d))
-        return declaration_value(d);
+        return garb_declaration_value(d);
     if (garb_decl_has_var(d)) {
         garb_prop_t props[GARB_SETS_MAX];
         return prop_longhands(d->name, d->len, how.modern_off, props) > 0;
@@ -1677,8 +1853,11 @@ static int supports_in_parens(garb_reading_t how, garb_parsed_t *owner, SCur *s)
                                     how.quirks ? OS64_HTML_QUIRKS : OS64_HTML_NO_QUIRKS, how.modern_off) != NULL
                    ? S_TRUE : S_FALSE;
     }
-    if (t->kind == GARB_FUNCTION)
-        return S_FALSE;
+    if (t->kind == GARB_FUNCTION) {
+        bool tech=ieq(t->text,t->len,"font-tech");
+        return !how.modern_off && (tech || ieq(t->text,t->len,"font-format")) &&
+               font_hint(t,tech) ? S_TRUE : S_FALSE;
+    }
     if (t->kind != GARB_BLOCK || t->open != '(')
         return S_INVALID;
     SCur inner = {t->children, t->nchildren, 0};
@@ -2794,6 +2973,14 @@ static int32_t svg_attributes(garb_cascade_t *c, const os64_html_node_t *el, Dec
                                         "stroke-dashoffset",
                                         "vector-effect",
                                         "color-interpolation",
+                                        "font-family",
+                                        "font-size",
+                                        "font-weight",
+                                        "font-style",
+                                        "letter-spacing",
+                                        "text-anchor",
+                                        "dominant-baseline",
+                                        "alignment-baseline",
                                         "color",
                                         "opacity",
                                         "display",
@@ -2825,9 +3012,11 @@ static int32_t svg_attributes(garb_cascade_t *c, const os64_html_node_t *el, Dec
         garb_free(&temporary);
         if (count && !values)
             break;
-        // SVG width/height accept unitless user coordinates. This conversion
-        // is specific to presentation attributes, not CSS declarations.
-        if (os64_streq(names[i], "width") || os64_streq(names[i], "height")) {
+        // SVG width/height, a font size and a letter spacing accept unitless
+        // user units. This conversion is specific to presentation
+        // attributes, not CSS declarations.
+        if (os64_streq(names[i], "width") || os64_streq(names[i], "height") ||
+            os64_streq(names[i], "font-size") || os64_streq(names[i], "letter-spacing")) {
             int32_t first = 0, last = count;
             while (first < last && values[first].kind == GARB_WHITESPACE)
                 ++first;
@@ -3190,6 +3379,15 @@ static const os64_html_node_t *si_next(const os64_html_node_t *x, const os64_htm
     return NULL;
 }
 
+// An HTML element with a ::placeholder: an <input> or a <textarea>. Whether
+// it shows one (its type, its attribute, its value) is its painter's call;
+// the style is ready for it either way.
+static bool has_placeholder(const os64_html_node_t *x)
+{
+    return x->ns == OS64_HTML_NS_HTML &&
+           (x->tag == OS64_HTML_TAG_INPUT || x->tag == OS64_HTML_TAG_TEXTAREA);
+}
+
 // Element `x`'s winners and its pseudo-elements', its custom properties
 // taken from the element it inherits from, which the walks calling this
 // (si_next's order) have already styled; its pseudo-elements take its own.
@@ -3201,8 +3399,8 @@ static void cascade_whole(garb_cascade_t *c, const os64_html_node_t *x, Match **
     cascade_element(c, x, TARGET_ELEMENT, up != NULL ? up->customs : NULL, m, mcap, scratch);
     Slot *self = slot_for(c, x, false);
     if (self != NULL) self->from = from;
-    for (int32_t t = TARGET_BEFORE; t <= TARGET_AFTER; t++)
-        if (targeted(c, t))
+    for (int32_t t = TARGET_BEFORE; t <= TARGET_PSEUDO_LAST; t++)
+        if (targeted(c, t) && (t != TARGET_PLACEHOLDER || has_placeholder(x)))
             cascade_element(c, x, t, self != NULL ? self->customs : NULL, m, mcap, scratch);
 }
 
@@ -3394,10 +3592,12 @@ static void read_install(garb_cascade_t *c, const Read *r)
     c->anchors = r->anchors; c->nanchors = r->nanchors; c->nbare = r->nbare;
     c->subjects = r->subjects; c->nsubjects = r->nsubjects; c->nbare_subjects = r->nbare_subjects;
     c->style_readers = r->style_readers; c->nstyle_readers = r->nstyle_readers; c->style_bare = r->style_bare;
+    c->declares_transitions = c->declares_transitions || r->declares_transitions;
     c->readers = r->readers; c->nreaders = r->nreaders; c->nbare_readers = r->nbare_readers;
     c->nplace_readers = r->nplace_readers;
     c->reads_any = r->reads_any; c->readers_short = r->readers_short;
     c->reader_keys = r->reader_keys; c->nreader_keys = r->nreader_keys; c->up_keys = r->up_keys;
+    os64_memcpy(c->state_runs, r->state_runs, sizeof(c->state_runs));
     c->dependencies = r->dependencies;
     c->untrackable = r->untrackable;
     c->incomplete = r->incomplete;
@@ -3419,10 +3619,12 @@ static void read_save(Read *r, const garb_cascade_t *c)
     r->anchors = c->anchors; r->nanchors = c->nanchors; r->nbare = c->nbare;
     r->subjects = c->subjects; r->nsubjects = c->nsubjects; r->nbare_subjects = c->nbare_subjects;
     r->style_readers = c->style_readers; r->nstyle_readers = c->nstyle_readers; r->style_bare = c->style_bare;
+    r->declares_transitions = c->declares_transitions;
     r->readers = c->readers; r->nreaders = c->nreaders; r->nbare_readers = c->nbare_readers;
     r->nplace_readers = c->nplace_readers;
     r->reads_any = c->reads_any; r->readers_short = c->readers_short;
     r->reader_keys = c->reader_keys; r->nreader_keys = c->nreader_keys; r->up_keys = c->up_keys;
+    os64_memcpy(r->state_runs, c->state_runs, sizeof(r->state_runs));
     r->dependencies = c->dependencies;
     r->untrackable = c->untrackable;
 }
@@ -3489,6 +3691,7 @@ static uint64_t read_digest(const Read *r)
     h = fnv(h, r->style_readers, (size_t)r->nstyle_readers * sizeof(*r->style_readers));
     h = fnv(h, r->readers, (size_t)r->nreaders * sizeof(*r->readers));
     h = fnv(h, r->reader_keys, (size_t)r->nreader_keys * sizeof(*r->reader_keys));
+    h = fnv(h, r->state_runs, sizeof(r->state_runs));
     h = fnv(h, &r->up_keys, sizeof(r->up_keys));
     h = fnv(h, &r->reads_any, sizeof(r->reads_any));
     h = fnv(h, &r->readers_short, sizeof(r->readers_short));
@@ -3578,14 +3781,19 @@ static uint64_t read_content(const Read *r)
 }
 
 // THE READERS' KEYS (select.h § A READER's keys), indexed for a change of
-// an attribute: each key of each reader that reads keys, as one entry,
-// sorted by kind, then the hash of the name folded to lower case, then the
-// folded name (key_order), so the readers of one key lie together and a
-// change finds them by a search (keyed_readers). Folded both ways, the
+// an attribute or of a state bit: each key of each reader that reads keys,
+// as one entry, sorted by kind, then the hash of the name folded to lower
+// case, then the folded name (key_order), so the readers of one key lie
+// together and a change finds them by a search (keyed_readers). Folded both ways, the
 // search may find a reader whose case the selector holds apart: one asked
 // too many, never one too few. A reader past its keys' room reads every
 // key, under GARB_KEYS_ANY. No room for the index makes every reader
 // short (readers_short), which passes every reader everywhere.
+//
+// The readers of one key are sorted by token (token_order), which an ask of
+// a state bit searches on (state_readers). A token is kept as its folded
+// hash alone: two tokens of one hash lie together, and the reader's own
+// filters, asked of the readers found, tell them apart.
 static uint32_t key_hash(const char *name, size_t len)
 {
     uint32_t h = 2166136261u;
@@ -3612,6 +3820,44 @@ static int key_order(const void *pa, const void *pb)
     if (a->hash != b->hash) return a->hash < b->hash ? -1 : 1;
     return key_folded_cmp(a->name, a->len, b->name, b->len);
 }
+static int token_order(const void *pa, const void *pb)
+{
+    const ReaderKey *a = pa, *b = pb;
+    if (a->token != b->token) return a->token < b->token ? -1 : 1;
+    return a->token_hash < b->token_hash ? -1 : a->token_hash > b->token_hash;
+}
+static int entry_order(const void *a, const void *b)
+{
+    int order = key_order(a, b);
+    return order != 0 ? order : token_order(a, b);
+}
+// The run of the entries `probe` equals by `order` in [from, to), which
+// `order` sorts; its reach is what the readers in it reach together, where
+// they share a token.
+static ReaderRun reader_run(const garb_cascade_t *c, int32_t from, int32_t to, const ReaderKey *probe,
+                            int (*order)(const void *, const void *))
+{
+    int32_t lo = from, hi = to;
+    while (lo < hi) {
+        int32_t mid = lo + (hi - lo) / 2;
+        if (order(&c->reader_keys[mid], probe) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == to || order(&c->reader_keys[lo], probe) != 0) return (ReaderRun){lo, lo, 0};
+    from = lo++;
+    hi = to;
+    while (lo < hi) {
+        int32_t mid = lo + (hi - lo) / 2;
+        if (order(&c->reader_keys[mid], probe) <= 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return (ReaderRun){from, lo, c->reader_keys[from].reach};
+}
+static ReaderRun key_run(const garb_cascade_t *c, uint8_t kind, const char *name, size_t len)
+{
+    ReaderKey probe = {.hash = kind == GARB_KEYS_ANY ? 0 : key_hash(name, len), .kind = kind, .name = name, .len = len};
+    return reader_run(c, 0, c->nreader_keys, &probe, key_order);
+}
 static void reader_keys_build(garb_cascade_t *c)
 {
     int32_t total = 0;
@@ -3632,20 +3878,41 @@ static void reader_keys_build(garb_cascade_t *c)
     for (int32_t r = 0; r < c->nreaders; r++) {
         const garb_reader_t *rd = &c->readers[r];
         if (!(rd->reads & GARB_READS_KEYS)) continue;
+        const char *token;
+        size_t token_len;
+        uint8_t token_kind = (uint8_t)garb_reader_token(rd, &token, &token_len);
+        ReaderKey entry = {.token = token_kind, .reader = r, .token_hash = key_hash(token, token_len)};
         int32_t m = rd->keys_any ? 65 : garb_reader_keys(rd, one, 64);
         if (m > 64) {
             // Past the room for one reader's keys: it reads every key.
-            keys[n++] = (ReaderKey){0, GARB_KEYS_ANY, "", 0, r};
+            entry.kind = GARB_KEYS_ANY, entry.name = "";
+            keys[n++] = entry;
             continue;
         }
-        for (int32_t k = 0; k < m && n < total; k++)
-            keys[n++] = (ReaderKey){key_hash(one[k].name, one[k].len), one[k].kind, one[k].name, one[k].len, r};
+        for (int32_t k = 0; k < m && n < total; k++) {
+            entry.kind = one[k].kind, entry.name = one[k].name, entry.len = one[k].len;
+            entry.hash = key_hash(entry.name, entry.len);
+            keys[n++] = entry;
+        }
     }
-    merge_sort(keys, tmp, n, sizeof(*keys), key_order);
+    merge_sort(keys, tmp, n, sizeof(*keys), entry_order);
     os64_free(tmp);
     os64_free(one);
     c->reader_keys = keys;
     c->nreader_keys = n;
+    for (int32_t i = n - 1; i >= 0; i--) {
+        const garb_reader_t *rd = &c->readers[keys[i].reader];
+        keys[i].reach = (uint8_t)(REACH_BIT(rd->reach) | (rd->down ? REACH_BIT_DOWN : 0));
+        if (i + 1 < n && entry_order(&keys[i], &keys[i + 1]) == 0) keys[i].reach |= keys[i + 1].reach;
+    }
+    for (int32_t b = 0; b <= STATE_BITS; b++) {
+        garb_key_t key = {.kind = GARB_KEYS_ANY, .name = ""};
+        if (b != ANY_RUN && garb_state_keys((uint8_t)(1u << b), &key, 1) != 1) continue;
+        ReaderRun run = key_run(c, key.kind, key.name, key.len);
+        // Its readers hold different tokens, so their reach is gathered.
+        for (int32_t i = run.from; i < run.to; i++) run.reach |= keys[i].reach;
+        c->state_runs[b] = run;
+    }
 }
 
 // THE READ made: the sheets read into a Read of this cascade's own, its
@@ -3766,6 +4033,12 @@ static bool read_sheets(garb_cascade_t *c, const garb_sheet_in_t *sheets, int32_
         c->dependencies.ancestors |= d.ancestors;
         c->dependencies.ancestors_preceding |= d.ancestors_preceding;
         c->dependencies.style_attribute |= d.style_attribute;
+        c->dependencies.state_subject |= d.state_subject;
+        c->dependencies.state_left |= d.state_left;
+        c->dependencies.state_counted |= d.state_counted;
+        c->dependencies.state_has |= d.state_has;
+        c->dependencies.state_slotted |= d.state_slotted;
+        c->dependencies.slotted_has |= d.slotted_has;
         c->up_keys |= (uint8_t)((d.up_lang ? UP_LANG : 0) | (d.up_dir ? UP_DIR : 0) | (d.up_disabled ? UP_DISABLED : 0));
         if (d.has_filtered) c->untrackable = GARB_UPDATE_COUNTED_HAS;
         if (c->anchors == NULL) continue;
@@ -4605,7 +4878,7 @@ static bool mark_neighbours(garb_cascade_t *c, const os64_html_change_entry_t *e
 // ── A CHANGE OF AN ATTRIBUTE, by its keys (select.h § A READER's keys) ──
 //
 // What an attribute's change can turn: its element's own match, which it
-// marks alone (and counts as restyled whatever its winners: attr_touched);
+// marks alone (and counts as restyled whatever its winners: own_touched);
 // and through the readers that read one of its keys and whose other tests
 // pass at the element, their reach. Its KEYS: the attribute by its local
 // name; for `class`, the classes the old value and the new one do not
@@ -4686,38 +4959,18 @@ static void attribute_keys(garb_cascade_t *c, const os64_html_change_entry_t *e,
                    (c->up_keys & UP_DIR && os64_streq(name, "dir"));
     c->nchange_keys = n > CHANGE_KEYS ? CHANGE_KEYS : n;
 }
-// The readers of key `k`: the run of the index under it, and every reader
-// under GARB_KEYS_ANY.
-static void key_run(const garb_cascade_t *c, uint8_t kind, uint32_t hash, const char *name, size_t len,
-                    int32_t *from, int32_t *to)
-{
-    ReaderKey probe = {hash, kind, name, len, 0};
-    int32_t lo = 0, hi = c->nreader_keys;
-    while (lo < hi) {
-        int32_t mid = lo + (hi - lo) / 2;
-        if (key_order(&c->reader_keys[mid], &probe) < 0) lo = mid + 1;
-        else hi = mid;
-    }
-    *from = lo;
-    while (lo < c->nreader_keys && key_order(&c->reader_keys[lo], &probe) == 0) lo++;
-    *to = lo;
-}
-// The reach of every reader of a key in c->change_keys whose tests other
-// than the changed keys' pass at `el` (every one, `all`), gathered.
+// The reach of every reader of a key in c->change_keys, or of every key,
+// whose tests other than the changed keys' pass at `el` (every one,
+// `all`), gathered.
 static Reached keyed_readers(garb_cascade_t *c, const os64_html_node_t *el, bool all, garb_asker_t asker)
 {
     garb_reader_work_t *w = &c->reader_work;
     Reached got = {0};
     bool any = false;
     for (int32_t i = 0; i <= c->nchange_keys; i++) {
-        int32_t from, to;
-        if (i < c->nchange_keys) {
-            const garb_key_t *k = &c->change_keys[i];
-            key_run(c, k->kind, key_hash(k->name, k->len), k->name, k->len, &from, &to);
-        } else {
-            key_run(c, GARB_KEYS_ANY, 0, "", 0, &from, &to);
-        }
-        for (int32_t j = from; j < to; j++) {
+        const garb_key_t *k = &c->change_keys[i];
+        ReaderRun run = i < c->nchange_keys ? key_run(c, k->kind, k->name, k->len) : c->state_runs[ANY_RUN];
+        for (int32_t j = run.from; j < run.to; j++) {
             const garb_reader_t *r = &c->readers[c->reader_keys[j].reader];
             w->asked[asker]++;
             if (!all && !garb_reader_filters_pass_except(r, el, c->change_keys, c->nchange_keys)) continue;
@@ -4732,6 +4985,101 @@ static Reached keyed_readers(garb_cascade_t *c, const os64_html_node_t *el, bool
     if (any) w->reached[asker]++;
     return got;
 }
+
+// A STATE BIT'S READERS AT AN ELEMENT (state_readers): the bit's readers lie
+// by token, so what is asked is the runs of the tokens `el` has: its id,
+// its classes, its type, being a shadow host, and the readers with no token,
+// which any element may pass. A change of an attribute asks its keys' whole
+// runs instead (keyed_readers): it leaves the changed key's own test out,
+// and with it the token that test would name.
+//
+// WHAT AN ASK MAY COST: a pointer move turns a bit on every element it
+// enters and leaves, so an ask adds a bounded amount whatever the sheet
+// holds: at most READERS_SCANNED readers' filters, and a search for each of
+// at most TOKEN_CLASSES classes and four tokens more in each moved bit's
+// run and in that of the readers of every key. A run longer than the scans
+// left is not asked at all: what its readers reach together is marked, as
+// if each had passed, which is a superset. An element with more classes
+// than that takes the bit's whole run as one.
+//
+// THE 16 bounds what an ask may add where its mark would have been cheap, a
+// link's or an empty box's; it is not where scanning stops paying. By
+// tools/hovercost_host.sh on a 3900X, a reader's filter on an attribute's
+// value costs about 0.035 us, marking and restyling an element no rule
+// matches about 0.25 us, and the most an ask of one bit does (its `ask
+// most`: 32 classes looked for among 1,000 readers, and 16 readers scanned)
+// about 2 us an element, 1.3 us over the mark of its subtree. A change that
+// moves more bits searches each one's run; the 16 are the whole ask's.
+#define READERS_SCANNED 16
+#define TOKEN_CLASSES 32
+typedef struct {
+    ReaderKey at[TOKEN_CLASSES + 4];
+    int32_t n;
+} ElementTokens;
+static void token_add(ElementTokens *t, garb_token_t kind, const char *name, size_t len)
+{
+    t->at[t->n++] = (ReaderKey){.token = (uint8_t)kind, .token_hash = key_hash(name, len)};
+}
+// The tokens `el` has; false for more classes than there is room for.
+static bool element_tokens(const os64_html_node_t *el, ElementTokens *t)
+{
+    const char *id = attr_value(el, "id"), *classes = attr_value(el, "class");
+    int32_t nclasses = 0;
+    t->n = 0;
+    if (id != NULL) token_add(t, GARB_TOKEN_ID, id, os64_strlen(id));
+    for (size_t i = 0, n = classes ? os64_strlen(classes) : 0; i < n;) {
+        while (i < n && space_byte(classes[i])) i++;
+        size_t start = i;
+        while (i < n && !space_byte(classes[i])) i++;
+        if (i == start) continue;
+        if (nclasses++ == TOKEN_CLASSES) return false;
+        token_add(t, GARB_TOKEN_CLASS, classes + start, i - start);
+    }
+    if (el->name != NULL) token_add(t, GARB_TOKEN_TYPE, el->name, os64_strlen(el->name));
+    if (el->shadow_root != NULL) token_add(t, GARB_TOKEN_HOST, "", 0);
+    token_add(t, GARB_TOKEN_NONE, "", 0);
+    return true;
+}
+// What `run` reaches at `el`: the readers whose filters pass, or all of
+// them where they are more than `room`, the scans the ask has left.
+static uint8_t run_reach(garb_cascade_t *c, const os64_html_node_t *el, ReaderRun run, int32_t *room)
+{
+    garb_reader_work_t *w = &c->reader_work;
+    if (run.to - run.from > *room) return run.reach;
+    *room -= run.to - run.from;
+    uint8_t reach = 0;
+    for (int32_t i = run.from; i < run.to; i++) {
+        const garb_reader_t *r = &c->readers[c->reader_keys[i].reader];
+        w->asked[GARB_ASKED_STATE]++;
+        if (!garb_reader_filters_pass(r, el)) continue;
+        w->passed[GARB_ASKED_STATE]++;
+        reach |= (uint8_t)(REACH_BIT(r->reach) | (r->down ? REACH_BIT_DOWN : 0));
+    }
+    return reach;
+}
+// The reach at `el` of the readers of the state bits `bits`, gathered.
+static Reached state_readers(garb_cascade_t *c, const os64_html_node_t *el, uint8_t bits)
+{
+    ElementTokens tokens;
+    bool held = element_tokens(el, &tokens);
+    int32_t room = READERS_SCANNED;
+    uint8_t reach = 0;
+    for (int32_t b = 0; b <= STATE_BITS; b++) {
+        ReaderRun all = c->state_runs[b];
+        if ((b != ANY_RUN && !(bits >> b & 1)) || all.from == all.to) continue;
+        if (!held) {
+            reach |= run_reach(c, el, all, &room);
+            continue;
+        }
+        for (int32_t t = 0; t < tokens.n; t++)
+            reach |= run_reach(c, el, reader_run(c, all.from, all.to, &tokens.at[t], token_order), &room);
+    }
+    if (reach != 0) c->reader_work.reached[GARB_ASKED_STATE]++;
+    return (Reached){.self = (reach & REACH_BIT(GARB_REACH_SELF)) != 0,
+                     .next = (reach & REACH_BIT(GARB_REACH_NEXT)) != 0,
+                     .on = (reach & (REACH_BIT(GARB_REACH_FOLLOWING) | REACH_BIT(GARB_REACH_CHAIN))) != 0,
+                     .down = (reach & REACH_BIT_DOWN) != 0};
+}
 static bool mark_attribute(garb_cascade_t *c, const os64_html_change_entry_t *e, const os64_html_node_t *el,
                            garb_mark_t kind)
 {
@@ -4740,7 +5088,7 @@ static bool mark_attribute(garb_cascade_t *c, const os64_html_change_entry_t *e,
     c->mark_now = kind;
     if (!mark_element(c, el)) return false;
     Slot *s = slot_for(c, el, false);
-    if (s) s->attr_touched = true;
+    if (s) s->own_touched = true;
     c->mark_now = GARB_MARK_SIBLINGS;
     if (c->dependencies.filtered && el->parent && !mark_siblings(c, el->parent->first_child)) return false;
     c->mark_now = kind;
@@ -4760,6 +5108,17 @@ static bool mark_attribute(garb_cascade_t *c, const os64_html_change_entry_t *e,
                        : GARB_ASKED_ATTRIBUTE;
     Reached got = keyed_readers(c, el, twice, asker);
     return mark_reached(c, el, got);
+}
+
+// THE STATE GATE (FOCUS.md § 6): a change of an element's user action bits
+// marks only what the rules' reads of those bits can turn
+// (garb_selector_dependencies_t's state masks, mark_state). Any other
+// STATE change, a bit :fullscreen reads or one that names no bits (custom
+// state, adopted sheets), is not gated, and marks the element's subtree as
+// it always has.
+static bool state_gated(const os64_html_change_entry_t *e)
+{
+    return os64_html_change_user_action(e);
 }
 
 static bool body_hint(const os64_html_change_entry_t *e, const os64_html_document_t *doc)
@@ -4828,6 +5187,9 @@ static bool mark_children(garb_cascade_t *c, const os64_html_change_entry_t *e)
 static bool subjects_live(garb_cascade_t *c, const os64_html_change_entry_t *e)
 {
     if (c->subjects == NULL || c->nsubjects == 0) return true;
+    // A gated state change no :has() argument reads climbs to no :has()
+    // (mark_state), so it asks none.
+    if (state_gated(e) && !(e->state_moved & c->dependencies.state_has)) return true;
     uint32_t w = (uint32_t)(c->nsubjects + 63) / 64;
     if (c->subject_width != w) {
         os64_free(c->subjects_union);
@@ -4920,6 +5282,9 @@ static bool has_visit(garb_cascade_t *c, const os64_html_node_t *a)
     if (s->visited == c->visit_epoch) return true;
     s->visited = c->visit_epoch;
     if (c->dependencies.ancestors && subject_may_turn(c, a) && !mark_element(c, a)) return false;
+    // A :has() in a slot's compound of a `::slotted()` rule turns at the
+    // slot and restyles what is assigned to it.
+    if (c->dependencies.slotted_has && is_slot(a) && !mark_assigned(c, a)) return false;
     if (c->has_width == 0) return true;
     c->bare_work.tested += (uint64_t)c->nbare;
     anchor_bits(c, a, c->has_scratch);
@@ -4975,6 +5340,69 @@ static bool mark_has(garb_cascade_t *c, const os64_html_node_t *from, bool child
             if (is_el(p) && !has_visit(c, p)) return false;
     }
     return true;
+}
+
+// A gated state change at `el` (state_gated): nothing when no rule reads
+// a bit that moved; the element itself when one is read in a subject
+// compound; the reach of every reader of a moved bit whose filters pass at
+// `el`, or of more than are worth asking, when one is read left of a
+// combinator (state_readers), all the bits' readers gathered into one mark.
+// The filters are asked as the batch left them: where they fail, the
+// reader matches nothing at `el` after the batch, so its match turned only
+// if it matched before, and then the batch changed an attribute a filter
+// tests, whose own change marks the reach (mark_attribute); its subtree
+// and the siblings its change can move (mark_changed) when one is read in
+// an `of S`, or when the readers were not kept (readers_short); and the
+// climb to the :has() anchors above it when one is read inside a :has().
+// Each read marks what it can turn whatever the others mark, so a bit read
+// both left and in a subject marks both, and an element reached twice is
+// marked once.
+// A bit read in a slot's compound of a `::slotted()` rule turns the match
+// of what is assigned to the slot and not of the slot itself, so a slot
+// whose bit moved marks its assigned elements, each with what inherits
+// from it (mark_assigned), when a rule of that shape reads the bit, and a
+// slot whose bit is read only in its own subjects still marks itself
+// alone.
+// The host's user-agent styles read FOCUS_VISIBLE at the element (yonder's
+// focus ring, libflow's style.c, FOCUS.md § 6), and they are no rule of
+// the cascade's, so that bit always counts as read in a subject: what the
+// cascade marks is what libflow styles again (garb_style_updated_since).
+#define STATE_UA_SUBJECT OS64_HTML_STATE_FOCUS_VISIBLE
+static bool mark_state(garb_cascade_t *c, const os64_html_change_entry_t *e, const os64_html_node_t *el)
+{
+    if (!is_el(el) || !connected(c, el)) return true;
+    uint8_t moved = e->state_moved;
+    bool marked = true;
+    uint8_t left = moved & c->dependencies.state_left;
+    if ((moved & c->dependencies.state_counted) || (left && c->readers_short)) {
+        marked = mark_changed(c, el, GARB_MARK_CHANGED);
+    } else {
+        if (left) {
+            c->mark_now = GARB_MARK_CHANGED;
+            marked = mark_reached(c, el, state_readers(c, el, left));
+        }
+        if (marked && (moved & (c->dependencies.state_subject | STATE_UA_SUBJECT))) {
+            c->mark_now = GARB_MARK_CHANGED;
+            marked = mark_element(c, el);
+        }
+        if (marked && (moved & c->dependencies.state_slotted)) {
+            c->mark_now = GARB_MARK_CHANGED;
+            marked = mark_assigned(c, el);
+        }
+    }
+    // The host's styles read the bit whatever the winners come to.
+    Slot *touched = marked && (moved & STATE_UA_SUBJECT) ? slot_for(c, el, false) : NULL;
+    if (touched) touched->own_touched = true;
+    c->mark_now = GARB_MARK_HAS;
+    return marked && (!(moved & c->dependencies.state_has) || mark_has(c, el, false));
+}
+
+bool garb_cascade_state_may_read(const garb_cascade_t *c, const os64_html_change_entry_t *e)
+{
+    if (c == NULL || !state_gated(e)) return true;
+    const garb_selector_dependencies_t *d = &c->dependencies;
+    return (e->state_moved & (d->state_left | d->state_subject | d->state_slotted | d->state_counted |
+                              d->state_has | STATE_UA_SUBJECT)) != 0;
 }
 
 uint64_t garb_cascade_generation(const garb_cascade_t *c) { return c ? c->generation : 0; }
@@ -5133,6 +5561,17 @@ bool garb_cascade_reads_style_attribute(const garb_cascade_t *c)
     return c == NULL || c->dependencies.style_attribute;
 }
 
+bool garb_cascade_declares_transitions(const garb_cascade_t *c)
+{
+    return c != NULL && c->declares_transitions;
+}
+
+void garb_cascade_declares_transitions_from(garb_cascade_t *c, const garb_cascade_t *was)
+{
+    if (c != NULL && was != NULL && was->declares_transitions)
+        c->declares_transitions = true;
+}
+
 bool garb_cascade_tracks_changes(const garb_cascade_t *c)
 {
     return c && c->reader && !c->incomplete && !c->update_failed;
@@ -5162,7 +5601,7 @@ const char *garb_asker_name(garb_asker_t asker)
         [GARB_ASKED_EMPTY] = ":empty turned", [GARB_ASKED_ADDED_REMOVED] = "an element brought or taken",
         [GARB_ASKED_PAIRS] = "a pair broken or made", [GARB_ASKED_ATTRIBUTE] = "an attribute changed",
         [GARB_ASKED_CLASS] = "a class changed", [GARB_ASKED_ID] = "an id changed",
-        [GARB_ASKED_STYLE] = "a style changed",
+        [GARB_ASKED_STYLE] = "a style changed", [GARB_ASKED_STATE] = "a state bit moved",
     };
     return asker < GARB_ASKERS ? kNames[asker] : "?";
 }
@@ -5266,6 +5705,8 @@ const char *garb_mark_name(garb_mark_t mark)
 
 // Whether two values say the same, by content: a winner read through
 // var(), or from a style attribute parsed again, is a new copy each time.
+// A colour is its channels, not the keyword it was written as, which is
+// the style writer's alone: `red` and `#f00` say the same.
 static bool val_same(const garb_val_t *a, const garb_val_t *b);
 static bool calc_same(const garb_calc_t *a, const garb_calc_t *b)
 {
@@ -5436,7 +5877,8 @@ static void moved_slot(garb_cascade_t *c, Slot *s)
 // from (customs_same compares that too, which a change of its `slot` can
 // move), so nothing under it reads anything new from it, and
 // garb_style_updated_since says it did not change, unless its attributes
-// changed (attr_touched: what it lays out may read them); what its winners
+// or a state bit the host reads changed (own_touched: what it lays out
+// may read them); what its winners
 // were derived from is the fresh record's all the same. Nothing under it
 // is marked. Where its custom property map moved (customs_moved; or what it
 // inherits moved and its own map does not declare every moved name; or its
@@ -5487,7 +5929,7 @@ static bool restyle(garb_cascade_t *c, const os64_html_node_t *x, Slot *s, Match
     bool same = old.matched == s->matched && styles_same(&old.style, &s->style) &&
                 customs_same(old.customs, s->customs);
     bool pseudo_same = true;
-    for (int32_t t = 0; t < TARGET_AFTER; t++) pseudo_same &= styles_same(&old.pseudo[t], &s->pseudo[t]);
+    for (int32_t t = 0; t < TARGET_PSEUDO_LAST; t++) pseudo_same &= styles_same(&old.pseudo[t], &s->pseudo[t]);
     if (same && pseudo_same) {
         // The old record stands for its winners; what they were derived from
         // is the fresh one's (its map, its var() winners' declarations, its
@@ -5495,7 +5937,7 @@ static bool restyle(garb_cascade_t *c, const os64_html_node_t *x, Slot *s, Match
         // and a later recompute derives again from these.
         Slot fresh = *s;
         *s = old;
-        s->dirty = s->dirty_suffix = s->alone_suffix = s->element_only = s->attr_touched = false;
+        s->dirty = s->dirty_suffix = s->alone_suffix = s->element_only = s->own_touched = false;
         s->customs = fresh.customs;
         s->own_customs = fresh.own_customs;
         s->needs_substitution = fresh.needs_substitution;
@@ -5505,11 +5947,12 @@ static bool restyle(garb_cascade_t *c, const os64_html_node_t *x, Slot *s, Match
         s->frames = fresh.frames;
         s->nframes = fresh.nframes;
         s->from = fresh.from;
-        // The values it was styled with now; and, where its attributes
-        // changed, a restyle all the same: what it lays out may read them.
+        // The values it was styled with now; and, where its attributes or a
+        // state bit the host reads changed, a restyle all the same: what it
+        // lays out may read them.
         s->klass = attr_value(x, "class");
         s->idv = attr_value(x, "id");
-        if (old.attr_touched) s->changed = c->updates + 1;
+        if (old.own_touched) s->changed = c->updates + 1;
     }
     if (moved) moved_slot(c, s);
     return true;
@@ -5763,6 +6206,12 @@ static bool update(garb_cascade_t *c)
             marked = !asked || !empty_turned(c, parent) || mark_turned(c, parent);
             c->mark_now = GARB_MARK_HAS;
             marked = marked && (!asked || mark_has(c, parent, false));
+        } else if (state_gated(e)) {
+            // An element the batch brought is marked whole as added (below).
+            bool brought = false;
+            for (const os64_html_node_t *x = e->target; x && !brought; x = x->parent)
+                brought = batch_holds(c->batch_added, c->nbatch_added, x);
+            marked = brought || mark_state(c, e, e->target);
         } else {
             const os64_html_node_t *root = e->target;
             if (root && !is_el(root)) root = root->parent;
@@ -5880,6 +6329,7 @@ bool garb_cascade_advance(garb_cascade_t *c)
     c->update_failed = true;
     if (count < 0) { c->refusal = GARB_UPDATE_HISTORY; return false; }
     for (const os64_html_change_entry_t *e = changes; e; e = e->next) {
+        if (!garb_cascade_state_may_read(c, e)) continue;
         const Slot *s = e->kind == OS64_HTML_CHANGE_ATTR && e->attr_name && !e->attr_ns &&
                         os64_streq(e->attr_name, "style") && is_el(e->target)
                         ? slot_for(c, e->target, false) : NULL;
@@ -5944,7 +6394,10 @@ garb_style_t garb_style_for(const garb_cascade_t *c, const os64_html_node_t *ele
 garb_style_t garb_style_for_pseudo(const garb_cascade_t *c, const os64_html_node_t *element, garb_pseudo_t pseudo)
 {
     garb_style_t none = {NULL, NULL, NULL, 0};
-    int32_t target = pseudo == GARB_PSEUDO_BEFORE ? TARGET_BEFORE : pseudo == GARB_PSEUDO_AFTER ? TARGET_AFTER : -1;
+    int32_t target = pseudo == GARB_PSEUDO_BEFORE        ? TARGET_BEFORE
+                     : pseudo == GARB_PSEUDO_AFTER       ? TARGET_AFTER
+                     : pseudo == GARB_PSEUDO_PLACEHOLDER ? TARGET_PLACEHOLDER
+                                                         : -1;
     if (c == NULL || target < 0)
         return none;
     const Slot *s = slot_for(c, element, false);
@@ -6196,8 +6649,11 @@ bool garb_cascade_compare(const garb_cascade_t *c, const garb_cascade_t *other, 
     if (cap > 0) why[0] = '\0';
     for (const os64_html_node_t *x = doc->document; x != NULL; x = si_next(x, doc->document, true)) {
         if (!is_el(x)) continue;
-        for (int32_t t = 0; t < 3; t++) {
-            garb_pseudo_t pseudo = t == 0 ? GARB_PSEUDO_NONE : t == 1 ? GARB_PSEUDO_BEFORE : GARB_PSEUDO_AFTER;
+        static const garb_pseudo_t kCompared[] = {GARB_PSEUDO_NONE, GARB_PSEUDO_BEFORE, GARB_PSEUDO_AFTER,
+                                                  GARB_PSEUDO_PLACEHOLDER};
+        static const char *const kComparedName[] = {" ", "::before ", "::after ", "::placeholder "};
+        for (int32_t t = 0; t < 4; t++) {
+            garb_pseudo_t pseudo = kCompared[t];
             garb_style_t a = t ? garb_style_for_pseudo(c, x, pseudo) : garb_style_for(c, x);
             garb_style_t b = t ? garb_style_for_pseudo(other, x, pseudo) : garb_style_for(other, x);
             int32_t ia, ib, prop = compare_styles(a, b, &ia, &ib);
@@ -6206,7 +6662,7 @@ bool garb_cascade_compare(const garb_cascade_t *c, const garb_cascade_t *other, 
             if (ia >= 0) garb_val_dump(&a.sets[ia].value, va, sizeof(va));
             if (ib >= 0) garb_val_dump(&b.sets[ib].value, vb, sizeof(vb));
             compare_path(&o, x);
-            puts_(&o, t == 1 ? "::before " : t == 2 ? "::after " : " ");
+            puts_(&o, kComparedName[t]);
             puts_(&o, garb_prop_name((garb_prop_t)prop));
             puts_(&o, ": ");
             puts_(&o, va);
@@ -6247,6 +6703,7 @@ size_t garb_cascade_dump(const garb_cascade_t *c, const os64_html_document_t *do
             dump_winners(&o, x, "", garb_style_for(c, x));
             dump_winners(&o, x, "::before", garb_style_for_pseudo(c, x, GARB_PSEUDO_BEFORE));
             dump_winners(&o, x, "::after", garb_style_for_pseudo(c, x, GARB_PSEUDO_AFTER));
+            dump_winners(&o, x, "::placeholder", garb_style_for_pseudo(c, x, GARB_PSEUDO_PLACEHOLDER));
         }
     return o.len;
 }

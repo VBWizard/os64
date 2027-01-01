@@ -102,17 +102,29 @@ without-ports/028.html	run by its own file, webmessaging/without-ports.txt
 without-ports/029.html	run by its own file, webmessaging/without-ports.txt
 [passing]
 Channel_postMessage_Blob.any.html	Test Description: Messages can contain Blobs.
+Channel_postMessage_Blob.any.worker.html	Test Description: Messages can contain Blobs.
 Channel_postMessage_DataCloneErr.any.html	Throw a DataCloneError when a host object (e.g. a DOM node) is used with postMessage.
+Channel_postMessage_DataCloneErr.any.worker.html	Throw a DataCloneError when a host object (e.g. a DOM node) is used with postMessage.
 Channel_postMessage_clone_port.any.html	Data sent through remote port is received by the new cloned port
 Channel_postMessage_clone_port.any.html	Test Description: Test Description: When the user agent is to clone a port original port, with the clone being owned by owner, it must return a new MessagePort object
+Channel_postMessage_clone_port.any.worker.html	Data sent through remote port is received by the new cloned port
+Channel_postMessage_clone_port.any.worker.html	Test Description: Test Description: When the user agent is to clone a port original port, with the clone being owned by owner, it must return a new MessagePort object
 Channel_postMessage_clone_port_error.any.html	Test Description: Throw a DataCloneError if transfer array in postMessage contains source port.
+Channel_postMessage_clone_port_error.any.worker.html	Test Description: Throw a DataCloneError if transfer array in postMessage contains source port.
 Channel_postMessage_event_properties.any.html	Test Description: The postMessage() method - Create an event that uses the MessageEvent interface, with the name message, which does not bubble and is not cancelable.
+Channel_postMessage_event_properties.any.worker.html	Test Description: The postMessage() method - Create an event that uses the MessageEvent interface, with the name message, which does not bubble and is not cancelable.
 Channel_postMessage_ports_readonly_array.any.html	Test Description: The postMessage() method - Make new ports into a read only array.
+Channel_postMessage_ports_readonly_array.any.worker.html	Test Description: The postMessage() method - Make new ports into a read only array.
 Channel_postMessage_target_source.any.html	Test Description: The postMessage() method - Let target port be the port with which source port is entangled, if any.
+Channel_postMessage_target_source.any.worker.html	Test Description: The postMessage() method - Let target port be the port with which source port is entangled, if any.
 Channel_postMessage_with_transfer_entangled.any.html	An entangled port transferred to the same origin receives messages in order
+Channel_postMessage_with_transfer_entangled.any.worker.html	An entangled port transferred to the same origin receives messages in order
 Channel_postMessage_with_transfer_incoming_messages.any.html	When transferring a non-enabled port mutiple times,\n    incoming messages sent at various transfer steps are received in order upon enablement.
+Channel_postMessage_with_transfer_incoming_messages.any.worker.html	When transferring a non-enabled port mutiple times,\n    incoming messages sent at various transfer steps are received in order upon enablement.
 Channel_postMessage_with_transfer_outgoing_messages.any.html	When transferring a port,\n    outgoing messages sent at each transfer step are received in order by the entangled port.
+Channel_postMessage_with_transfer_outgoing_messages.any.worker.html	When transferring a port,\n    outgoing messages sent at each transfer step are received in order by the entangled port.
 MessageEvent-trusted.any.html	With a MessageChannel and its MessagePorts
+MessageEvent-trusted.any.worker.html	With a MessageChannel and its MessagePorts
 MessageEvent-trusted.window.html	With window
 MessageEvent.any.html	initMessageEvent with no arguments
 MessageEvent.any.html	mozInitMessageEvent on the instance
@@ -123,10 +135,34 @@ MessageEvent.any.html	oInitMessageEvent on the instance
 MessageEvent.any.html	oInitMessageEvent on the prototype
 MessageEvent.any.html	webkitInitMessageEvent on the instance
 MessageEvent.any.html	webkitInitMessageEvent on the prototype
+MessageEvent.any.worker.html	initMessageEvent with no arguments
+MessageEvent.any.worker.html	mozInitMessageEvent on the instance
+MessageEvent.any.worker.html	mozInitMessageEvent on the prototype
+MessageEvent.any.worker.html	msInitMessageEvent on the instance
+MessageEvent.any.worker.html	msInitMessageEvent on the prototype
+MessageEvent.any.worker.html	oInitMessageEvent on the instance
+MessageEvent.any.worker.html	oInitMessageEvent on the prototype
+MessageEvent.any.worker.html	webkitInitMessageEvent on the instance
+MessageEvent.any.worker.html	webkitInitMessageEvent on the prototype
 MessageEvent_onmessage_postMessage_infinite_loop.html	onmessage calling source postMessage
 MessagePort_initial_disabled.any.html	MessageChannel: port message queue is initially disabled
+MessagePort_initial_disabled.any.worker.html	MessageChannel: port message queue is initially disabled
 MessagePort_onmessage_start.any.html	MessageChannel: port.onmessage enables message queue
+MessagePort_onmessage_start.any.worker.html	MessageChannel: port.onmessage enables message queue
 global-postMessage.html	Using the global postMessage() to post a message to oneself
+message-channels/basics.any.worker.html	basic messagechannel test
+message-channels/close.any.worker.html	Close in onmessage should not cancel inflight messages.
+message-channels/close.any.worker.html	Inflight messages should be delivered even when sending port is closed afterwards.
+message-channels/close.any.worker.html	Message sent from closed port should not arrive.
+message-channels/close.any.worker.html	Message sent to closed port from transferred port should not arrive.
+message-channels/close.any.worker.html	Message sent to closed port should not arrive.
+message-channels/close.any.worker.html	close() detaches a MessagePort (but not the one its entangled with)
+message-channels/dictionary-transferrable.any.worker.html	basic messagechannel with transfer
+message-channels/historical.any.worker.html	MessagePort should not have an onclose event handler IDL attribute
+message-channels/historical.any.worker.html	No close event should be fired on a port when it is closed
+message-channels/historical.any.worker.html	No close event should be fired when an entangled port is closed
+message-channels/implied-start.any.worker.html	onmessage implied start()
+message-channels/no-start.any.worker.html	without start()
 messageerror.html	The default value of onmessageerror is null
 messageerror.html	The onmessageerror content attribute must be compiled into the onmessageerror property
 messageerror.html	The onmessageerror content attribute must execute when an event is dispatched on the window

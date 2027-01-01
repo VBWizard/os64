@@ -108,9 +108,10 @@ static void text_release(void *opaque, void *memory, size_t size)
     os64_free(memory);
 }
 static os64_font_status_t fonts(void *opaque, const flow_family_list_t *families,
-    bool bold, bool italic, uint32_t px, os64_text_font_t *const **list, size_t *count,
+    flow_font_request_t request, bool italic, uint32_t px, os64_text_font_t *const **list, size_t *count,
     os64_font_face_info_t *primary)
 {
+    bool bold = request.weight >= 600 * 65536;
     (void)families; (void)bold; (void)italic; (void)px;
     GeometryPage *page = opaque;
     sample(page);
@@ -266,7 +267,7 @@ static const char kDive[] =
     "function dive(d){if(d){return dive(d-1)+1}"
     "image.setAttribute('width',String(20+layouts++));return image.offsetWidth}"
     "function descend(){for(n=0;n<16384;n+=32){try{recordDepth(n);dive(n)}catch(e){"
-    "if(e.name!=='RangeError'&&e.name!=='InternalError')throw e;break}}}";
+    "if(e.name!=='RangeError')throw e;break}}}";
 
 /* `dispatch`: the descent runs in a listener the host dispatches to, which
  * dispatches to a second listener (D7's path: os64_dom_dispatch, libdom's

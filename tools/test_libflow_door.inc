@@ -66,10 +66,14 @@ static void door_cases(void)
            flow_nimages(t) == 2 && flow_image(t, 0)->kind == FLOW_BOX_ATOMIC &&
            flow_image(t, 1)->kind == FLOW_BOX_TEXT && flow_image(t, 1)->length == 8 &&
            flow_image(t, 2) == NULL, NULL);
+    const flow_box_t *field = flow_control(t, 0);
+    char where[96];
+    snprintf(where, sizeof(where), "at %d, %d by %d", field ? field->rect.x : -1, field ? field->rect.w : -1,
+             field ? field->rect.h : -1);
     expect("door: the controls",
-           flow_ncontrols(t) == 1 && flow_control(t, 0)->control == 0 &&
-           flow_control(t, 0)->rect.x == 104 && flow_control(t, 0)->rect.w == 160 &&
-           flow_control(t, 0)->rect.h == 20, NULL);
+           flow_ncontrols(t) == 1 && field->control == 0 && field->rect.x == 104 &&
+               field->rect.w == 151 && field->rect.h == 23,
+           where);
 
     Seen all = {{0}, 0};
     flow_visit(t, (os64_gui_rect_t){0, 0, 400, 1000}, kNoScroll, seen_add, &all);

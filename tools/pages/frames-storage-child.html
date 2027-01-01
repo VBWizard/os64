@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - storage, a frame</title>
+<body style="margin:4px;font:13px sans-serif;color:#2f2b25">
+<p id="said">this frame's script did not run</p>
+<script>
+// A frame of frames-storage.html: what its storage is, and every storage
+// event it hears, told to the page when the page asks.
+var heard = [], storage;
+try { storage = typeof localStorage.length === 'number' ? 'ok' : 'none'; } catch (e) { storage = e.name; }
+addEventListener('storage', function (e) {
+    var mine;
+    try { mine = e.storageArea === localStorage; } catch (x) { mine = false; }
+    heard.push({key: e.key, value: e.newValue, url: e.url, mine: mine, trusted: e.isTrusted});
+    document.getElementById('said').textContent = window.name + ': storage ' + storage + ', heard ' + heard.length;
+});
+addEventListener('message', function (e) {
+    if (!e.data || e.data.ask !== 'report') return;
+    var value;
+    try { value = localStorage.getItem('fs-b'); } catch (x) { value = x.name; }
+    parent.postMessage({who: 'report', name: window.name, storage: storage, origin: self.origin, value: value,
+                        heard: heard}, '*');
+});
+document.getElementById('said').textContent = window.name + ': storage ' + storage;
+parent.postMessage({who: 'hello', name: window.name, storage: storage}, '*');
+</script>

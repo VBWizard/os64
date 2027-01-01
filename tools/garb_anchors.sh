@@ -18,7 +18,7 @@ host_sources=(tools/garb_anchors.c
    userland/libgarb/tokenize.c userland/libgarb/parse.c userland/libgarb/decode.c
    userland/libgarb/dump.c userland/libgarb/select.c
    userland/libgarb/values.c userland/libgarb/props.c
-   userland/libgarb/media.c userland/libgarb/cascade.c userland/libgarb/timing.c
+   userland/libgarb/media.c userland/libgarb/cascade.c userland/libgarb/timing.c userland/libgarb/write.c
    userland/libhtml/core.c userland/libhtml/encoding.c
    userland/libhtml/tokenizer.c userland/libhtml/tree.c userland/libhtml/dom.c
    userland/libhtml/fragment.c userland/libhtml/serialize.c userland/libhtml/shadow.c userland/libhtml/range.c

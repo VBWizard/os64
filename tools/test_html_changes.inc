@@ -35,12 +35,12 @@ static void t_change_log(void)
     check(os64_html_changes(one,&entries)==1 && entries->kind==OS64_HTML_CHANGE_STATE,
           "log: selector-visible custom state invalidates");
     (void)os64_html_changes(two,&entries);
-    /* touch: the version moves and a STATE change of the node is logged,
-     * every time, a document node included; a foreign node is refused. */
+    /* touch: the version moves every time and a STATE change of the node is
+     * logged, a document node included; a foreign node is refused. */
     uint64_t touched=os64_html_version(d);
     check(os64_html_touch(d,(HNode *)d->document)==0 && os64_html_touch(d,(HNode *)d->document)==0 &&
           os64_html_version(d)==touched+2,"log: touch moves the version each time");
-    check(os64_html_changes(one,&entries)==2 && entries->kind==OS64_HTML_CHANGE_STATE &&
+    check(os64_html_changes(one,&entries)==1 && entries->kind==OS64_HTML_CHANGE_STATE &&
           entries->target==d->document,"log: touch logs a STATE change of its node");
     (void)os64_html_changes(two,&entries);
     check(os64_html_touch(d,NULL)==OS64_HTML_BAD_ARGUMENT,"log: touch refuses no node");
@@ -67,9 +67,142 @@ static void t_change_log(void)
     check(live==start_live,"log: identities and payloads released");
 }
 
-/* MERGING (dom.c, log_merge): an attribute set again or a text replaced
- * again takes the place of its entry, moved to the tail, unless a CHILDREN
- * entry lies after it. */
+/* STATE BITS AND THE SPARES (html.h, ELEMENT STATE; dom.c THE SPARES): a
+ * state change names the bits that moved, other STATE changes name none,
+ * and once the log has let go of plain entries a run of state changes
+ * allocates nothing, as a focus move must not (FOCUS.md § 6). */
+static void t_change_log_state(void)
+{
+    size_t start_live = live;
+    os64_html_document_t *d = parse("<body><input id=a><input id=b>");
+    HNode *a = id_in(d, "a"), *b = id_in(d, "b");
+    os64_html_reader_t *r = os64_html_reader_new(d, os64_html_version(d));
+    const os64_html_change_entry_t *entries = NULL;
+    check(r && os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN) == 0 &&
+              os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS_WITHIN) == 0,
+          "state: focus bits are bits set_state takes");
+    check(os64_html_set_state(d, a, 1u << 7) == OS64_HTML_BAD_ARGUMENT, "state: an unnamed bit is refused");
+    check(os64_html_changes(r, &entries) == 2 && entries->kind == OS64_HTML_CHANGE_STATE &&
+              entries->state_moved == (OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FOCUS_WITHIN) &&
+              entries->next->state_moved == OS64_HTML_STATE_FOCUS,
+          "state: each entry names the bits that moved");
+    check(os64_html_touch(d, a) == 0 && os64_html_changes(r, &entries) == 1 && entries->state_moved == 0,
+          "state: touch names no bits");
+    // Warm the spares: two moves, read, so the log lets their entries go.
+    for (int i = 0; i < 2; i++) {
+        (void)os64_html_set_state(d, a, i % 2 ? OS64_HTML_STATE_FOCUS : 0);
+        (void)os64_html_set_state(d, b, i % 2 ? 0 : OS64_HTML_STATE_FOCUS);
+        (void)os64_html_changes(r, &entries);
+    }
+    size_t allocs = allocations, arena = d->arena_bytes;
+    for (int i = 0; i < 20; i++) {
+        (void)os64_html_set_state(d, a, i % 2 ? OS64_HTML_STATE_FOCUS : 0);
+        (void)os64_html_set_state(d, b, i % 2 ? 0 : OS64_HTML_STATE_FOCUS);
+        check(os64_html_changes(r, &entries) == 2, "state: each move is read");
+    }
+    check(allocations == allocs && d->arena_bytes == arena, "state: a steady run of moves allocates nothing");
+    os64_html_reader_free(r);
+    check(os64_html_changes_bytes(d) == 0 && d->arena_bytes < arena, "state: the last reader frees the spares");
+    os64_html_document_free(d);
+    check(live == start_live, "state: everything released");
+}
+
+/* THE VERSION BEYOND THE STATE (core.c os64_html_version_beyond_state):
+ * a STATE change whose moved bits are USER_ACTION's alone leaves it; one
+ * that moves any other bit, mixed with those or not, moves it, as a touch
+ * does. */
+static void t_version_beyond_state(void)
+{
+    size_t start_live = live;
+    os64_html_document_t *d = parse("<body><input id=a>");
+    HNode *a = id_in(d, "a");
+    check(os64_html_version_beyond_state(NULL) == 0, "beyond state: no document answers zero");
+    uint64_t v = os64_html_version(d), b = os64_html_version_beyond_state(d);
+    check(b == v, "beyond state: a parsed document's equals its version");
+    os64_html_set_state(d, a, OS64_HTML_STATE_USER_ACTION);
+    check(os64_html_version(d) == v + 1 && os64_html_version_beyond_state(d) == b,
+          "beyond state: the user action bits alone leave it");
+    os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS | OS64_HTML_STATE_FULLSCREEN);
+    check(os64_html_version(d) == v + 2 && os64_html_version_beyond_state(d) == b + 1,
+          "beyond state: those bits and the fullscreen bit moved together move it");
+    os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS);
+    check(os64_html_version_beyond_state(d) == b + 2, "beyond state: the fullscreen bit alone moves it");
+    os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS);
+    check(os64_html_version(d) == v + 3, "beyond state: bits set as they stand move nothing");
+    check(os64_html_touch(d, a) == 0 && os64_html_version_beyond_state(d) == b + 3, "beyond state: a touch moves it");
+    os64_html_document_free(d);
+    check(live == start_live, "beyond state: everything released");
+}
+
+/* THE SPARES (dom.c log_let_go, log_spare_take): a plain entry the log
+ * lets go of, pruned or merged away, is kept for the next plain change
+ * (one with no names and no nodes, as a STATE's and a TEXT's are), up to
+ * LOG_SPARES (32); past that it is freed. */
+static void t_change_log_spares(void)
+{
+    size_t start_live = live;
+    char html[600] = "<body><input id=a><input id=b><p id=t>x</p><p id=u>y</p><p id=many>";
+    for (int i = 0; i < 40; i++)
+        strcat(html, "<i></i>");
+    os64_html_document_t *d = parse(html);
+    HNode *many[40], *m = id_in(d, "many")->first_child;
+    for (int i = 0; i < 40; i++, m = m->next)
+        many[i] = m;
+    HNode *a = id_in(d, "a"), *b = id_in(d, "b"), *t = id_in(d, "t")->first_child, *u = id_in(d, "u")->first_child;
+    os64_html_reader_t *r = os64_html_reader_new(d, os64_html_version(d));
+    const os64_html_change_entry_t *entries = NULL;
+    // The log's index grown to forty first, by entries that are not plain,
+    // so that its bytes are not counted below.
+    for (int i = 0; i < 40; i++)
+        (void)os64_html_set_attr(d, many[i], "x", "1", 1);
+    (void)os64_html_changes(r, &entries); (void)os64_html_changes(r, &entries);
+    // Forty plain entries, an element each (one element's would merge),
+    // read, then let go at the next read: 32 stay as spares, and the arena
+    // holds them.
+    size_t arena0 = d->arena_bytes;
+    for (int i = 0; i < 40; i++)
+        (void)os64_html_set_state(d, many[i], OS64_HTML_STATE_FOCUS);
+    size_t arena40 = d->arena_bytes;
+    check(os64_html_changes(r, &entries) == 40, "spares: forty entries are read");
+    (void)os64_html_changes(r, &entries);
+    size_t one = (arena40 - arena0) / 40;
+    check(one > 0 && d->arena_bytes == arena0 + 32 * one, "spares: thirty-two are kept, the rest freed");
+    // Thirty-two plain changes take them, a TEXT first (which may cost
+    // bytes of its own besides its entry, so the STATEs after it are
+    // counted): the thirty-third takes an entry's bytes, so the TEXT took
+    // a spare.
+    check(os64_html_set_text(d, t, "z", 1) == 0, "spares: a text replaced");
+    size_t before = d->arena_bytes;
+    for (int i = 0; i < 31; i++)
+        (void)os64_html_set_state(d, many[i], 0);
+    check(d->arena_bytes == before, "spares: thirty-one STATEs after a TEXT take the rest");
+    (void)os64_html_set_state(d, a, OS64_HTML_STATE_FOCUS_WITHIN);
+    check(d->arena_bytes == before + one, "spares: the thirty-third takes an entry's bytes");
+    // A merge lets the entry it replaces go into the spares: with no
+    // spares (a new reader, the last one gone), a text replaced twice with
+    // another entry between holds one entry, and the one let go serves the
+    // new one, so the second replacement, of one character by one, costs
+    // nothing where the first cost its entry.
+    os64_html_reader_free(r);
+    r = os64_html_reader_new(d, os64_html_version(d));
+    before = d->arena_bytes;
+    (void)os64_html_set_text(d, u, "2", 1);
+    size_t text_fresh = d->arena_bytes - before;
+    (void)os64_html_set_state(d, b, OS64_HTML_STATE_FOCUS);
+    before = d->arena_bytes;
+    (void)os64_html_set_text(d, u, "3", 1);
+    size_t text_merged = d->arena_bytes - before;
+    check(text_fresh > 0 && text_merged == 0 && os64_html_changes(r, &entries) == 2,
+          "spares: a merged text's old entry serves the new one");
+    os64_html_reader_free(r);
+    check(os64_html_changes_bytes(d) == 0, "spares: the last reader frees them");
+    os64_html_document_free(d);
+    check(live == start_live, "spares: everything released");
+}
+
+/* MERGING (dom.c, log_merge): an attribute set again, a text replaced again
+ * or the same state bits moved again takes the place of its entry, moved to
+ * the tail, unless a CHILDREN entry lies after it. */
 static void t_change_log_merge(void)
 {
     size_t start_live = live;
@@ -132,6 +265,23 @@ static void t_change_log_merge(void)
     os64_html_set_attr(d,a,"title","z",1);
     check(os64_html_changes(early,&entries)==1 && entries->target==a && !strcmp(entries->attr_name,"title"),
           "merge: a change read once is read again once merged");
+    // The state bits of two elements moved back and forth, as the pointer
+    // crossing them does: one entry for each element and each set of bits.
+    (void)os64_html_changes(early,&entries); (void)os64_html_changes(r,&entries);
+    for(int i=0;i<60;i++){
+        os64_html_set_state(d,a,i%2?0:OS64_HTML_STATE_HOVER);
+        os64_html_set_state(d,c,i%2?OS64_HTML_STATE_HOVER:0);
+    }
+    check(os64_html_changes(r,&entries)==2,"merge: a state moved again holds one entry an element");
+    os64_html_set_state(d,a,OS64_HTML_STATE_ACTIVE);
+    os64_html_set_state(d,a,0);
+    os64_html_set_state(d,a,OS64_HTML_STATE_HOVER);
+    check(os64_html_changes(early,&entries)==3,"merge: other bits of the same element are an entry of their own");
+    bool named=true;
+    for(const os64_html_change_entry_t *e=entries;e;e=e->next)
+        named=named && e->kind==OS64_HTML_CHANGE_STATE &&
+              (e->state_moved==OS64_HTML_STATE_HOVER || (e->target==a && e->state_moved==OS64_HTML_STATE_ACTIVE));
+    check(named && entries->target==c,"merge: each entry names its own bits, in the order last moved");
     (void)os64_html_changes(r,&entries);
     os64_html_reader_free(r); os64_html_reader_free(early);
     check(os64_html_changes_bytes(d)==0,"merge: storage released");

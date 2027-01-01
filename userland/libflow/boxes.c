@@ -282,6 +282,38 @@ bool f_shapeless(const flow_env_t *env, const os64_html_node_t *n)
     }
 }
 
+// A text field whose box the page's style decides (FORMS_PAINT.md § 6): a
+// textarea, or an input of a type one types a line of text into. Its
+// size, declarations and well are Chrome's; the other inputs the face's
+// widget draws whole keep the look they had.
+bool f_text_field(const os64_html_node_t *n)
+{
+    if (n == NULL || n->kind != OS64_HTML_ELEMENT || n->ns != OS64_HTML_NS_HTML)
+        return false;
+    if (n->tag == OS64_HTML_TAG_TEXTAREA)
+        return true;
+    if (n->tag != OS64_HTML_TAG_INPUT)
+        return false;
+    const os64_html_attr_t *type = os64_html_attr(n, "type");
+    if (type == NULL || type->value == NULL || type->value[0] == '\0')
+        return true;
+    // A number field's box is a text field's in Chrome (its spinner is
+    // not drawn: DEBTS).
+    static const char *const kTypes[] = {"text", "search", "url", "tel", "email", "password", "number"};
+    for (int32_t k = 0; k < F_ARRAY(kTypes); k++)
+        if (f_eq_nocase(type->value, kTypes[k]))
+            return true;
+    // An unknown type is the text state (HTML § 4.10.5).
+    static const char *const kOthers[] = {"hidden", "date", "month", "week", "time",
+                                          "datetime-local", "range", "color",
+                                          "checkbox", "radio", "file", "submit", "image",
+                                          "reset", "button"};
+    for (int32_t k = 0; k < F_ARRAY(kOthers); k++)
+        if (f_eq_nocase(type->value, kOthers[k]))
+            return false;
+    return true;
+}
+
 static bool replaced(const B *b, const os64_html_node_t *n)
 {
     const FStyled *s = styled(b, n);

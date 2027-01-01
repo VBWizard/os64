@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """GIF reference pixels, handcrafted boundaries, allocation failures and truncation."""
 import argparse
+import base64
 import io
 import os
 from pathlib import Path
@@ -151,7 +152,13 @@ def fixtures(work):
     malformed = bytes([6])
     early_malformed = bytes([6, 1])
     limit = bytes([8, 1])
-    save('missing-eoi', gif(1, 1, codes=[4, 0]), malformed)
+    # A raster that ends without its end code is whole once it has given
+    # every pixel, as other browsers take it: the one-pixel transparent
+    # placeholder pages use is written so. One that ends short is not.
+    save('missing-eoi', gif(1, 1, codes=[4, 0]), struct.pack('<II', 1, 1) + bytes([0, 0, 0, 255]))
+    save('placeholder', base64.b64decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'),
+         struct.pack('<II', 1, 1) + bytes(4))
+    save('missing-eoi-short', gif(2, 1, codes=[4, 0]), malformed)
     save('short-raster', gif(2, 1, codes=[4, 0, 5]), malformed)
     save('long-raster', gif(1, 1, codes=[4, 0, 1, 5]), malformed)
     save('invalid-first-code', gif(1, 1, codes=[4, 6, 5]), malformed)
@@ -210,7 +217,7 @@ def guest_vectors(work, destination):
 
 
 def run(work, vectors=None, optimization='2'):
-    sources = ['userland/libimage/image.c', 'userland/libimage/gif.c', 'tools/test_gif_host.c']
+    sources = ['userland/libimage/image.c', 'userland/libimage/gif.c', 'userland/libimage/ico.c', 'tools/test_gif_host.c']
     includes = ['userland/libimage/include', 'userland/libos64/include', 'userland/libpng/include',
                 'userland/libjpeg/include', 'userland/libwebp/include', 'abi/include']
     subprocess.run(['cc', '-std=c11', '-O'+optimization, '-g', '-Wall', '-Wextra', '-Werror',

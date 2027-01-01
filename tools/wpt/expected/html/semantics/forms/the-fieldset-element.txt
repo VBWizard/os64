@@ -34,6 +34,8 @@ disabled-001.html	The <legend> element is child of the disabled fieldset: Its de
 disabled-001.html	The <legend> element is not a child of the disabled fieldset: Its descendants should be disabled.
 disabled-001.html	The disabled attribute, when specified, causes all the form control descendants of the fieldset element, excluding those that are descendants of the fieldset element's first legend element child, if any, to be disabled.
 disabled-001.html	The first 'legend' element is not a child of the disabled fieldset: Its descendants should be disabled.
+disabled-003.html	Disable deep-nested fieldsets should not hang
+disabled-003.html	Disable light-nested fieldsets should not crash
 disabled-nested-legend.html	Changing the first legend updates the disabled state
 disabled-nested-legend.html	Descendants of the first legend aren't disabled
 disabled-nested-legend.html	Inner fieldset's legend doesn't shield from an outer disabled fieldset

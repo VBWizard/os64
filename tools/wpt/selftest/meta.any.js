@@ -2,6 +2,7 @@
 // META: script=support/helper.js
 'use strict';
 test(function() {
-  assert_true(GLOBAL.isWindow());
+  assert_equals(GLOBAL.isWindow(), typeof document !== "undefined");
+  assert_equals(GLOBAL.isWorker(), typeof document === "undefined");
   assert_array_equals(loaded, ["helper"]);
-}, "a .any.js runs as WPT's window page, its META scripts first");
+}, "a .any.js runs in each page WPT makes for it, its META scripts first");

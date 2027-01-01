@@ -1,0 +1,25 @@
+# WPT's webaudio/the-audio-api/the-dynamicscompressornode-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-dynamicscompressornode-interface --update
+# rewrites [passing].
+[required]
+ctor-dynamicscompressor.html	DynamicsCompressorNode: constructor with parameter options
+[excluded]
+[passing]
+ctor-dynamicscompressor.html	DynamicsCompressorNode: constructor with parameter options
+ctor-dynamicscompressor.html	DynamicsCompressorNode: constructor with various AudioNodeOptions
+ctor-dynamicscompressor.html	DynamicsCompressorNode: default constructor and attributes
+ctor-dynamicscompressor.html	DynamicsCompressorNode: invalid arguments throw TypeError
+dynamicscompressor-basic.html	  compressor.attack.value is equal to 0.003000000026077032.
+dynamicscompressor-basic.html	  compressor.knee.value is equal to 30.
+dynamicscompressor-basic.html	  compressor.ratio.value is equal to 12.
+dynamicscompressor-basic.html	  compressor.reduction is equal to 0.
+dynamicscompressor-basic.html	  compressor.release.value is equal to 0.25.
+dynamicscompressor-basic.html	  compressor.threshold.value is equal to -24.
+dynamicscompressor-basic.html	  typeof compressor.reduction is equal to number.
+dynamicscompressor-basic.html	# AUDIT TASK RUNNER FINISHED: 1 tasks ran successfully.
+dynamicscompressor-basic.html	# AUDIT TASK RUNNER STARTED.
+dynamicscompressor-basic.html	< [test] All assertions passed. (total 7 assertions)
+dynamicscompressor-basic.html	> [test] Basic tests for DynamicsCompressorNode API
+dynamicscompressor-basic.html	Audit report
+dynamicscompressor-basic.html	Executing "test"

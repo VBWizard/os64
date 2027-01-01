@@ -1,0 +1,36 @@
+# WPT's webaudio/the-audio-api/the-channelmergernode-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-channelmergernode-interface --update
+# rewrites [passing].
+[required]
+audiochannelmerger-basic.html	  context.createChannelMerger() did not throw an exception.
+[excluded]
+[passing]
+audiochannelmerger-basic.html	  context.createChannelMerger() did not throw an exception.
+audiochannelmerger-basic.html	  context.createChannelMerger(0) threw IndexSizeError: "No such audio port or channel".
+audiochannelmerger-basic.html	  context.createChannelMerger(32) did not throw an exception.
+audiochannelmerger-basic.html	  context.createChannelMerger(33) threw IndexSizeError: "No such audio port or channel".
+audiochannelmerger-basic.html	  merger.channelCount = 3 threw InvalidStateError: "Fixed channel count".
+audiochannelmerger-basic.html	  merger.channelCount is equal to 1.
+audiochannelmerger-basic.html	  merger.channelCountMode = "max" threw InvalidStateError: "Fixed channel mode".
+audiochannelmerger-basic.html	  merger.channelCountMode is equal to explicit.
+audiochannelmerger-basic.html	# AUDIT TASK RUNNER FINISHED: 2 tasks ran successfully.
+audiochannelmerger-basic.html	# AUDIT TASK RUNNER STARTED.
+audiochannelmerger-basic.html	< [exceptions-channels] All assertions passed. (total 4 assertions)
+audiochannelmerger-basic.html	< [exceptions-properties] All assertions passed. (total 4 assertions)
+audiochannelmerger-basic.html	Audit report
+audiochannelmerger-basic.html	Executing "exceptions-channels"
+audiochannelmerger-basic.html	Executing "exceptions-properties"
+audiochannelmerger-disconnect.html	Asynchronous disconnect() correctly silences the output
+audiochannelmerger-input-non-default.html	silent-channel
+audiochannelmerger-input-non-default.html	stereo-down-mixing
+audiochannelmerger-input-non-default.html	undefined-channel-layout
+audiochannelmerger-input.html	3-channel input uses discrete rule, dropping 2nd and 3rd channels
+audiochannelmerger-input.html	Merging two mono sources into stereo using ChannelMerger
+audiochannelmerger-input.html	Silent inactive inputs produce 0 in unused merger channels
+audiochannelmerger-input.html	Stereo input should down-mix properly to mono merger input
+ctor-channelmerger.html	AudioNodeOptions behavior for ChannelMergerNode
+ctor-channelmerger.html	Constructor options validation for ChannelMergerNode
+ctor-channelmerger.html	Default constructor behavior for ChannelMergerNode
+ctor-channelmerger.html	Initialize AudioContext for ChannelMergerNode tests
+ctor-channelmerger.html	Invalid constructor behavior for ChannelMergerNode

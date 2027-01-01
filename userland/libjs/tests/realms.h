@@ -347,7 +347,7 @@ static void realm_module_cases(void)
     RealmReports ar = {.context = ac}, br = {.context = bc};
     realm_host(a, &ar); realm_host(b, &br);
     RealmLoader al = {"export const number=1", 0, 0, "parent/"}, bl = {"export const number=2", 0, 0, "child/"};
-    os64_js_module_loader_t loader = {&al, realm_resolve, realm_load};
+    os64_js_module_loader_t loader = {&al, realm_resolve, realm_load, NULL, NULL};
     check(os64_js_realm_set_module_loader(a, OS64_JS_ABI_ID, &loader, &out) == OS64_JS_OK,
           "parent loader installed");
     loader.opaque = &bl;
@@ -575,6 +575,7 @@ static void realm_failure_order_cases(void)
 
 
 #include "retirement.h"
+#include "removal.h"
 #include "staging.h"
 #include "global_this.h"
 #include "global_receiver.h"
@@ -613,6 +614,7 @@ static void realm_cases(void)
     host_promise_capability_cases();
     host_promise_forwarding_cases();
     retirement_cases();
+    removal_cases();
     staging_cases();
     realm_identity_cases();
     realm_rejection_cases();

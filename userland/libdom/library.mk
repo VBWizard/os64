@@ -1,7 +1,7 @@
 # libdom binds the script-visible document to libhtml and persistent libpage
 # control state. Consumers acquire these edges through this shared library.
 LIBDOM_SRCS := libdom/core.c libdom/node.c libdom/collection.c libdom/content.c libdom/inner_text.c \
-    libdom/event.c libdom/timer.c libdom/window.c libdom/geometry.c libdom/classic.c libdom/style.c \
+    libdom/event.c libdom/timer.c libdom/task_number.c libdom/window.c libdom/geometry.c libdom/classic.c libdom/chrome.c libdom/style.c \
     libdom/mixin.c libdom/modern.c libdom/view.c
 # The Modern Web's slice 1a: storage, performance, URL, encoding, screen, base64.
 LIBDOM_SRCS += libdom/storage.c libdom/performance.c libdom/url.c libdom/encoding.c libdom/screen.c \
@@ -10,8 +10,10 @@ LIBDOM_SRCS += libdom/storage.c libdom/performance.c libdom/url.c libdom/encodin
 LIBDOM_SRCS += libdom/implementation.c
 # Slice 0d: Element.attributes, NamedNodeMap and Attr.
 LIBDOM_SRCS += libdom/attr.c
+# document.all, the HTMLAllCollection.
+LIBDOM_SRCS += libdom/all.c
 # The Modern Web's slice 2: fetch and its objects, XMLHttpRequest, DOMException.
-LIBDOM_SRCS += libdom/fetch.c libdom/abort.c libdom/blob.c libdom/blob_url.c libdom/file_reader.c libdom/xhr.c libdom/exception.c
+LIBDOM_SRCS += libdom/fetch.c libdom/abort.c libdom/blob.c libdom/blob_url.c libdom/file_reader.c libdom/worker.c libdom/xhr.c libdom/exception.c
 # P1-W: window as a browsing context, its BarProps and external; crypto.
 LIBDOM_SRCS += libdom/browsing.c libdom/crypto.c
 # crypto.subtle (WEB_CRYPTO.md): the binding and its pure core, over the
@@ -28,8 +30,28 @@ LIBDOM_BEARSSL := $(patsubst %,$(OBJ)/pic/libtls/upstream/src/%.c.o,hash/sha1 ha
     int/i31_add int/i31_bitlen int/i31_decmod int/i31_decode int/i31_encode int/i31_fmont \
     int/i31_iszero int/i31_modpow int/i31_montmul int/i31_muladd int/i31_ninv31 int/i31_rshift \
     int/i31_sub int/i31_tmont int/i32_div32)
-# The frames row (IFRAME.md): HTMLIFrameElement.
+# The frames row (IFRAME.md): HTMLIFrameElement; the embedded content and
+# frameset rows.
 LIBDOM_SRCS += libdom/frames.c
+# HTML § 6.11: DataTransfer, a store a script makes.
+LIBDOM_SRCS += libdom/data_transfer.c
+# The families (LIBDOM.md § The families): interfaces made on a page's
+# first touch of one of their names, from family_tables.inc.
+LIBDOM_SRCS += libdom/families.c
+# Trusted Types (TRUSTED_TYPES.md): its family's members, the
+# trustedTypes getter and the type table, tt_types.inc; and the check its
+# sinks make where a policy asks for one, with the event a refusal raises.
+LIBDOM_SRCS += libdom/trusted_types.c libdom/trusted_check.c
+# WebGPU with no adapter (WEBGPU.md): navigator.gpu, its family's members
+# and a canvas's 'webgpu' context.
+LIBDOM_SRCS += libdom/webgpu.c
+# Notifications, where the answer is no (NOTIFICATION.md).
+LIBDOM_SRCS += libdom/notification.c
+# Arguments converted with Chrome's refusals: dictionaries and enums.
+LIBDOM_SRCS += libdom/dictionary.c
+# What a document's metas say of its policies (TRUSTED_TYPES.md § 5.3,
+# ORIGIN.md § 11a).
+LIBDOM_SRCS += libdom/meta_policies.c
 # The media row (AUDIO_YONDER.md): HTMLMediaElement, HTMLAudioElement, Audio,
 # and HTMLVideoElement playing sound alone (§ Y.4).
 LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c libdom/audio_buffer.c libdom/audio_context.c
@@ -37,12 +59,17 @@ LIBDOM_SRCS += libdom/media.c libdom/mse.c libdom/video.c libdom/audio_buffer.c 
 LIBDOM_SRCS += libdom/media_session.c
 # VIDEO.md § 9: the Fullscreen API.
 LIBDOM_SRCS += libdom/fullscreen.c
+# FOCUS.md: the focus, its steps and its events.
+LIBDOM_SRCS += libdom/focus.c
+# HOVER.md: a state bit along a flat-tree chain and its record, which the
+# focus and the pointer share.
+LIBDOM_SRCS += libdom/state_chain.c
 # P2a: a script's failures, as the window's error and rejection events.
 LIBDOM_SRCS += libdom/report.c
 # P1-Da: the document's state reads and document.body's setter.
 LIBDOM_SRCS += libdom/document.c
 # P2b: the structured clone, same-window postMessage, idle callbacks.
-LIBDOM_SRCS += libdom/clone.c libdom/message.c libdom/idle.c libdom/animation.c libdom/webanimation.c libdom/pointer.c
+LIBDOM_SRCS += libdom/clone.c libdom/clone_pack.c libdom/message.c libdom/idle.c libdom/animation.c libdom/webanimation.c libdom/pointer.c
 # INTERSECTION_OBSERVER.md: DOMRect, IntersectionObserver and ResizeObserver.
 LIBDOM_SRCS += libdom/rect.c libdom/intersection.c libdom/resize.c libdom/kept.c libdom/css.c
 # DOM § 6: TreeWalker, NodeIterator and NodeFilter.
@@ -63,6 +90,8 @@ LIBDOM_SRCS += libdom/selection.c
 LIBDOM_SRCS += libdom/controls.c
 # 0f P6a: the element kinds whose members are reflections.
 LIBDOM_SRCS += libdom/elements.c
+# The members other browsers have, from one table (MEMBERS.md).
+LIBDOM_SRCS += libdom/members.c
 # 0f P6b: the tables' tree verbs and collections.
 LIBDOM_SRCS += libdom/tables.c
 # 0f P3b: the form's, label's, fieldset's, legend's and output's own members.
@@ -71,7 +100,7 @@ LIBDOM_SRCS += libdom/forms.c
 LIBDOM_SRCS += libdom/validity.c
 # Node's comparisons: isSameNode, isEqualNode, compareDocumentPosition.
 LIBDOM_SRCS += libdom/compare.c
-LIBDOM_SRCS += libdom/sheets.c libdom/adopted.c libdom/point.c libdom/svg_geometry.c libdom/image_data.c libdom/canvas.c libdom/canvas_path.c libdom/canvas_path2d.c libdom/canvas_text.c libdom/canvas_image.c libdom/mutation.c
+LIBDOM_SRCS += libdom/sheets.c libdom/rules.c libdom/adopted.c libdom/point.c libdom/name_only.c libdom/svg_geometry.c libdom/image_data.c libdom/canvas.c libdom/canvas_path.c libdom/canvas_path2d.c libdom/canvas_text.c libdom/canvas_image.c libdom/mutation.c
 # Import maps: the map's JSON and HTMLScriptElement.supports.
 LIBDOM_SRCS += libdom/importmap.c
 # Custom elements: the registry, upgrades and their reactions.

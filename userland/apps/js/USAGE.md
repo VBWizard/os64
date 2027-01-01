@@ -42,7 +42,7 @@ SIZE takes a byte count with an optional `K` or `M` suffix. Every budget must
 be positive: R0 has no "unlimited" setting, deliberately. `--stack` is at most
 768K on os64's 1 MiB native thread stack. J2's guest recursion cases and
 bounded 64K native callback retain headroom at that cap; a stack overflow is
-reported as the script's `InternalError: stack overflow` (exit 1). Arbitrary
+reported as the script's `RangeError: stack overflow` (exit 1). Arbitrary
 native bindings still need their own stack budget. The measured default is 256K.
 
 A job is one Promise continuation: each `.then` callback that runs, and each

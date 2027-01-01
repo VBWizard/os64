@@ -201,7 +201,7 @@ static void dom_lifetime_cases(void)
             facts.known.window_descriptor_roots && facts.known.location_backing_roots==1 && facts.known.location_descriptor_roots && facts.known.window_identity_aliases==1,
             "C3 lifetimes: original binding cache roots and Window alias are distinct from escaped exposure census");
 #ifdef DOM_C3_F4_NAMES
-        lifetime_assert(d_browsing_context_rename(child,1,f.binding[1],"renamed",7) &&
+        lifetime_assert(d_browsing_context_rename(child,1,f.binding[1],"renamed",7) == OS64_JS_OK &&
             d_lifetime_observe(f.cluster,ids[1],1,&facts,&out)==OS64_JS_OK && facts.context.serial==stable.serial,
             "C3 lifetimes: F4 rename changes neither context identity nor publication");
 #endif
@@ -270,7 +270,8 @@ static void dom_lifetime_cases(void)
                 lifetime_assert(d_lifetime_observe(f.cluster,ids[0],1,&facts,&out)==OS64_JS_OK,"C3 lifetimes: original target mapped");JSOwnerContextId original=facts.context;
                 lifetime_assert(d_browsing_context_replace(root,1,f.binding[2],&out)==OS64_JS_OK,"C3 lifetimes: publish an unregistered target");
 #ifdef DOM_C3_F4_NAMES
-                lifetime_assert(d_browsing_context_name_length(root)==0,"C3 lifetimes: F4 cross-origin root publication resets name without replacing context");
+                lifetime_assert(d_browsing_context_name_length(root)==4 && !memcmp(d_browsing_context_name(root),"root",4),
+                    "C3 lifetimes: F4 cross-origin root publication keeps the name without replacing context");
 #endif
                 lifetime_unchanged(&f,ids[0],2,OS64_JS_ADMISSION_REFUSED,"C3 lifetimes: missing target owner map refuses unchanged snapshot");
                 lifetime_assert(d_lifetime_register(f.cluster,f.binding[2],&ids[2],&out)==OS64_JS_OK &&

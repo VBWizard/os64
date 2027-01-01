@@ -116,6 +116,7 @@ file records *decisions*, not gaps — gaps live in DEBTS.md.
 | `sendto`/`recvfrom` per-packet addressing as UDP's front door | Dial a UDP peer once, then plain read/write on the handle; a recvfrom-equivalent arrives only when a real consumer demands it | Covers DHCP/DNS/ping cleanly; consumer-driven growth (the args-parser precedent) | NETWORK.md ruling #4 |
 | `/proc/net/*` text files (network state squatting in the process filesystem) | Syscall first (memory(out) pattern: typed struct, meanings fixed forever) for fixed-shape state; a real `/net` mount later (procfs template) for browsable tables. /proc stays processes-only, constitutionally | Numbers may change; meanings never do — and /proc's scope creep is exactly how Linux's happened | NETWORK.md ruling #5 |
 | `ftp` opens in ASCII mode and offers `ascii`/`binary` as commands | `/bin/ftp` sends `TYPE I` once at login and has no way to ask for anything else | ASCII mode translates line endings between machines that disagree about them. os64 agrees with Unix, so the translation can only corrupt a binary somebody forgot to switch modes for — which is the accident the mode is famous for, not a hazard invented here | FTP.md ruling 3 |
+| RFC 9113 § 8.2.1: a field value that starts or ends with a space or tab makes an HTTP/2 head malformed, a stream error | libfetch takes them off a response's values, trailers included, and obeys what is left; a pseudo-header's stay and are refused, which was not asked of the browsers | Chrome 159 and Firefox 161 both take a field's off, so a server that sends one is a server whose pages work; what the value means is what HTTP/1.1 has always taken the same line to mean | HTTP2.md § 4 H2.3, as built |
 
 ---
 
@@ -133,14 +134,62 @@ purpose; ORIGIN.md carries each argument.
 | An `http` page's script follows an `https` to `http` redirect | Every `https` to `http` redirect of a script request is a network error | A 307 replays a body in the clear to an address the page never named; a page may still name an `http` address itself | ORIGIN.md § 8 (ruling 3), `fetch.h`'s house policy |
 | A header name repeated in a list takes its first spelling (§ 2.2.2 "append") | The request's header names go on the wire as written | No script-visible reader shows a spelling and HTTP folds case, while the rule costs a scan per append, quadratic over a list a page or a server hands over whole | LIBDOM.md § Slice 2's rows, `fetch.c` `list_take` |
 
+## Windows a page opens (yonder, WINDOW_OPEN.md, 2026-12-12)
+
+| The standard / browsers | yonder | Why | Recorded |
+|---|---|---|---|
+| `Cross-Origin-Opener-Policy: noopener-allow-popups` cuts a document from the windows that opened it (HTML, Chrome 159). Firefox 161 does not know the value and reads it as `unsafe-none`: of 64 captured cases, each read from both windows, it kept the link in 12 (24 of 128 readings), and in 1 of the 6 later navigations captured between two documents of one policy (noopener-allow-popups to itself, on two origins) | Honoured, as HTML and Chrome do | The value exists so a page can refuse to be scripted by its opener; reading it as nothing keeps the link the page asked to cut | WINDOW_OPEN.md § WO.4a, as built; `tools/test_opener_policy_capture.inc`, `tools/test_opener_policy_capture_later.inc` |
+| A response whose policy switches and whose connection ends after the head with no byte of the body: Chrome 159 cuts the link (the switch is taken with the head), Firefox 161 keeps it (2 of 2 runs, first and later navigations). Where any of the body arrived, both cut | Cut when the head is taken, as Chrome does | The policy is the response's, and it is known once the head is; a window that kept its link until a body byte came would let the opener script a document that asked not to be, for as long as the server held the body back | WINDOW_OPEN.md § WO.4b, as built; `tools/test_opener_policy_capture_later.inc` |
+| A Date parameter in the policy's value (`same-origin;x=@1`): Chrome 159 refuses the whole value (RFC 8941's items had no Dates), Firefox 161 takes it | Taken, as RFC 9651 reads an item | HTML's structured fields are RFC 9651's, and a parameter's kind changes nothing the policy says | WINDOW_OPEN.md § WO.4a, as built |
+| `MessagePort.postMessage` never throws for a full queue (HTML) | A post on a port whose partner is in another window throws QuotaExceededError with nothing detached when the link's send queue is full, as a post through the handle does; a window relaying a port drops the message and counts it | The other window is another program behind a bounded pipe. Holding without bound breaks the send bound, and a silent drop loses data no page can detect; a page that catches the error can wait and post again | WINDOW_OPEN.md § WO.6, as built |
+| A port sent through another context and back is one port entangled with its partner; the context it passed through holds nothing of it, so the pair outlives that context (HTML; Chrome) | A port sent to another window or a worker and handed on, or back, is a relay: the context it passed through pairs the two lanes, so the pair ends when that window closes or that worker ends | Each yonder window and each worker is a runtime of its own, and a lane belongs to one link; rewiring a pair across links needs the two far ends to agree with no relayer, which the lanes do not do | WINDOW_OPEN.md § WO.6, as built; WORKERS.md § W3, as built |
+| A window's name is of any length (HTML) | A name over 255 bytes opens no window: `window.open` answers `null`, a link or a form aimed at it goes nowhere, and the status line says "A page asked for a window by a name over 255 bytes; it was refused." | The name goes to the new window in a field of its first record, which has a bound; refused rather than cut, since two long names cut alike would be one window | WINDOW_OPEN.md § WO.5, as built; DEBTS.md |
+| A `javascript:` link aimed at `_blank`, or at a name nobody has, runs its script in a new window, an `about:blank` one of the page's origin (HTML's follow-the-hyperlink steps; Chrome and Firefox) | Run in the document that holds the link, the page's or a frame's, as a `javascript:` link with no target is; no window opens and nothing is asked | A new window would start a second yonder whose only document is the opener's script, run against an empty page; a link of this kind is a button in all but name, and its script expects the page it was written for | WINDOW_OPEN.md § WO.5, as built |
+| HTML clears a top-level window's name when a document of another origin is committed in it, unless the window is auxiliary (a script opened it and it still has its opener) ("finalize a cross-document navigation"). Chrome 159 keeps the name across another origin and another site, with an opener or without one, and clears it only when an opener-policy switch commits a document (the frames-f3 kit's chrome_f38.txt: t_xback, t_xsite_back, w_noopener_x, w_opener_null; w_coop) | Kept, as the capture shows Chrome 159 doing, frames off or on: the one clear is the opener-policy switch, at the departure (`coop_departs`) | Under the Chrome agent yonder follows what Chrome does. The cost, plainly: a name a page sets is readable by the next site the window visits, so a page that keeps anything in `window.name` hands it to wherever the window goes next. Firefox and Safari are not captured and may follow HTML | IFRAME.md § The window's name; yonder.c § The window's name |
+| An element's own `target` wins over `<base target>` whenever it is present, an empty one included (HTML's "get an element's target"), so `target=""` under a base goes in place. Chrome 159 takes the base's for a link, a form and a button's `formtarget`; Firefox 161 takes it for a link and goes in place for the other two (the frames-f3 kit's `named/chrome_nt.txt` and `named/firefox_nt.txt`) | The base's, for all three, as Chrome does | Both browsers differ from the text for a link, and one rule for the three is what a page tested in Chrome was written against | libpage `os64_page_target`; IFRAME.md § As built, F.10.3 |
+| A popup blocker asks nothing: Chrome and Firefox open a window a page asks for at a press, refuse one with none, and show the refusal beside the address, where the person may allow it | `popups = ask`, the default, puts every window a script asks for to the person on the question bar, press or not; a link or a form the person pressed or sent is never asked | A window in yonder is another program on the desktop, started for the page: the person decides whether the page may start one, and a handle returned at once makes the wait invisible to the page (WINDOW_OPEN.md § 4) | WINDOW_OPEN.md § 4 and § WO.5, as built |
+
+## The browser's downloads (yonder, 2026-12-27)
+
+| The standard / browsers | yonder | Why | Recorded |
+|---|---|---|---|
+| Chrome 159 without a window saves every file a page or a frame comes to, one sent as an attachment included, and asks nothing | The Save question, one at a time, whoever asked for the file | A file lands on the person's disk because the person said so, under a name they saw | IFRAME.md § A file aimed at a frame; DEBTS.md (files nobody pressed for) |
+| A 204 with `Content-Disposition: attachment`: Chrome 159 saves an empty file | Nothing is saved; the page or frame keeps its document, as at any 204 | The status says there is no content, and an empty file nobody asked for is no use to a person | libway `load.c` `way_open`; `tools/test_way_fetch_host.c` |
+| A path in a `Content-Disposition` name: Chrome 159 keeps all of it as one name, each slash made `_` (`../../etc/passwd` is `_.._etc_passwd`) | Its last part alone (`passwd`) | RFC 6266 § 4.3 says to take the last path segment; both keep the file inside the folder | `download.c` `yonder_download_name`; `tools/test_yonder_host.c` |
+
+## Variable font coordinates (S9c, 2026-12-29)
+
+For axis-dependent glyph selection use the same 16.16 blend as the
+outlines, rounding once to 2.14 after `avar` as OpenType specifies.
+HarfBuzz 8.3.0 can choose a neighboring value on finer inputs. See the
+[nonlinear sweep and its fixture](docs/design/pending/VARIABLE_FONTS_CAPTURES.md#coordinate-order).
+
+| Design 16.16 | FreeType blend 16.16 | S9c selection 2.14 | HarfBuzz 2.14 |
+|---:|---:|---:|---:|
+| −2 | −2 | 0 | 0 |
+| 1 | 2 | 1 | 0 |
+| 32,767 | 49,151 | 12,288 | 12,288 |
+| 32,769 | 49,153 | 12,288 | 12,288 |
+| 32,770 | 49,153 | 12,288 | 12,289 |
+
 ## The browser's identity (yonder, 2026-10-24)
 
 | The standard / browsers | yonder | Why | Recorded |
 |---|---|---|---|
 | A browser's request carries its engine: Chrome and Firefox send `Accept-Encoding: gzip, deflate, br, zstd`, Chrome's navigation `Accept` names JPEG XL, AVIF, WebP, APNG and signed exchanges and Firefox's picture `Accept` AVIF, JPEG XL, WebP and SVG, both speak HTTP/2, and each greets a server with its own TLS handshake | An agent preset sends that browser's string, client hints, `Accept-Language`, `Priority` and `Connection: keep-alive` byte for byte and in its browser's order, and libway its Fetch Metadata; it claims nothing yonder cannot do: the browser's `Accept` for each destination LESS the types yonder cannot decode (WebP and APNG among them, whose animations it cannot play), `Accept-Encoding: gzip, identity`, and os64's own TLS handshake. Over HTTP/2 it greets as that browser greets (its SETTINGS, its windows, its first stream, its priority on each request, its pseudo-header order: HTTP2.md § 4 H2.5), under os64's own handshake | A header that claims a decoder yonder lacks is a header that lies, and invites a body it must refuse. A gate that scores the handshake will keep flagging yonder, which is the honest outcome for a browser that is not pretending to be another engine | `agent.c`; WIRE.md § 1 and § 2, each as built |
 | A kept connection belongs to a network partition (Fetch § 2.6, "connection pool"): keyed by the top-level site that asked as well as the origin, so a connection opened under one site is never used for another's request, as Chrome and Firefox partition | libfetch's pool is keyed by origin (or proxy) and trust store alone, shared across every top-level site, as yonder's cookie jar is shared (`way/jar.h`, one jar per browser) | A tracker embedded on two sites can link a person's visits by the connection both reuse, as it can by a cookie the jar keeps for both: the same cost, from the same missing partition. Partitioning the jar and the pool is one change, the site that asked becoming part of both keys | `userland/libfetch/pool.h` `fetch_pool_key_t`; WIRE.md § 2 as built |
-| A script's navigation inside a person's gesture (a listener's `a.click()`, `form.submit()` or `location=` during their click) carries their activation: HTML's "create navigation params by fetching" takes it from the source's transient activation, and the request sends `Sec-Fetch-User: ?1` | Every navigation a page's script asks for is nobody's: no `Sec-Fetch-User` | yonder tracks no transient activation yet; saying less than a browser would is honest, saying a person acted when nobody did would not be. Booked in BROWSER_DEBTS | `way/origin.h` (`WAY_BY_PAGE`); WIRE.md § 1 as built |
-| Sec-Fetch-Site names the request's site against each URL by the public-suffix list (`same-site` for a site's own subdomains) | Where the site cannot be known without the list (two hosts sharing their last two labels: sibling subdomains, or two sites under one public suffix) the request sends no `Sec-Fetch-*` at all; what is certain is said | A site's own subdomain called `cross-site` is what a resource-isolation policy refuses, so the stand-in that is restrictive for CORS is not restrictive here; silence is what a browser from before Fetch Metadata sends, and every such policy lets it through. Ends when the public-suffix list lands (DEBTS) | `way_origin_site`; WIRE.md § 1 as built |
+| A script's navigation inside a person's gesture (a listener's `a.click()`, `form.submit()` or `location=` during their click) carries their activation: HTML's "create navigation params by fetching" takes it from the source's transient activation, and the request sends `Sec-Fetch-User: ?1` | A navigation a page's script asks for in its own window is nobody's: no `Sec-Fetch-User`. One asked of another window carries the activation, and a GET form that starts a window with an opener says `?1` where Chrome 159 says nothing | The in-window path does not ask the activation yonder keeps; saying less than a browser would is honest, saying a person acted when nobody did would not be. Booked in BROWSER_DEBTS. The record that starts a window does not say whether a link or a form asked for a GET | `way/origin.h` (`WAY_BY_PAGE`); WIRE.md § 1 as built |
+| A form's POST, or a script's `no-cors` one, that a 307 or 308 sends to another origin still names its page there: Fetch's redirect-taint makes `Origin` `null` only once a hop leaves an origin that was already not the page's. Firefox 161 does so | `Origin: null` from the first hop off the origin of the address asked for, under every agent, the Firefox preset among them. A script's `cors` request keeps the standard's rule | It is Chrome's rule for both, and where the two browsers differ yonder sends the value that says less: the second server was the first one's choice, not the page's | `way_origin_header` (`left`); ORIGIN.md § 11 |
+| A script's POST outside `cors` mode, under a referrer policy that hides the page (`no-referrer`, `same-origin` to another origin, or the default from `https` to loopback `http`), carries `Origin: null` | The page's origin under the Chrome agent, whose policy never hides a script's; every other agent sends the standard's `null` | An agent that says it is Chrome sends what Chrome 159 sends (captured from our own pages); without that reason yonder sends the value that says less, which is Firefox 161's too | `way_identity_t.post_origin`, `way_origin_header`; ORIGIN.md § 11 |
+| A `cors` GET to the page's own origin carries no `Origin`: Fetch names one only when the request leaves the origin or may change something. Firefox 161 sends none for any element | The Chrome agent names the page's origin on the GET of a script, a module, a style sheet and a picture asked for in `cors` mode, and not on a sound's, a video's or a script's `fetch()`; every other agent sends none | An agent that says it is Chrome sends what Chrome 159 sends (captured from our own pages); without that reason yonder keeps the standard's rule | `way_identity_t.element_origin`, `way_origin_header`; ORIGIN.md § 11 |
+| A video's `poster` is asked for with no CORS whatever the video's `crossorigin` says (HTML, "poster frame"). Firefox 161 does so | The Chrome agent asks for it as the word says: `cors`, with cookies for `use-credentials` alone; every other agent as HTML says | An agent that says it is Chrome sends what Chrome 159 sends (captured from our own pages); without that reason yonder keeps the standard's rule | `way_identity_t.poster_cors`, yonder `posters_turn`; VIDEO.md § 8 |
+| Firefox 161 plays a sound or a video whose first request is answered with a 206 that has no `Content-Range` | The load fails, under every agent, as it does in Chrome 159 (both captured from our own pages) | Such an answer does not say which bytes came, and bytes from another place would be read as the file's beginning | yonder `media.c` (`head_taken`); AUDIO_YONDER.md § As built (Y.2.3) |
+| Firefox 161 takes a beacon of any length: one of 65,537 bytes, and four of 105,537 together, were sent and answered `true` (captured from our own pages) | `sendBeacon` answers `false` past 64 KiB of bodies out at once for a document, under every agent | It is the Beacon standard's rule and Chrome 159's: a page being left cannot keep the network busy. The page hears `false` and may send less | `OS64_DOM_OUTLIVING_MAX`, `outlive.c`; ORIGIN.md § 13a |
+| Chrome 159 sends a beacon whose `Blob` has a type that is no MIME type (`"no type"`) with no `Content-Type`, in `no-cors` mode | The type is sent as written, in `cors` mode, so another origin is asked first | The Beacon standard's rule, and what Firefox 161 sends; the refusal is the safe side of a header nobody can name | `send_beacon`, `userland/libdom/fetch.c` |
+| A request that outlives its page has no limit of time while the browser runs; one that quits says nothing of how long it waits. Chrome 159 lets one end after its tab has closed, however long that is, and as it quits waits for no answer | A closed yonder window is a program ending: its beacons and `keepalive` fetches are given 2 s from the window's going, less what its pages' last events took, then cancelled | Each window is a program, so nothing would outlive it otherwise; the number is ours, enough for a connection to be made and a small body sent and answered | `OUTLIVING_LEAVE_MS`; ORIGIN.md § 13a |
+| A page being left may keep the next one waiting: Chrome 159 ran a `pagehide` listener of 3 s to its end, the next page after it (captured from our own pages) | 2 s for all of a page's last events together, or the person's limit on a script where that is less; the one running then is ended and no later one is raised | The person asked for another page. yonder's own limit on a script may be a minute, which is far too long to hold Back | `LEAVING_MS`; LEAVING.md |
+| A plain `fetch` a page makes from `pagehide` reaches the server however large its body: 5,000,000 bytes did (Chrome 159, captured from our own pages) | One made while the page is being left counts against the 64 KiB a document may have out past its going, and fails beyond that | It has to outlive its page to be sent at all, so it is held to what every request that does is held to; a second budget for it would let a page being left keep the network busy | `outlive.c`; LEAVING.md, ORIGIN.md § 13a |
+| A redirect's own `Referrer-Policy` is the policy of the next hop's `Origin` as well as of its `Referer` (Fetch judges each hop by the request's policy then). Firefox 161 does so: a form's POST a 307 sends on with `no-referrer` arrives with `null`, and one that began under `no-referrer` names the page once a 307 says `unsafe-url` | For a form's POST the redirect's word moves the `Referer` and not the `Origin`, which stays judged by the policy the form was sent under, whatever the agent. A script's request keeps the standard's rule, but for a POST outside `cors` mode by the Chrome agent, whose `Origin` no policy moves (the row above) | It is Chrome's rule for a navigation. A page that asked to be hidden stays hidden whatever a server on the way says; and a page that did not has its name kept within the origin it posted to, off which the form's row sends `null` | `way_navigation_origin`; ORIGIN.md § 11 |
 
 ---
 
@@ -309,6 +358,32 @@ page's script can see them.
   and says which in one FAILED line on the page's record (`frame: not
   admitted: ...`; yonder.c § Frames, IFRAME.md F.7.4 as built). Other
   browsers keep making frames past any such count.
+- **A cross-origin frame is found by the name its iframe gives it.** HTML's
+  set of names a window answers for its frames holds the children whose
+  document is same-origin with the window's own, so by the standard
+  `window["name"]` misses a cross-origin child and `parent["name"]` throws.
+  Chrome 159 and Firefox 161 both give the child, to the window itself and
+  to a frame of any origin asking its parent, and neither passes WPT's
+  `cross-origin-named-access.sub.html` (at a699fb16, served to each: Chrome
+  fails its first two tests and passes the third; Firefox fails all three).
+  libdom gives it as Chrome does: a child is given by its name when it is
+  same-origin with its parent, or while the name it is called is the one its
+  iframe's `name` attribute reads. The two browsers part after a rename: a
+  name a cross-origin child gave itself is given by Firefox to a
+  cross-origin asker and by Chrome to nobody, and a same-origin child whose
+  attribute changed keeps its old name in Chrome and takes the new one in
+  Firefox. Of two children called one name the first decides, given or not.
+  It lets nobody reach a window they could not, since the same child is
+  `parent[0]`. A name a cross-origin child chose for itself is given to
+  nobody, but its parent can learn one it guesses, by writing the guess on
+  the iframe and looking it up; so it can in Chrome and Firefox. The
+  frames-f3 kit's `sibname/` holds the captures (window_proxy.inc
+  `window_child_given`; IFRAME_F4_WINDOW_PROXY.md).
+- **`"name" in parent` answers across origins.** For a parent of another
+  origin, the has-check answers true for a name that gives a frame (the entry
+  above), as Firefox 161 does and as HTML's algorithm reads for a name in its
+  set (its own-property step finds the frame); Chrome 159 throws
+  SecurityError there. For a name that gives none all of them throw.
 - **A frame runs its timers, messages, animation frames and animations'
   update step, and nothing else of its loop.** With `frames = on` a
   frame's window takes turns with the page's in yonder's loop, one task a
@@ -317,40 +392,91 @@ page's script can see them.
   ahead of it. What a frame's script does not get: its
   `requestIdleCallback` is never called; its `ResizeObserver` and
   `IntersectionObserver` callbacks are never called; its window hears no `resize`,
-  `scroll`, media list change, `popstate` or `hashchange`; and of the
-  input that reaches it (F.10.1), its form controls take none and Tab
-  never enters it (F.10.2), and a link or a form's sender clicked in it does nothing
-  (F.10.3). Each is a DEBTS.md row; other browsers deliver all of them.
-- **A frame never offers to save what it was sent.** A frame's address
-  that answers with something no page is made of (a download, an archive)
-  fails the frame: an empty document, and a FAILED line on the page's
-  record with libway's sentence for what came instead. A picture is shown
-  in the document a page shows one in; a sound, whatever the scripts
-  setting, is not played in a frame: an empty document of its final
-  address's origin and a MISSING line, where other browsers play it.
-  Other browsers start a download from a frame, which is how a page can
-  push a file at someone who never asked for it (yonder.c § A frame's
-  load).
-- **A frame that navigates stops fetching its document's scripts at
-  once.** When a frame's navigation is queued, every script its document
-  is still fetching is cancelled and never runs, an `async` one included,
-  a `src` script it prepares from then on fails as one whose address
-  cannot be fetched, and that document is owed no `DOMContentLoaded`.
-  Its ready async and script-inserted scripts, its timers and its
-  messages still run until the new document commits; a parse not yet
-  ended is cut there and never ends, so its `defer` scripts never run
-  (yonder.c `frame_navigate`, scripts.h `yonder_scripts_supersede`,
-  IFRAME.md F.7.18 as built). HTML lets the old document go on loading,
-  its scripts fetched and run, until the new one commits.
-- **An iframe with no `src`, or `about:blank`, hears its `load` one task
-  later.** HTML fires that `load` inside the insertion that connects the
-  iframe, and other browsers do not agree with each other (some fire it
-  there, some after). yonder fires it once, as a task of the parent's,
-  after the insertion's task has ended; an iframe with a `src` hears none
-  for the blank document it starts with, only for what it loads (yonder.c
-  `frame_navigate`, IFRAME.md F.7.8 as built). A script that adds its
-  listener after `appendChild` hears it either way; one that counts on it
-  having fired inside `appendChild` sees it a task later.
+  `scroll`, media list change or `popstate`. Each is a DEBTS.md row; other
+  browsers deliver all of them.
+- **What a deferred script queues runs after `DOMContentLoaded`.** HTML's
+  text runs the tasks a document's last deferred script queued before
+  `DOMContentLoaded`, which it queues behind them, and the web platform test
+  `html/syntax/parsing/DOMContentLoaded-defer.html` asks for that order. Chrome
+  159 and Firefox 161 both fail it: they fire the event in the task of the
+  last deferred script. yonder does as they do, so it fails the test with
+  them; this is a difference from the text and from no other browser
+  (LOAD_ORDER.md § 7).
+- **A frame sent straight to a sound does not play it.** Whatever the
+  scripts setting, the frame shows an empty document of the sound's final
+  address's origin and the page's record has a MISSING line, where other
+  browsers play it. A picture is shown, in the document a page shows one
+  in (yonder.c § A frame's load).
+- **A file sent to a frame is asked about, never saved unasked.** Chrome
+  159 saves a file a frame is sent to, a page's own `src` included, without
+  a word (IFRAME.md § A file aimed at a frame). yonder asks first, with
+  the question a page's own file is asked with, and nothing reaches the
+  disk without a Yes. A file a page only embeds, which nobody pressed for,
+  raises no question: the frame's box names it and has a Save button
+  (IFRAME.md § A file nobody pressed for). A `data:` file (DEBTS.md) and a
+  file that answers a POST, both of which Chrome saves, are not saved here,
+  in a frame or in a page.
+- **A frame's navigation aborts its document at the frames' turn, not
+  inside the act that asked.** Chrome 159 aborts the document a frame
+  shows as the navigation starts, as HTML's navigate does (the frames-f3
+  kit's `chrome_f315.txt`), and so does yonder (yonder.c `frame_abort`,
+  IFRAME.md § A frame's navigation aborts its document): its parse stops
+  where it is and the rest is thrown away, what it had parsed is styled
+  and its frames and pictures load; the script its parser waited for, its
+  `defer` scripts and its deferred modules never run; its async scripts
+  and modules, the scripts a script inserts, its timers, messages and
+  fetches run on; its `readyState` turns "complete", its timing has
+  `domComplete` and no load, and its `DOMContentLoaded`, its `load` and
+  its iframe's `load` never come. Where they part: Chrome's readiness is
+  "complete" before the asking act's next statement, yonder's at the
+  frames' turn that starts the navigation, so until then the document is
+  as it was and its parse may go on (an ask made by a script the parser
+  ran lets the parse's next stops run in the same pass). Chrome fires the
+  abort's `readystatechange` inside the act; yonder at the frame's next
+  turn, and not at all when the new document commits first (`ab`, `y`)
+  or the frame is removed, whose held document reads "complete" all the
+  same (`i2`). A frame of the aborted document is not aborted in
+  either, and loads on, but Chrome fires no `load` in it (`gk`, one
+  capture, its cause unknown) and yonder does. A navigation answered 204
+  or 205 commits nothing and the frame keeps the aborted document
+  (IFRAME.md § No content); its parent's `load` waits in both for that
+  document's frames still loading and, when a navigation parsed it, its
+  sheets (`a`, `gk`, `wa`), and in Chrome for such a document's pictures
+  and `async` scripts as well, which hold no frame's `load` in yonder
+  (DOM_D7.md § Booked; DEBTS.md).
+- **A frame's navigation refused before it starts replaces its document
+  with an empty one.** yonder judges some navigations before they start
+  and refuses them with an empty document, an opaque origin's or, past
+  the nesting bounds, its parent's (yonder.c `frame_fails`), so the
+  document the frame showed goes at once. Chrome 159 leaves that document as it was for a `file:` address
+  asked from an http page, which runs on and loads (the frames-f3 kit's
+  `chrome_f315.txt`, `fi`), and for an address of a scheme it does not
+  know aborts it and keeps it, as after a 204 (`ex`). yonder's other
+  refusals before the start were not captured.
+- **A `Content-Security-Policy` line too long to read sandboxes with no
+  allowances.** libfetch reads a header line of `HTTP_LINE_MAX` (8256
+  bytes) at most and offers a longer one by name with no value; yonder
+  cannot tell what such a line allows, so a document whose response
+  carries one is sandboxed with every flag (`way_csp_sandbox_hear`,
+  IFRAME.md § Sandbox, as built in F3.19). Chrome 159 reads the line and
+  honours its allowances at 12 KB and at 68 KB (the frames-f3 kit's f319
+  captures; about 290 KB is a network error there), so a page sent a
+  sandbox line between the two sizes runs its scripts, or keeps its
+  origin, in Chrome and not in yonder. Failing closed was chosen over
+  raising the line limit for one header: a refusal a page did not ask for
+  breaks the page, while an allowance it did not ask for would be the
+  escape the sandbox exists to stop.
+- **The parser's iframe with no `src`, or `about:blank`, hears its `load`
+  where the parse stops, not where the iframe is.** Other browsers fire
+  that `load` at the insertion: inside the call for a script's, and, for
+  the parser's, by stopping the parse at the iframe (Chrome 159, the kit's
+  `chrome_f35.txt`, K20). yonder fires a script's inside the call too,
+  but the parser's at the parser's next stop, before any script of the
+  window runs (libdom `frames.h` § THE BORN BLANK'S LOAD, IFRAME.md § The
+  born blank's load), so a listener of it may find later siblings the
+  same parse slice inserted, which in other browsers are not there yet.
+  Stopping the parse at every iframe would cost every page with frames a
+  parser stop each.
 - **A page's `load` waits for its frames 10 seconds at most.** A
   document's `load` waits for every frame it holds that is loading, as
   HTML has it, but only `FRAMES_WAIT_MS` (10 s) from the moment the
@@ -371,20 +497,43 @@ page's script can see them.
   spare (yonder.c `page_navigate`, IFRAME.md F.7.22 as built; DEBTS.md,
   "Back does not step a frame's navigation"). At the top page the two
   stay apart.
-- **A frame sent to a `javascript:` address runs nothing.** A script that
-  sets a frame's `location` to `javascript:...` is refused at the frame's
-  turn with a FAILED line on the page's record, and the frame's load and
-  parse go on as if nothing had been asked (yonder.c `frame_navigate_to`,
-  IFRAME.md F.7.22 as built). Other browsers run the address's script in
-  the frame's document when the asker is of its origin, as they do for a
-  frame's `src` set to one, which in yonder does nothing either.
 - **A frame's own fragment navigation moves after its task.** A frame's
   script that writes `location.hash` reads the old fragment back until the
   frames' turn performs the ask, after the task; HTML moves it inside the
   setter, as yonder does at the top page (DEBTS.md, "A frame's own
   `location.hash = x` is seen by its script only after its task"; tracker
   row F.7.23).
+- **A navigated-away window's member, called on its frame's window proxy,
+  answers for the old window.** Code that kept one of the old window's
+  own members (`const get = Object.getOwnPropertyDescriptor(window,
+  'document').get`) and calls it on the proxy after the frame has moved
+  on (`get.call(frames[0])`) is answered about the old window, its old
+  document; Chrome 159 answers about the window the proxy shows now. The
+  old code's bare names (`document`, `setTimeout`) reach libdom with the
+  same receiver as that call, and Chrome answers those about the old
+  window, so libdom takes its frame's proxy as the old window for both
+  (libdom `core.c` `d_member_callback`, IFRAME.md § A retired realm). A read
+  through the proxy (`frames[0].document`) finds the new window's member
+  and answers as Chrome does, and so do the members answered from the
+  frame's browsing context (`name`, `length`, `parent`, `top`,
+  `frameElement`, `closed`, `opener`, `close`, `location`), kept or bare:
+  they answer for the window shown now and hold their caller to it
+  (`core.c` `d_context_window`; kit `chrome_f36x.txt`). A Location
+  OBJECT kept from the old window follows the frame's document shown now, its entry held to that document's origin
+  (`window.c` `location_member`, IFRAME_F4_LOCATION_CONTEXT.md), so the
+  page reads the new address through it and its setters navigate the
+  frame, where Chrome reads the old document's address and navigates
+  nothing (`kept Location href`, `kept Location hash set`).
 
+- **A removed frame's window keeps every interface object**, as Firefox's
+  does: `frames[0].XMLHttpRequest`, read after the frame was removed, is
+  the constructor it was. Chrome 159 answers `undefined` for an interface
+  object the page never read while the frame lived and the constructor for
+  one it did (Blink installs them on first read, frames-f3 kit
+  `chrome_f36b.txt`'s U rows), which is when the read happened, not
+  anything a page can rely on. What the kept constructor makes then
+  answers as Chrome's own kept constructors do, with the retired window's
+  inert rows (libdom `inert_rows.txt`, internal.h § the owner's door).
 - **A history state is at most 2 MiB of JSON** (`OS64_DOM_STATE_MAX`): a
   `pushState` or `replaceState` with more is a QuotaExceededError. The
   standard sets no number and other browsers allow more (Firefox 16 MiB).
@@ -419,6 +568,14 @@ page's script can see them.
   argument is read where it lies rather than copied, read after the last
   algorithm is normalized as the spec copies it, since no page code runs
   between the read and the answer (`subtle.c`; WEB_CRYPTO.md § 5).
+- **An HMAC key whose length is not whole bytes is cloned whole.** Import
+  takes a length in bits, so a key of 1, 9 or 255 bits exists. In Chrome
+  159 a message that holds one is lost: `structuredClone` answers `null`
+  for the whole value and a worker receives nothing, at each of 1, 7, 9,
+  15, 255, 257 and 513 bits, where 8, 16, 256 and 512 cross (frames-f3 kit
+  `cryptokey/chrome_ck_bits.txt`). Firefox rounds the length up at import
+  and clones what it has. Here the key crosses with its length and works
+  as its original does; we do not build a `null` on purpose.
 - **An offset inside a character above U+FFFF means the character's
   start.** CharacterData offsets count UTF-16 code units and such a
   character is two of them; the tree holds UTF-8, which cannot hold half of
@@ -428,3 +585,115 @@ page's script can see them.
   snap down to the pair's first unit: `splitText` puts the whole character
   on the second side, and a deletion ending inside it leaves it whole
   (RANGE.md § 4, `h_utf16_byte`).
+- **A frame's requests that its first document leaves behind fail a task
+  later.** When a frame's born about:blank keeps its window for the
+  frame's first same-origin document (libdom `frames.h` § A FRAME'S FIRST
+  DOCUMENT), each request the about:blank still has out is cancelled, and
+  its failure comes as a task of its own on the window's queue after the
+  new document has taken the window, in the order the requests were made:
+  a fetch rejects with TypeError, an XMLHttpRequest takes its abort steps
+  (`readystatechange` at DONE with status 0, `abort`, `loadend`). Other
+  browsers fire the same events inside the commit, before the new
+  document's first script; here the commit runs no script, so the new
+  document's first script can run before them (libdom `window_keep.inc`,
+  fetch.c `d_requests_cut`).
+- **A frame's first document keeps the frame's window only when the
+  iframe was inserted with a `srcdoc` or an address.** HTML reuses the
+  Window of a frame's initial about:blank for its first same-origin
+  document however the address arrived. yonder does what Chrome 159 was
+  measured doing (docs/design/pending/WINDOW_KEPT.md § What was measured
+  and rule 1): an iframe inserted with no `srcdoc` and no `src`, an empty
+  one or about:blank, and given one later, gets a new realm, as does any frame after a navigation
+  to about:blank. The pinned WPT
+  `html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html`
+  expects the window reused in five of its seven cases, and by this rule
+  yonder reuses it in one, "iframe with initial src == same-origin
+  resource.", as Chrome does; it gives a new window in the two that
+  expect one. The page says it is outdated (whatwg/html#3267, the initial
+  about:blank's issue).
+- **A navigation to about:blank before a frame's first document commits
+  keeps the born document.** In Chrome 159, setting such an iframe's
+  `src` to about:blank before its first answer commits a new about:blank
+  document on the same window, which fires the window's
+  `DOMContentLoaded` and `load` again. yonder keeps the born about:blank
+  for that navigation, as it does for every `src` of about:blank a frame
+  that never navigated is given, and fires nothing at that window (the
+  iframe has its `load`), unless the frame's sandbox has changed since its
+  birth: then a new about:blank with the new sandbox is committed, in a
+  new window. An about:blank with a fragment keeps the document whatever
+  the sandbox, as Chrome keeps one no script wrote. The frame's next
+  document gets a new realm in both (yonder.c `frame_navigate_to`); what a
+  script put in the born document stays here and goes there (DEBTS.md, "A
+  frame that never navigated keeps its document").
+  An about:blank a script asks for by the frame's `location` is a new
+  document in a new window, as in Chrome: of the asker's origin, except
+  that one a local file's document asks for is a new opaque origin the
+  asker cannot reach, as in Chrome. A `src` a local file's script sets to
+  about:blank stays its parent's, reachable, where Chrome makes it a new
+  opaque origin too (yonder.c `frame_blank`; frames-f3 kit
+  `chrome_f32_file.txt`).
+- **A frame keeps its window for its first document only while the window
+  is at rest.** A fullscreen element or request, a Web Animation the
+  window holds, or a CSS animation still running in the about:blank make
+  libdom refuse the keep (`os64_dom_context_keep_prepare` answers BUSY),
+  and the document takes a new window, where HTML would keep it
+  (docs/design/pending/WINDOW_KEPT.md § Who does what).
+- **A Selection taken from a kept window before its first document
+  arrived throws from then on.** The keep gives the window a new
+  Selection for the new document, and a script still holding the old
+  one gets TypeError from every member it calls on it ("Expected a
+  Selection": libdom `range.c` asks that the receiver is the window's
+  Selection now), where other browsers answer it as an empty selection.
+- **A navigation timing entry taken from a kept window before its first
+  document arrived reads the new document's times.** Every getter of a
+  PerformanceNavigationTiming reads the window's timing as it stands
+  (libdom `performance.c`), so the about:blank's entry, held by a script
+  across the keep, answers with the arriving document's milestones,
+  where other browsers' old entry keeps its own values.
+- **`HTMLLinkElement.as` answers for six destinations.** It reflects `fetch`,
+  `font`, `image`, `script`, `style` and `track`, their case folded, and
+  reads `""` for anything else, as Chrome 159 does
+  (`tools/members/chrome159_link_as.txt`), because a page reads it back to
+  learn what a preload may be for. WPT's `preload/reflected-as-value.html`
+  asks for `audio`, `video`, `json` and `text` too, and Firefox 161
+  answers them (`firefox161_link_as.txt`); its
+  `html/dom/reflection-metadata.html` asks for HTML's whole list, `worker`
+  and `sharedworker` among it. The attribute keeps what was
+  written, and it is the attribute the loaders read.
+- **`navigator.gpu.wgslLanguageFeatures` names thirteen features no shader
+  here uses.** The WebGPU standard has the set say what the browser's WGSL
+  compiler takes, and yonder has none, so the strict answer is an empty set.
+  An empty set is no Chrome's answer, and no page can lean on a feature
+  here, because there is no adapter, so no device and no shader module can
+  ever exist: the set is safely ignored. It is Chrome 159's thirteen, in the
+  order its window gave them in our capture
+  (`tools/gpu_captures/chrome159_webgpu.txt`), in every realm; Chrome's own
+  order differs from realm to realm. (`webgpu.c`, WEBGPU.md.)
+
+## The console's text (libjs, CHROME_LIKE.md CL.37)
+
+A console call runs the page code Chrome 159 runs for it with nothing
+attached, and no other; the line it writes is yonder's own, because Chrome
+with nothing attached writes nothing anyone reads (`runtime/console.inc`).
+
+- **The Formatter's directives are replaced in the line.** Chrome hands the
+  Formatter's results to its inspector, which shows them; yonder's line is
+  text, so `%s`, `%d`, `%i` and `%f` print their conversion's text, `%o`
+  and `%O` the argument's text by the console's rules, `%c` and `%_` and
+  their argument print nothing (that argument is still described, as Chrome
+  describes it), `%%` prints `%`, and a directive left without an argument
+  prints as written.
+- **An argument prints as its text**, where an inspector shows a preview:
+  a plain object is `[object Object]`, an element `[object
+  HTMLBodyElement]`, an array its elements joined with commas, an Error its
+  own `stack` when it holds one as a data string, else its ToString. The
+  text is what Chrome's own describer makes of the value
+  (V8ValueStringBuilder), so making it runs nothing Chrome does not run.
+- **An argument whose text failed prints nothing**, its neighbours and
+  their separators printing as usual; Chrome's inspector shows what it can
+  of such a value. A line with nothing past its indent (`console.log('')`,
+  `console.log()`) is not written, as Chrome's own log of the console
+  writes no line for empty text (frames-f3 kit `chrome_f317r.txt`).
+- **A line is at most 16,384 bytes of text**, then ` ... (N more bytes)`,
+  cut at a character's boundary. The steps that make it still run to the
+  end, so a page counts the same hooks run. Chrome keeps every byte.

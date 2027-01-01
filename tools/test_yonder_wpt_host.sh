@@ -7,6 +7,7 @@
 #   tools/test_yonder_wpt_host.sh dom/nodes             against the expectations
 #   tools/test_yonder_wpt_host.sh dom/nodes --update    rewrite [passing] from this run
 #   tools/test_yonder_wpt_host.sh dom/nodes --only Node-cloneNode
+#   tools/test_yonder_wpt_host.sh dom/nodes --frames    with the frames switch on
 #   tools/test_yonder_wpt_host.sh --selftest            the runner's own pages
 #
 # The suite comes from tools/wpt_fetch.sh, at its pin, in .vendor/wpt
@@ -21,7 +22,8 @@
 # beside the checkout's own resources, found by file name and again through
 # a manifest (tools/wpt/selftest.manifest.json), and holds the runner to
 # tools/wpt/selftest.out line for line both ways; then holds --expect, --modern-off,
-# --update and the expectation file's three sections to what they promise.
+# --frames, --update and the expectation file's three sections to what they
+# promise.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 if [ $# -lt 1 ] || { [[ "$1" == -* ]] && [ "$1" != --selftest ]; }; then
@@ -93,9 +95,9 @@ if [ "$1" = --selftest ]; then
     grep -v '^selftest: not run: [0-9]* pages, ' "$work/out.txt" > "$work/listed.txt" || true
     [ "$rc" -eq 0 ] && diff -u tools/wpt/selftest.out "$work/listed.txt" ||
         fail "listed by the manifest, the output is not tools/wpt/selftest.out (exit $rc)"
-    grep -qx 'selftest: not run: 2 pages, a worker or shadow-realm variant' "$work/out.txt" &&
+    grep -qx 'selftest: not run: 1 pages, a shared, service, module or shadow-realm variant' "$work/out.txt" &&
         grep -qx 'selftest: not run: 1 pages, an XML document' "$work/out.txt" ||
-        fail "the manifest's worker variants and XML document were not counted as not run"
+        fail "the manifest's shared worker variant and XML document were not counted as not run"
 
     run --expect "$work/expect.txt" --update
     [ "$rc" -eq 0 ] || fail "--update failed (exit $rc)"
@@ -179,6 +181,24 @@ if [ "$1" = --selftest ]; then
         fail "with the switch off, every required test absent was not a green run (exit $rc)"
     run --expect "$work/gated.txt" --modern-off --update
     [ "$rc" -eq 2 ] || fail "--update was taken with the switch off (exit $rc)"
+
+    # With --frames a frame's document is loaded from the checkout and runs;
+    # without it the frame is a box, and its page waits for nothing.
+    printf '<!doctype html>\n%s\n%s\n%s\n%s\n' \
+        '<script src="/resources/testharness.js"></script>' \
+        '<script src="/resources/testharnessreport.js"></script>' \
+        '<script>async_test(function(t) { onmessage = t.step_func_done(); }, "a frame ran its script");</script>' \
+        '<iframe src="support/nested.html"></iframe>' > "$work/wpt/selftest/nested.html"
+    printf '<!doctype html>\n<script>parent.postMessage("here", "*")</script>\n' > "$work/wpt/selftest/support/nested.html"
+    printf '[required]\nnested.html\ta frame ran its script\n[passing]\n' > "$work/nested.txt"
+    run --expect "$work/nested.txt" --only nested --frames
+    [ "$rc" -eq 0 ] && grep -qx 'PASS	nested.html	a frame ran its script' "$work/out.txt" ||
+        fail "with --frames, a frame's document was not loaded and run (exit $rc)"
+    run --expect "$work/nested.txt" --only nested
+    [ "$rc" -eq 1 ] || fail "a frame's document ran without --frames (exit $rc)"
+    run --expect "$work/nested.txt" --only nested --frames --update
+    [ "$rc" -eq 2 ] || fail "--update was taken with --frames (exit $rc)"
+    rm "$work/wpt/selftest/nested.html" "$work/wpt/selftest/support/nested.html"
 
     # Only a page run to a verdict may change the expectations: a manifest
     # naming a source that is not there, or one past the size a file may

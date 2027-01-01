@@ -19,7 +19,7 @@ static int matrix(JSContext *ctx,JSValueConst object,os64_geometry_map_t *m)
     const char *names[]={"a","b","c","d","e","f","m11","m12","m21","m22","m41","m42"};
     double values[12]={0};bool present[12]={0};
     for(unsigned i=0;i<12;++i) {
-        JSValue v=JS_IsObject(object)?JS_GetPropertyStr(ctx,object,names[i]):JS_UNDEFINED;
+        JSValue v=JS_IsObject(object)?d_dictionary_get(ctx,object,names[i]):JS_UNDEFINED;
         if(JS_IsException(v))return -1;
         present[i]=!JS_IsUndefined(v);
         int result=present[i]?JS_ToFloat64(ctx,&values[i],v):0;
@@ -183,7 +183,7 @@ int d_canvas_paths_install(os64_dom_t *dom,JSContext *ctx,JSValueConst prototype
         {"setTransform",P_SET_TRANSFORM,0},{"resetTransform",P_RESET_TRANSFORM,0},
         {"setLineDash",P_DASH_SET,1},{"getLineDash",P_DASH_GET,0}};
     for(size_t i=0;i<sizeof(methods)/sizeof(*methods);++i)
-        if(d_method_named(dom,ctx,prototype,methods[i].name,member,methods[i].length,methods[i].id)<0)return -1;
+        if(d_method(dom,ctx,prototype,methods[i].name,member,methods[i].length,methods[i].id)<0)return -1;
     const struct {const char *name;int id;} accessors[]={
         {"lineWidth",P_WIDTH},{"lineCap",P_CAP},{"lineJoin",P_JOIN},{"miterLimit",P_MITER},
         {"lineDashOffset",P_DASH_OFFSET},{"globalCompositeOperation",P_COMPOSITE}};

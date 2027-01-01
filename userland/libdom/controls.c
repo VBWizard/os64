@@ -155,21 +155,23 @@ static JSValue url_value(os64_dom_t *dom, JSContext *ctx, const char *text)
 {
     char *absolute = d_alloc(dom, OS64_DOM_URL_MAX);
     if (absolute == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
-    JSValue result = os64_dom_resolve(dom->document, dom->url, text, absolute, OS64_DOM_URL_MAX)
+    JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), text, absolute, OS64_DOM_URL_MAX)
         ? JS_NewString(ctx, absolute) : JS_NewString(ctx, text);
     d_free(dom, absolute);
     return result;
 }
 
 /* base's href (HTML § 4.2.3): the attribute, "" when it is missing,
- * resolved against the document's fallback base URL, its own URL, not
+ * resolved against the document's fallback base URL (d_fallback_base: its
+ * own URL, or its creator's base for a document that inherits one), not
  * through a base (it is the base); so a missing one reads that URL without
  * its fragment, as resolving "" drops it. As written when it does not
  * resolve. */
 static JSValue base_url_value(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
                               const os64_html_attr_t *attr)
 {
-    const char *own = d_window_document(dom, node) && dom->url != NULL ? dom->url : "about:blank";
+    const char *fallback = d_fallback_base(dom);
+    const char *own = d_window_document(dom, node) && fallback != NULL ? fallback : "about:blank";
     const char *text = attr != NULL ? attr->value : "";
     char *absolute = d_alloc(dom, OS64_DOM_URL_MAX);
     if (absolute == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
@@ -193,8 +195,9 @@ JSValue d_reflection_get(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
         if (attr == NULL || attr->value[0] == '\0')
             return JS_NewString(ctx, d_window_document(dom, node) && dom->url != NULL ? dom->url : "about:blank");
         return url_value(dom, ctx, attr->value);
+    case K_STRING_NULLABLE: return attr != NULL ? JS_NewString(ctx, attr->value) : JS_NULL;
     case K_ENUM: {
-        if (attr == NULL) return JS_NewString(ctx, row->missing);
+        if (attr == NULL) return row->missing != NULL ? JS_NewString(ctx, row->missing) : JS_NULL;
         size_t length = os64_strlen(attr->value);
         for (const char *const *word = row->keywords; *word != NULL; word++)
             if (os64_strlen(*word) == length && same_folded(*word, attr->value, length))
@@ -264,6 +267,13 @@ JSValue d_reflection_set(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t
     }
     if (row->kind == K_STRING_NULL_EMPTY && JS_IsNull(value)) {
         int64_t status = d_set_attr(dom, node, row->attribute, "", 0, false);
+        return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;
+    }
+    /* A nullable string's or enumerated attribute's null removes it, and so
+     * does undefined, which WebIDL converts to null for a nullable type. */
+    if ((row->kind == K_STRING_NULLABLE || (row->kind == K_ENUM && row->missing == NULL)) &&
+        (JS_IsNull(value) || JS_IsUndefined(value))) {
+        int64_t status = d_set_attr(dom, node, row->attribute, NULL, 0, true);
         return status < 0 ? d_html_error(ctx, status) : JS_UNDEFINED;
     }
     DString text = {0};
@@ -634,8 +644,8 @@ int d_controls_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
                 return -1;
     }
     JSValueConst input = dom->prototypes[D_PROTO_INPUT]->value;
-    if (d_method_named(dom, ctx, input, "stepUp", control_member, 0, M_STEP_UP) < 0 ||
-        d_method_named(dom, ctx, input, "stepDown", control_member, 0, M_STEP_DOWN) < 0)
+    if (d_method(dom, ctx, input, "stepUp", control_member, 0, M_STEP_UP) < 0 ||
+        d_method(dom, ctx, input, "stepDown", control_member, 0, M_STEP_DOWN) < 0)
         return -1;
     return 0;
 }

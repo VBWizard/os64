@@ -80,7 +80,7 @@ static int rect_dictionary(JSContext *ctx, int argc, JSValueConst *argv, double 
     static const int kOrder[] = {R_HEIGHT, R_WIDTH, R_X, R_Y};
     for (int j = 0; j < 4; j++) {
         int i = kOrder[j];
-        JSValue v = JS_GetPropertyStr(ctx, argv[0], kNames[i]);
+        JSValue v = d_dictionary_get(ctx, argv[0], kNames[i]);
         if (JS_IsException(v)) return -1;
         int status = JS_IsUndefined(v) ? 0 : JS_ToFloat64(ctx, &out[i], v);
         JS_FreeValue(ctx, v);
@@ -184,7 +184,7 @@ static JSValue client_rects(JSContext *ctx, JSValueConst self, int argc, JSValue
     if (node == NULL) return JS_EXCEPTION;
     if (node->kind != OS64_HTML_ELEMENT) return JS_ThrowTypeError(ctx, "Geometry requires an element");
     os64_dom_geometry_t box;
-    if (!d_geometry_read(dom, ctx, node, OS64_DOM_NEED_ALL, &box)) return JS_EXCEPTION;
+    if (d_geometry_read(dom, ctx, node, OS64_DOM_NEED_ALL, &box).is == D_OWNER_THROWN) return JS_EXCEPTION;
     JSValue list = JS_NewObjectClass(ctx, (int)os64_js_class_id(&list_slot));
     if (JS_IsException(list)) return list;
     uint32_t length = box.boxed ? 1 : 0;
@@ -234,7 +234,8 @@ static int list_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 }
 
 /* The DOMRect row (modern.c): DOMRectReadOnly, DOMRect inheriting it,
- * whose four numbers are writable, then DOMRectList and getClientRects. */
+ * whose four numbers are writable, then DOMRectList and getClientRects,
+ * which are an element's answer and so a window's alone. */
 int d_rect_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
 {
     JSValue parent = JS_UNDEFINED, parent_proto = JS_UNDEFINED;
@@ -259,10 +260,10 @@ int d_rect_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
             if (d_accessor(dom, ctx, proto, kNames[j], member, readonly ? j : j | R_WRITABLE_ONLY,
                            !readonly && j < R_TOP) < 0)
                 return -1;
-        if (d_method_named(dom, ctx, constructor, "fromRect", from_rect, 0, readonly) < 0) return -1;
-        if (readonly && d_method_named(dom, ctx, proto, "toJSON", member, 0, R_JSON) < 0) return -1;
+        if (d_method(dom, ctx, constructor, "fromRect", from_rect, 0, readonly) < 0) return -1;
+        if (readonly && d_method(dom, ctx, proto, "toJSON", member, 0, R_JSON) < 0) return -1;
         parent = constructor;
         parent_proto = proto;
     }
-    return list_install(dom, ctx, global);
+    return d_is_worker(dom) ? 0 : list_install(dom, ctx, global);
 }

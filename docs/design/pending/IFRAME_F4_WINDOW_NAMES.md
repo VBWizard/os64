@@ -2,7 +2,14 @@
 
 Current mutable-name storage, lookup and reset rules are specified in
 [Window.name](IFRAME_F4_WINDOW_NAME.md); layout and immutable-name statements
-below describe this brief's original milestone.
+below describe this brief's original milestone. Since 2026-12-21 every
+binding's Window has the `WindowProperties` object, origin or none (named
+access to the document's elements is the Window's, not the frames switch's);
+a binding without an origin has no browsing context, so its elements alone
+answer. `WindowProperties` keeps its own immutable prototype link in every
+binding; the other immutable links along the chain (`d_global_prototype`)
+stay origin-bearing. The engine hears a read of the global that misses on
+it (`window.x`) as the global's miss (libjs patch 0064).
 
 Implementation PR **#676**, based on merged userland `92dcdc0e`.
 
@@ -22,11 +29,13 @@ embed/form/img/object elements. IDs include non-HTML elements. Empty names,
 other elements' name attributes, detached nodes and shadow-tree descendants
 do not qualify. Each element appears once even if its ID and name both match.
 
-For duplicate child names, the first child's current origin decides whether
-that child name is supported. A later same-origin duplicate does not bypass
-an earlier foreign child. An independently supported DOM name can still
-select that first child's proxy, as HTML's value-selection algorithm requires.
-Without a matching child, one matching element returns its wrapper; multiple
+For duplicate child names, the first child called the name decides whether
+the name gives a child, by the rule a cross-origin asker's lookup keeps
+([the proxy's property boundary](IFRAME_F4_WINDOW_PROXY.md)). A later
+same-origin duplicate does not bypass an earlier child the name does not
+give. An element of such a name is still given, as Chrome 159 gives it
+(HTML's value-selection algorithm would pick the child there).
+Without a child the name gives, one matching element returns its wrapper; multiple
 elements produce a live HTMLCollection in document tree order. That collection
 uses the same filter and follows additions, removals, attribute changes and
 adoption. Repeated collection lookup does not promise object identity.

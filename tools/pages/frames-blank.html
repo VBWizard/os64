@@ -1,0 +1,119 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames - blank</title>
+<base href="./">
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:17px sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h1{font-size:34px;margin:6px 0 10px}.eyebrow{color:#7a6f5c;font-size:13px;letter-spacing:3px}
+#out li{font-family:monospace}.pass{color:#2f6b3a}.fail{color:#a4302a}
+iframe{width:260px;height:110px;border:2px solid #b9ae98;margin:0 12px 12px 0;vertical-align:top}
+</style>
+<main>
+<p class="eyebrow">YONDER / FRAMES / ABOUT:BLANK</p>
+<h1>An about:blank a script asks for</h1>
+<p>The frame below holds a child page, and the child holds a frame born
+about:blank. This page's script sends that grandchild to about:blank by
+its <code>location</code>, and moves this page's <code>&lt;base&gt;</code>
+in the same task. Other browsers make the grandchild a new document, in a
+new window, of the asker's: its base this page's as it was at the ask, its
+referrer this page's origin alone, its cookies the child's address's. A
+reload of it keeps that base and has no referrer. The empty frame beside
+it was born here, and is this page's; this page sends it to about:blank
+and then reloads it, and each time it stays this page's, reachable from
+here. With <code>frames = on</code> and <code>scripts = on</code> in
+<code>yonder.conf</code> every line should read <code>pass</code>; with
+frames off no frame has a document and the lines read <code>FAIL</code>.
+Opened as a local file only the empty frame's lines run, and read what
+other browsers do there: a file: child is an origin of its own, which this
+page may not read, and an about:blank a local file asks for is a new
+origin, which it may not reach either. Each line goes to the console
+too.</p>
+<iframe id="c" src="frames-blank-child.html"></iframe><iframe id="n"></iframe>
+<ol id="out"></ol>
+<script>
+var results = [];
+function line(what, ok) { results.push([what, ok]); }
+function finish() {
+    var out = document.getElementById('out');
+    for (var i = 0; i < results.length; i++) {
+        var item = document.createElement('li');
+        item.className = results[i][1] ? 'pass' : 'fail';
+        item.textContent = (results[i][1] ? 'pass  ' : 'FAIL  ') + results[i][0];
+        out.appendChild(item);
+    }
+    document.title = 'frames blank ' + results.filter(function (r) { return r[1]; }).length + '/' + results.length;
+    for (var j = 0; j < results.length; j++) console.log((results[j][1] ? 'pass  ' : 'FAIL  ') + results[j][0]);
+    console.log('RESULT ' + document.title);
+}
+function leaf() {
+    var c = document.getElementById('c').contentWindow;
+    return c !== null && c.frames.length > 0 ? c.frames[0] : null;
+}
+function reaches(n) {
+    try { return n.document.URL === 'about:blank' && n.origin === self.origin; } catch (e) { return false; }
+}
+// The empty frame: born this page's; sent to about:blank, then reloaded,
+// each time this page's, reachable from here; but sent there by a local
+// file, a new origin this page cannot reach. Then `then`.
+function own(then) {
+    var n = document.getElementById('n').contentWindow;
+    if (n === null) {
+        line('the empty frame is there', false);
+        then();
+        return;
+    }
+    line('the empty frame, born here, is this page\'s', reaches(n));
+    n.location = 'about:blank';
+    setTimeout(function () {
+        if (location.protocol === 'file:') {
+            line('sent to about:blank by a local file, it is a new origin this page cannot reach', !reaches(n));
+            then();
+            return;
+        }
+        line('sent to about:blank by this page, it is this page\'s', reaches(n));
+        n.location.reload();
+        setTimeout(function () {
+            line('and reloaded, it is still this page\'s', reaches(n));
+            then();
+        }, 1500);
+    }, 1500);
+}
+window.addEventListener('load', function () {
+    own(child);
+});
+function child() {
+    if (location.protocol === 'file:') {
+        finish();
+        return;
+    }
+    var w = leaf();
+    if (w === null) {
+        line('the child and its frame are there', false);
+        finish();
+        return;
+    }
+    var base = document.querySelector('base'), asked = document.baseURI, born = w.document;
+    w.mark = 'born';
+    w.location = 'about:blank';
+    base.href = 'moved/';
+    line('in the asking task the frame still shows the document it was born with',
+         w.document === born && w.mark === 'born');
+    setTimeout(function () {
+        base.href = './';
+        var d = w.document;
+        line('then a new document, in a new window', d !== born && w.mark === undefined);
+        line('its base is this page\'s as it was at the ask', d.baseURI === asked);
+        line('its referrer is this page\'s origin alone', d.referrer === location.origin + '/');
+        line('its cookies are the child\'s address\'s',
+             d.cookie.indexOf('frames_blank_child=1') >= 0 && document.cookie.indexOf('frames_blank_child=1') < 0);
+        w.location.reload();
+        setTimeout(function () {
+            var r = w.document;
+            line('a reload of it keeps the base and has no referrer', r !== d && r.baseURI === asked && r.referrer === '');
+            finish();
+        }, 1500);
+    }, 1500);
+}
+</script>
+</main>

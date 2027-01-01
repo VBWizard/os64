@@ -118,7 +118,7 @@ static void guest_helpers(void)
     if (handle < 0) return;
     char returned[128];
     int64_t n = os64_read((int32_t)handle, returned, sizeof(returned));
-    const char expected[] = "hi 7 a\0b\n\nconverted\nfile\n";
+    const char expected[] = "hi 7 a\0b\nconverted\nfile\n";
     check(n == sizeof(expected)-1 && os64_memcmp(returned, expected, sizeof(expected)-1) == 0,
           "guest output spacing, embedded NUL, conversion and file output bytes");
     check(os64_close((int32_t)handle) == 0, "guest comparison input closed");

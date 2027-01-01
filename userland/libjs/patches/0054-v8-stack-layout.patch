@@ -1,0 +1,935 @@
+# Under a realm's v8 error dialect, lay out `stack` as V8 does: the first line
+# read from the error when `stack` is first read, frames "    at name
+# (address:line:column)", Error.stackTraceLimit and Error.captureStackTrace,
+# and Error's and Error.prototype's own keys in V8's order (CHROME_LIKE.md
+# § 5, CL.12). Under the default dialect nothing changes.
+# The refusals' words are V8's (license/v8-LICENSE).
+--- a/quickjs-atom.h
++++ b/quickjs-atom.h
+@@ -88,6 +88,9 @@
+ DEF(cause, "cause")
+ DEF(errors, "errors")
+ DEF(stack, "stack")
++DEF(stackTraceLimit, "stackTraceLimit") /* os64: the v8 error dialect */
++DEF(captureStackTrace, "captureStackTrace") /* os64: the v8 error dialect */
++DEF(isError, "isError") /* os64: the v8 error dialect orders it */
+ DEF(name, "name")
+ DEF(toString, "toString")
+ DEF(toLocaleString, "toLocaleString")
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -552,6 +552,7 @@
+     JS_AUTOINIT_ID_PROTOTYPE,
+     JS_AUTOINIT_ID_MODULE_NS,
+     JS_AUTOINIT_ID_PROP,
++    JS_AUTOINIT_ID_ERROR_STACK, /* os64: opaque is the frames' text, js_malloc'd */
+ } JSAutoInitIDEnum;
+ 
+ /* must be large enough to have a negligible runtime cost and small
+@@ -580,6 +581,7 @@
+     JSValue array_ctor;
+     JSValue regexp_ctor;
+     JSValue promise_ctor;
++    JSValue error_ctor; /* os64: the realm's own Error, whose stackTraceLimit the v8 dialect reads */
+     JSValue native_error_proto[JS_NATIVE_ERROR_COUNT];
+     JSValue iterator_ctor;
+     JSValue async_iterator_proto;
+@@ -3239,6 +3241,7 @@
+     ctx->iterator_ctor = JS_NULL;
+     ctx->regexp_ctor = JS_NULL;
+     ctx->promise_ctor = JS_NULL;
++    ctx->error_ctor = JS_NULL;
+     init_list_head(&ctx->loaded_modules);
+ 
+     if (JS_AddIntrinsicBasicObjects(ctx)) {
+@@ -3406,6 +3409,7 @@
+     JS_MarkValue(rt, ctx->promise_ctor, mark_func);
+     JS_MarkValue(rt, ctx->array_ctor, mark_func);
+     JS_MarkValue(rt, ctx->regexp_ctor, mark_func);
++    JS_MarkValue(rt, ctx->error_ctor, mark_func);
+     JS_MarkValue(rt, ctx->function_ctor, mark_func);
+     JS_MarkValue(rt, ctx->function_proto, mark_func);
+ 
+@@ -3485,6 +3489,7 @@
+     JS_FreeValue(ctx, ctx->promise_ctor);
+     JS_FreeValue(ctx, ctx->array_ctor);
+     JS_FreeValue(ctx, ctx->regexp_ctor);
++    JS_FreeValue(ctx, ctx->error_ctor);
+     JS_FreeValue(ctx, ctx->function_ctor);
+     JS_FreeValue(ctx, ctx->function_proto);
+ 
+@@ -6278,6 +6283,53 @@
+     return 0;
+ }
+ 
++/* os64: puts the own properties named in `order` first, in that order,
++   the rest after them as they were; a name the object does not have is
++   passed over. Only taking the shape for this object alone can fail, and
++   then nothing has changed: the entries are moved in place and the hash
++   chains made again, which allocates nothing. */
++static int js_object_order_props(JSContext *ctx, JSObject *p,
++                                 const JSAtom *order, int n)
++{
++    JSShape *sh;
++    JSShapeProperty *pr, spr;
++    JSProperty prop;
++    uint32_t h;
++    int i, j, k, front;
++
++    if (js_shape_prepare_update(ctx, p, NULL))
++        return -1;
++    sh = p->shape;
++    pr = get_shape_prop(sh);
++    front = 0;
++    for(k = 0; k < n; k++) {
++        for(i = front; i < sh->prop_count; i++) {
++            if (pr[i].atom == order[k])
++                break;
++        }
++        if (i == sh->prop_count)
++            continue;
++        spr = pr[i];
++        prop = p->prop[i];
++        for(j = i; j > front; j--) {
++            pr[j] = pr[j - 1];
++            p->prop[j] = p->prop[j - 1];
++        }
++        pr[front] = spr;
++        p->prop[front] = prop;
++        front++;
++    }
++    memset(sh->hash_table, 0, sizeof(sh->hash_table[0]) * (sh->prop_hash_mask + 1));
++    for(i = 0; i < sh->prop_count; i++) {
++        if (pr[i].atom == JS_ATOM_NULL)
++            continue;
++        h = (uintptr_t)pr[i].atom & sh->prop_hash_mask;
++        pr[i].hash_next = sh->hash_table[h];
++        sh->hash_table[h] = i + 1;
++    }
++    return 0;
++}
++
+ static int add_shape_property(JSContext *ctx, JSShape **psh,
+                               JSObject *p, JSAtom atom, int prop_flags)
+ {
+@@ -7039,6 +7091,8 @@
+ 
+ static void js_autoinit_free(JSRuntime *rt, JSProperty *pr)
+ {
++    if (js_autoinit_get_id(pr) == JS_AUTOINIT_ID_ERROR_STACK)
++        js_free_rt(rt, pr->u.init.opaque);
+     JS_FreeContext(js_autoinit_get_realm(pr));
+ }
+ 
+@@ -8627,6 +8681,9 @@
+ }
+ 
+ #define JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL (1 << 0)
++/* os64: Error.captureStackTrace's: a `stack` that cannot be defined
++   throws, whatever the limit and constructorOpt */
++#define JS_BACKTRACE_FLAG_CAPTURE (1 << 1)
+ 
+ /* os64: what build_backtrace took, one block on the error's u.opaque,
+    freed with it (js_error_finalizer). The host reads it with
+@@ -8684,12 +8741,25 @@
+     return capture->count;
+ }
+ 
++static int js_error_dialect_members(JSContext *ctx, BOOL v8);
++
++/* os64: the v8 dialect is set only once all of its members are on Error,
++   and the default before any of them is taken away, so a failure leaves
++   the default dialect with none of them. */
+ int JS_SetErrorDialect(JSContext *ctx, JSErrorDialect dialect)
+ {
+     if (dialect != JS_ERROR_DIALECT_DEFAULT && dialect != JS_ERROR_DIALECT_V8) {
+         JS_ThrowTypeError(ctx, "invalid error dialect");
+         return -1;
+     }
++    if (dialect == ctx->error_dialect)
++        return 0;
++    if (dialect == JS_ERROR_DIALECT_DEFAULT) {
++        ctx->error_dialect = dialect;
++        return js_error_dialect_members(ctx, FALSE);
++    }
++    if (js_error_dialect_members(ctx, TRUE) < 0)
++        return -1;
+     ctx->error_dialect = dialect;
+     return 0;
+ }
+@@ -8707,12 +8777,39 @@
+     ctx->script_address_opaque = handler ? opaque : NULL;
+ }
+ 
++/* os64: how a text is written into a buffer. A v8 `stack` holds every
++   unit of the names it shows, a NUL too, as V8's does, while its frames'
++   text waits as a C string for the property's first read, and that text
++   is read back as exactly what was written: in it the byte C0 is an
++   escape and nothing else, C0 80 a NUL and C0 81 a C0. The engine's UTF-8
++   never holds a C0, so only a NUL and the host's bytes (a script's
++   address) are escaped, and js_error_stack_autoinit reads every escape
++   back in place. */
++#define JS_TEXT_CSTRING 0 /* as "%s" prints it: a NUL ends it */
++#define JS_TEXT_ESCAPED 1 /* the escaped form above */
++
++/* os64: the host's bytes `s` in `form` */
++static void dbuf_put_host_text(DynBuf *dbuf, const char *s, int form)
++{
++    if (form == JS_TEXT_CSTRING) {
++        dbuf_putstr(dbuf, s);
++        return;
++    }
++    for(; *s; s++) {
++        if ((uint8_t)*s == 0xc0) {
++            dbuf_putc(dbuf, 0xc0);
++            dbuf_putc(dbuf, 0x81);
++        } else {
++            dbuf_putc(dbuf, *s);
++        }
++    }
++}
++
+ /* os64: a string or a rope (JS_IsString's two kinds) as JS_ToCString
+-   encodes it and "%s" prints it: UTF-8, a surrogate pair joined, also
+-   across two of a rope's pieces, a lone surrogate kept, up to the first
+-   NUL. Written straight into the buffer from the pieces, so a name costs
+-   no copy. */
+-static void dbuf_put_jsstring(DynBuf *dbuf, JSValueConst val)
++   encodes it: UTF-8, a surrogate pair joined, also across two of a rope's
++   pieces, a lone surrogate kept, and a NUL as `form` says. Written
++   straight into the buffer from the pieces, so a name costs no copy. */
++static void dbuf_put_jsstring(DynBuf *dbuf, JSValueConst val, int form)
+ {
+     uint8_t buf[UTF8_CHAR_LEN_MAX];
+     JSStringRopeIter iter;
+@@ -8733,9 +8830,12 @@
+                 dbuf_put(dbuf, buf, unicode_to_utf8(buf, hi));
+                 hi = 0;
+             }
+-            if (c == 0)
+-                return;
+-            if (c < 0x80)
++            if (c == 0) {
++                if (form == JS_TEXT_CSTRING)
++                    return;
++                dbuf_putc(dbuf, 0xc0);
++                dbuf_putc(dbuf, 0x80);
++            } else if (c < 0x80)
+                 dbuf_putc(dbuf, c);
+             else if (is_hi_surrogate(c))
+                 hi = c;
+@@ -8762,8 +8862,9 @@
+    a name whose whole text JS_AtomGetStrRT gives is asked about: a plain
+    ASCII one, answered with the atom's own text, or an integer one ("123"),
+    which is a tagged atom with no string in atom_array and is answered in
+-   `buf`. Any other is no name a host gave. */
+-static void js_backtrace_put_file(JSContext *realm, DynBuf *dbuf, JSAtom file)
++   `buf`. Any other is no name a host gave. Written in `form`; a name as
++   compiled ends at a NUL in either. */
++static void js_backtrace_put_file(JSContext *realm, DynBuf *dbuf, JSAtom file, int form)
+ {
+     char buf[ATOM_GET_STR_BUF_SIZE];
+     const char *text = JS_AtomGetStrRT(realm->rt, buf, sizeof(buf), file);
+@@ -8771,15 +8872,270 @@
+     const JSString *str;
+     if (__JS_AtomIsTaggedInt(file)) {
+         address = js_script_address(realm, text);
+-        dbuf_putstr(dbuf, address ? address : text);
++        dbuf_put_host_text(dbuf, address ? address : text, form);
+         return;
+     }
+     str = realm->rt->atom_array[file];
+     address = text == (const char *)str->u.str8 ? js_script_address(realm, text) : NULL;
+     if (address)
+-        dbuf_putstr(dbuf, address);
++        dbuf_put_host_text(dbuf, address, form);
+     else
+-        dbuf_put_jsstring(dbuf, JS_MKPTR(JS_TAG_STRING, (JSString *)str));
++        dbuf_put_jsstring(dbuf, JS_MKPTR(JS_TAG_STRING, (JSString *)str), JS_TEXT_CSTRING);
++}
++
++/* os64: what a v8 stack's first line may name, found without running
++   anything: an own or inherited data property of ordinary objects, the
++   walk stopping at an accessor, an exotic object or a few levels. A
++   string, or a number, a boolean, null or a BigInt, which V8's ToString
++   turns into text and so does JS_ToString without running anything;
++   JS_UNDEFINED when there is none, or it is undefined, a symbol (whose
++   ToString throws) or an object (whose text only its own code gives). */
++static JSValueConst js_error_header_part(JSValueConst obj, JSAtom prop)
++{
++    JSObject *p;
++    JSProperty *pr;
++    JSShapeProperty *prs;
++    int depth;
++
++    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
++        return JS_UNDEFINED;
++    for(p = JS_VALUE_GET_OBJ(obj), depth = 0; p && depth < 8;
++        p = p->shape->proto, depth++) {
++        if (p->is_exotic)
++            return JS_UNDEFINED;
++        prs = find_own_property(&pr, p, prop);
++        if (!prs)
++            continue;
++        if ((prs->flags & JS_PROP_TMASK) != JS_PROP_NORMAL ||
++            JS_VALUE_GET_TAG(pr->u.value) == JS_TAG_OBJECT ||
++            JS_VALUE_GET_TAG(pr->u.value) == JS_TAG_SYMBOL)
++            return JS_UNDEFINED;
++        return pr->u.value;
++    }
++    return JS_UNDEFINED;
++}
++
++/* os64: V8's first line (ErrorUtils::ToString): "name: message", the name
++   alone when the message is empty and the message alone when the name is;
++   a missing name is "Error". `name` and `message` are strings or ropes,
++   each written whole in `form`, or undefined for none. */
++static void js_error_header_put(DynBuf *dbuf, JSValueConst name, JSValueConst message,
++                                int form)
++{
++    BOOL has_name, has_message;
++
++    has_name = !JS_IsString(name) || string_rope_get_len(name) != 0;
++    has_message = JS_IsString(message) && string_rope_get_len(message) != 0;
++    if (!JS_IsString(name))
++        dbuf_putstr(dbuf, "Error");
++    else
++        dbuf_put_jsstring(dbuf, name, form);
++    if (has_name && has_message)
++        dbuf_putstr(dbuf, ": ");
++    if (has_message)
++        dbuf_put_jsstring(dbuf, message, form);
++}
++
++/* os64: that line with the name and message that are strings, where
++   nothing may be made, as a C string for an error's words: a NUL ends it
++   (DEBTS.md) */
++static void js_error_header(DynBuf *dbuf, JSValueConst error_obj)
++{
++    JSValueConst name = js_error_header_part(error_obj, JS_ATOM_name);
++    JSValueConst message = js_error_header_part(error_obj, JS_ATOM_message);
++
++    js_error_header_put(dbuf, JS_IsString(name) ? name : JS_UNDEFINED,
++                        JS_IsString(message) ? message : JS_UNDEFINED, JS_TEXT_CSTRING);
++}
++
++/* os64: Error.stackTraceLimit as V8 reads it (Isolate::GetStackTraceLimit):
++   a data property of the realm's own Error; a number, at least 0, or -1
++   when it is not a number, and then no stack is laid out. */
++static int js_stack_trace_limit(JSContext *ctx)
++{
++    JSProperty *pr;
++    JSShapeProperty *prs;
++    JSValueConst val;
++    double d;
++
++    if (JS_VALUE_GET_TAG(ctx->error_ctor) != JS_TAG_OBJECT)
++        return -1;
++    prs = find_own_property(&pr, JS_VALUE_GET_OBJ(ctx->error_ctor),
++                            JS_ATOM_stackTraceLimit);
++    if (!prs || (prs->flags & JS_PROP_TMASK) != JS_PROP_NORMAL)
++        return -1;
++    val = pr->u.value;
++    if (JS_VALUE_GET_TAG(val) == JS_TAG_INT)
++        return max_int(JS_VALUE_GET_INT(val), 0);
++    if (!JS_TAG_IS_FLOAT64(JS_VALUE_GET_TAG(val)))
++        return -1;
++    d = JS_VALUE_GET_FLOAT64(val);
++    if (isnan(d) || d <= 0)
++        return 0;
++    return d >= INT32_MAX ? INT32_MAX : (int)d;
++}
++
++/* os64: one frame as V8 lays it out (call-site-info.cc,
++   SerializeJSStackFrame): "name (place)", or the place alone for a
++   function with no name or a script's own top level; a native function's
++   place is "<anonymous>", and so is a script the engine named itself
++   ("<input>"). */
++static void js_backtrace_put_v8(JSContext *ctx, DynBuf *dbuf,
++                                JSValueConst name, JSObject *p,
++                                JSFunctionBytecode *b, int line, int col)
++{
++    BOOL named = JS_IsString(name) && string_rope_get_len(name) != 0 &&
++        !(b && b->func_name == JS_ATOM__eval_);
++    BOOL native = !b || b->is_host_implementation;
++    const JSString *file;
++
++    dbuf_putstr(dbuf, "\n    at ");
++    if (named) {
++        dbuf_put_jsstring(dbuf, name, JS_TEXT_ESCAPED);
++        dbuf_putstr(dbuf, " (");
++    }
++    if (native || !b->has_debug) {
++        dbuf_putstr(dbuf, "<anonymous>");
++    } else {
++        /* an integer name ("123") is a tagged atom, with no string here */
++        file = __JS_AtomIsTaggedInt(b->debug.filename) ? NULL
++            : ctx->rt->atom_array[b->debug.filename];
++        if (file != NULL && file->len != 0 && string_get(file, 0) == '<')
++            dbuf_putstr(dbuf, "<anonymous>");
++        else
++            js_backtrace_put_file(b->realm, dbuf, b->debug.filename, JS_TEXT_ESCAPED);
++        if (line != 0)
++            dbuf_printf(dbuf, ":%d:%d", line, col);
++    }
++    if (named)
++        dbuf_putc(dbuf, ')');
++}
++
++/* os64: a v8 `stack` at its first read: the first line names the error
++   as it is then, as V8 lays it out at its first read, before the frames'
++   text taken at capture (none while the property is the one an Error is
++   born with, js_error_stack_first). Every unit of the name, the message
++   and the frames' function names is kept, a NUL too, as V8 keeps them,
++   and a script's address is the host's bytes as given: both wait in the
++   escaped form (JS_TEXT_ESCAPED), read back here. */
++static JSValue js_error_stack_autoinit(JSContext *ctx, JSObject *p, JSAtom atom,
++                                       void *opaque)
++{
++    JSValueConst obj = JS_MKPTR(JS_TAG_OBJECT, p);
++    JSValue parts[2] = { JS_UNDEFINED, JS_UNDEFINED };
++    JSValueConst part;
++    DynBuf dbuf;
++    JSValue str = JS_EXCEPTION;
++    size_t size;
++    int i;
++
++    if (!opaque)
++        opaque = (void *)"";
++
++    /* claimed once: each unit of the name and message is at most three
++       bytes of UTF-8 */
++    size = sizeof("Error: ") + strlen((const char *)opaque);
++    for(i = 0; i < 2; i++) {
++        part = js_error_header_part(obj, i ? JS_ATOM_message : JS_ATOM_name);
++        if (JS_IsUndefined(part))
++            continue;
++        parts[i] = JS_ToString(ctx, part);
++        if (JS_IsException(parts[i]))
++            goto done;
++        size += 3 * (size_t)string_rope_get_len(parts[i]);
++    }
++    js_dbuf_init(ctx, &dbuf);
++    dbuf_claim(&dbuf, size);
++    js_error_header_put(&dbuf, parts[0], parts[1], JS_TEXT_ESCAPED);
++    dbuf_putstr(&dbuf, (const char *)opaque);
++    if (dbuf_error(&dbuf)) {
++        str = JS_ThrowOutOfMemory(ctx);
++    } else {
++        /* every escape (JS_TEXT_ESCAPED) read back in place: C0 80 a NUL,
++           C0 81 a C0 */
++        size_t from, to;
++        for(from = to = 0; from < dbuf.size; from++, to++) {
++            if (dbuf.buf[from] == 0xc0 && from + 1 < dbuf.size) {
++                dbuf.buf[to] = dbuf.buf[from + 1] == 0x80 ? 0 : 0xc0;
++                from++;
++            } else {
++                dbuf.buf[to] = dbuf.buf[from];
++            }
++        }
++        str = JS_NewStringLen(ctx, (char *)dbuf.buf, to);
++    }
++    dbuf_free(&dbuf);
++ done:
++    JS_FreeValue(ctx, parts[0]);
++    JS_FreeValue(ctx, parts[1]);
++    return str;
++}
++
++/* os64: `stack` made a v8 one, laid out at its first read from `frames`,
++   which it takes (and frees on failure). An own `stack` already there is
++   replaced where it stands when it is configurable; one that is not is
++   refused as V8 refuses it. */
++static int js_error_stack_define(JSContext *ctx, JSValueConst obj, char *frames)
++{
++    JSObject *p = JS_VALUE_GET_OBJ(obj);
++    JSShapeProperty *prs;
++    JSProperty *pr;
++
++    prs = find_own_property(&pr, p, JS_ATOM_stack);
++    if (prs) {
++        if (!(prs->flags & JS_PROP_CONFIGURABLE)) {
++            js_free(ctx, frames);
++            JS_ThrowTypeError(ctx, "Cannot redefine property: stack");
++            return -1;
++        }
++        /* the property an Error is born with has these flags already, and
++           keeps the shape it shares with every Error made the same way */
++        if (prs->flags != (JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE | JS_PROP_AUTOINIT) &&
++            js_shape_prepare_update(ctx, p, &prs)) {
++            js_free(ctx, frames);
++            return -1;
++        }
++        free_property(ctx->rt, pr, prs->flags);
++        prs->flags = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE | JS_PROP_AUTOINIT;
++    } else {
++        if (!p->extensible) {
++            js_free(ctx, frames);
++            JS_ThrowTypeError(ctx, "Cannot define property stack, object is not extensible");
++            return -1;
++        }
++        pr = add_property(ctx, p, JS_ATOM_stack,
++                          JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE | JS_PROP_AUTOINIT);
++        if (!pr) {
++            js_free(ctx, frames);
++            return -1;
++        }
++    }
++    pr->u.init.realm_and_id = (uintptr_t)JS_DupContext(ctx) | JS_AUTOINIT_ID_ERROR_STACK;
++    pr->u.init.opaque = frames;
++    return 0;
++}
++
++/* os64: under the v8 dialect an Error is born with `stack`, before
++   `message` is made, as V8 makes them: the first own property of a shape
++   every Error made the same way shares, given its frames by
++   build_backtrace_until where it stands. Until then it holds none (a NULL
++   `opaque`), which is_backtrace_needed reads as no stack yet. A failure
++   leaves the Error without it, and `stack` is then put first afterwards
++   (js_object_order_props). */
++static void js_error_stack_first(JSContext *ctx, JSValueConst obj)
++{
++    JSProperty *pr;
++
++    if (ctx->error_dialect != JS_ERROR_DIALECT_V8 || ctx->rt->in_out_of_memory)
++        return;
++    pr = add_property(ctx, JS_VALUE_GET_OBJ(obj), JS_ATOM_stack,
++                      JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE | JS_PROP_AUTOINIT);
++    if (!pr) {
++        JS_FreeValue(ctx, JS_GetException(ctx));
++        return;
++    }
++    pr->u.init.realm_and_id = (uintptr_t)JS_DupContext(ctx) | JS_AUTOINIT_ID_ERROR_STACK;
++    pr->u.init.opaque = NULL;
+ }
+ 
+ /* if filename != NULL, an additional level is added with the filename
+@@ -8788,10 +9144,20 @@
+    `stack` is laid out as they are taken, each script named by its address
+    (js_backtrace_put_file); a frame of the host's own implementation
+    (JS_PrepareHostImplementation) is laid out as a native one, keeping its
+-   compiled name in the block. */
+-static void build_backtrace(JSContext *ctx, JSValueConst error_obj,
+-                            const char *filename, int line_num, int col_num,
+-                            int backtrace_flags)
++   compiled name in the block. Under the v8 dialect `stack` is V8's: a
++   first line naming the error, at most Error.stackTraceLimit frames in
++   V8's forms, no compile frame (V8 shows none), and it is the error's
++   first own property; when the limit is no number it is undefined. The
++   frames kept are those JS_GetErrorFrames describes, and the text waiting
++   for the first read holds what was written and no more. With
++   `until` a function, the frames are those below its nearest call
++   (Error.captureStackTrace's constructorOpt), none if it is not on the
++   stack. -1 only when `stack` could not be defined (an exception is
++   pending), which with JS_BACKTRACE_FLAG_CAPTURE includes a define the
++   object refuses; every other failure leaves the error as it was. */
++static int build_backtrace_until(JSContext *ctx, JSValueConst error_obj,
++                                 const char *filename, int line_num, int col_num,
++                                 int backtrace_flags, JSValueConst until)
+ {
+     JSStackFrame *sf;
+     JSValue str;
+@@ -8800,25 +9166,51 @@
+     JSObject *p;
+     JSValue held_error;
+     JSErrorCapture *capture;
+-    int count, flags, n;
++    int count, flags, n, limit, shown, ret, lines;
++    BOOL v8, seen, had_stack, placed;
++    char *frames;
++    static const JSAtom first[] = { JS_ATOM_stack };
+ 
+     if (!JS_IsObject(error_obj))
+-        return; /* protection in the out of memory case */
+-    
++        return 0; /* protection in the out of memory case */
++    v8 = ctx->error_dialect == JS_ERROR_DIALECT_V8;
++    limit = v8 ? js_stack_trace_limit(ctx) : 0;
++    shown = 0;
++    ret = 0;
++
+     /* Allocation or property failures can replace current_exception and free
+        the borrowed error while its backtrace is still being assembled. */
+     held_error = JS_DupValue(ctx, error_obj);
++    p = JS_VALUE_GET_OBJ(error_obj);
++    had_stack = find_own_property1(p, JS_ATOM_stack) != NULL;
+     js_dbuf_init(ctx, &dbuf);
+     count = filename != NULL;
++    lines = 0;
++    placed = FALSE;
+     flags = backtrace_flags;
++    seen = JS_IsUndefined(until);
+     for(sf = ctx->rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
++        JSObject *f;
+         if (sf->js_mode & JS_MODE_BACKTRACE_BARRIER)
+             break;
+         if (flags & JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL) {
+             flags &= ~JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL;
+             continue;
+         }
++        if (!seen) {
++            seen = js_same_value(ctx, sf->cur_func, until);
++            continue;
++        }
++        /* Under v8 the frames taken are the limit's, as V8 takes them, and
++           on past it to the first frame of a script with a place, which
++           the host reads where an error was made from (JS_GetErrorFrames) */
++        if (v8 && lines >= max_int(limit, 0) && placed)
++            break;
+         count++;
++        lines++;
++        f = JS_VALUE_GET_OBJ(sf->cur_func);
++        if (js_class_has_bytecode(f->class_id) && f->u.func.function_bytecode->has_debug)
++            placed = TRUE;
+     }
+     capture = js_malloc(ctx, sizeof(*capture) + count * sizeof(capture->frames[0]));
+     if (!capture)
+@@ -8826,7 +9218,9 @@
+     capture->count = 0;
+     /* A frame's line is written in pieces; room for a few dozen typical
+        lines up front keeps the buffer from being regrown for each. */
+-    dbuf_claim(&dbuf, min_int(count, 64) * 64 + 64);
++    if (v8)
++        lines = min_int(lines, max_int(limit, 0));
++    dbuf_claim(&dbuf, min_int(lines, 64) * 64 + 64);
+     if (filename) {
+         const char *address;
+         n = capture->count;
+@@ -8838,108 +9232,242 @@
+         capture->frames[n].line = line_num != -1 ? line_num : 0;
+         capture->frames[n].column = line_num != -1 ? col_num : 0;
+         capture->count++;
+-        address = js_script_address(ctx, filename);
+-        if (!address)
+-            address = filename;
+-        dbuf_printf(&dbuf, "    at %s", address);
+-        if (line_num != -1)
+-            dbuf_printf(&dbuf, ":%d:%d", line_num, col_num);
+-        dbuf_putc(&dbuf, '\n');
+-        str = JS_NewString(ctx, address);
+-        if (JS_IsException(str))
+-            goto fail;
+-        /* Note: SpiderMonkey does that, could update once there is a standard */
+-        if (JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_fileName, str,
+-                                   JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ||
+-            JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_lineNumber, JS_NewInt32(ctx, line_num),
+-                                   JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ||
+-            JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_columnNumber, JS_NewInt32(ctx, col_num),
+-                                   JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
+-            goto fail;
++        if (!v8) {
++            address = js_script_address(ctx, filename);
++            if (!address)
++                address = filename;
++            dbuf_printf(&dbuf, "    at %s", address);
++            if (line_num != -1)
++                dbuf_printf(&dbuf, ":%d:%d", line_num, col_num);
++            dbuf_putc(&dbuf, '\n');
++            str = JS_NewString(ctx, address);
++            if (JS_IsException(str))
++                goto fail;
++            /* Note: SpiderMonkey does that, could update once there is a standard */
++            if (JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_fileName, str,
++                                       JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ||
++                JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_lineNumber, JS_NewInt32(ctx, line_num),
++                                       JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0 ||
++                JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_columnNumber, JS_NewInt32(ctx, col_num),
++                                       JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0) {
++                goto fail;
++            }
+         }
+     }
++    seen = JS_IsUndefined(until);
+     for(sf = ctx->rt->current_stack_frame; sf != NULL; sf = sf->prev_frame) {
++        JSFunctionBytecode *b = NULL;
++        int line_num1 = 0, col_num1 = 0;
+         if (sf->js_mode & JS_MODE_BACKTRACE_BARRIER)
+             break;
+         if (backtrace_flags & JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL) {
+             backtrace_flags &= ~JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL;
+             continue;
+         }
++        if (!seen) {
++            seen = js_same_value(ctx, sf->cur_func, until);
++            continue;
++        }
++        if (capture->count == count)
++            break;
+         n = capture->count++;
+         name = get_prop_string_value(sf->cur_func, JS_ATOM_name);
+         capture->frames[n].name = JS_DupValue(ctx, name);
+         capture->frames[n].file = JS_ATOM_NULL;
+         capture->frames[n].line = 0;
+         capture->frames[n].column = 0;
+-        dbuf_putstr(&dbuf, "    at ");
+-        if (JS_IsUndefined(name) || string_rope_get_len(name) == 0 ||
+-            string_rope_get(name, 0) == 0)
+-            dbuf_putstr(&dbuf, "<anonymous>");
+-        else
+-            dbuf_put_jsstring(&dbuf, name);
+-
+         p = JS_VALUE_GET_OBJ(sf->cur_func);
+         if (js_class_has_bytecode(p->class_id)) {
+-            JSFunctionBytecode *b;
+-            int line_num1, col_num1;
+-
+             b = p->u.func.function_bytecode;
+             capture->frames[n].kind = JS_ERROR_FRAME_SCRIPT;
+             if (b->has_debug) {
+                 line_num1 = find_line_num(ctx, b,
+                                           sf->cur_pc - b->byte_code_buf - 1, &col_num1);
++                if (line_num1 == 0)
++                    col_num1 = 0;
+                 capture->frames[n].file = JS_DupAtom(ctx, b->debug.filename);
+                 capture->frames[n].line = line_num1;
+-                capture->frames[n].column = line_num1 != 0 ? col_num1 : 0;
+-                if (b->is_host_implementation) {
+-                    dbuf_printf(&dbuf, " (native)");
+-                } else {
+-                    dbuf_putstr(&dbuf, " (");
+-                    js_backtrace_put_file(b->realm, &dbuf, b->debug.filename);
+-                    if (line_num1 != 0)
+-                        dbuf_printf(&dbuf, ":%d:%d", line_num1, col_num1);
+-                    dbuf_putc(&dbuf, ')');
+-                }
++                capture->frames[n].column = col_num1;
+             }
+         } else {
+             capture->frames[n].kind = JS_ERROR_FRAME_NATIVE;
++        }
++        if (v8) {
++            if (shown < limit) {
++                js_backtrace_put_v8(ctx, &dbuf, name, p, b, line_num1, col_num1);
++                shown++;
++            }
++            continue;
++        }
++        dbuf_putstr(&dbuf, "    at ");
++        if (JS_IsUndefined(name) || string_rope_get_len(name) == 0 ||
++            string_rope_get(name, 0) == 0)
++            dbuf_putstr(&dbuf, "<anonymous>");
++        else
++            dbuf_put_jsstring(&dbuf, name, JS_TEXT_CSTRING);
++        if (!b) {
+             dbuf_printf(&dbuf, " (native)");
++        } else if (b->has_debug) {
++            if (b->is_host_implementation) {
++                dbuf_printf(&dbuf, " (native)");
++            } else {
++                dbuf_putstr(&dbuf, " (");
++                js_backtrace_put_file(b->realm, &dbuf, b->debug.filename, JS_TEXT_CSTRING);
++                if (line_num1 != 0)
++                    dbuf_printf(&dbuf, ":%d:%d", line_num1, col_num1);
++                dbuf_putc(&dbuf, ')');
++            }
+         }
+         dbuf_putc(&dbuf, '\n');
+     }
+     dbuf_putc(&dbuf, '\0');
+-    if (dbuf_error(&dbuf))
+-        str = JS_NULL;
+-    else
+-        str = JS_NewString(ctx, (char *)dbuf.buf);
++    if (v8 && limit >= 0 && !dbuf_error(&dbuf)) {
++        /* the buffer becomes the property's, which lays it out at its
++           first read; it keeps no more than was written */
++        frames = js_realloc_rt(ctx->rt, dbuf.buf, dbuf.size);
++        ret = js_error_stack_define(ctx, error_obj, frames ? frames : (char *)dbuf.buf);
++        dbuf.buf = NULL;
++    } else {
++        if (v8 && limit < 0)
++            str = JS_UNDEFINED;
++        else if (dbuf_error(&dbuf))
++            str = JS_NULL;
++        else
++            str = JS_NewString(ctx, (char *)dbuf.buf);
++        if (JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_stack, str,
++                                   JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE |
++                                   (backtrace_flags & JS_BACKTRACE_FLAG_CAPTURE ? JS_PROP_THROW : 0)) < 0)
++            ret = -1;
++    }
+     dbuf_free(&dbuf);
+-    JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_stack, str,
+-                           JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+     p = JS_VALUE_GET_OBJ(error_obj);
+-    if (p->class_id == JS_CLASS_ERROR) {
++    if (v8 && ret == 0 && !had_stack && p->class_id == JS_CLASS_ERROR)
++        js_object_order_props(ctx, p, first, countof(first));
++    if (p->class_id == JS_CLASS_ERROR && ret == 0) {
+         js_error_capture_free(ctx->rt, p->u.opaque);
+         p->u.opaque = capture;
+     } else {
+         js_error_capture_free(ctx->rt, capture);
+     }
+     JS_FreeValue(ctx, held_error);
+-    return;
++    return ret;
+  fail:
+     js_error_capture_free(ctx->rt, capture);
+     dbuf_free(&dbuf);
+     JS_FreeValue(ctx, held_error);
++    return 0;
++}
++
++static void build_backtrace(JSContext *ctx, JSValueConst error_obj,
++                            const char *filename, int line_num, int col_num,
++                            int backtrace_flags)
++{
++    build_backtrace_until(ctx, error_obj, filename, line_num, col_num,
++                          backtrace_flags, JS_UNDEFINED);
++}
++
++/* os64: Error.captureStackTrace(target[, constructorOpt]), the v8
++   dialect's (builtins-error.cc, ErrorUtils::CaptureStackTrace): `stack`
++   on the target, laid out from the caller's frame, or from below
++   constructorOpt's nearest call when it is a function. Its refusals come
++   in V8's order, before anything is captured, and do not depend on
++   Error.stackTraceLimit or on constructorOpt: not an object or a proxy,
++   not extensible, then an own `stack` that is not configurable, which V8's
++   define with kThrowOnError refuses. */
++static JSValue js_error_capture_stack_trace(JSContext *ctx, JSValueConst this_val,
++                                            int argc, JSValueConst *argv)
++{
++    JSValueConst target = argv[0];
++    JSValueConst until = argc > 1 && JS_IsFunction(ctx, argv[1]) ? argv[1] : JS_UNDEFINED;
++    int flags = JS_BACKTRACE_FLAG_CAPTURE |
++        (JS_IsUndefined(until) ? JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL : 0);
++    JSShapeProperty *prs;
++    JSProperty *pr;
++
++    /* Kept past the dialect's end, it is refused rather than lay out a
++       stack in the other dialect's form. */
++    if (ctx->error_dialect != JS_ERROR_DIALECT_V8)
++        return JS_ThrowTypeError(ctx, "Illegal invocation");
++    /* V8 takes a JSObject alone, which a proxy is not */
++    if (!JS_IsObject(target) || JS_VALUE_GET_OBJ(target)->class_id == JS_CLASS_PROXY)
++        return JS_ThrowTypeError(ctx, "invalid_argument");
++    if (!JS_VALUE_GET_OBJ(target)->extensible)
++        return JS_ThrowTypeError(ctx, "Cannot define property stack, object is not extensible");
++    prs = find_own_property(&pr, JS_VALUE_GET_OBJ(target), JS_ATOM_stack);
++    if (prs && !(prs->flags & JS_PROP_CONFIGURABLE))
++        return JS_ThrowTypeError(ctx, "Cannot redefine property: stack");
++    if (build_backtrace_until(ctx, target, NULL, 0, 0, flags, until) < 0)
++        return JS_EXCEPTION;
++    return JS_UNDEFINED;
++}
++
++/* os64: the v8 dialect's members of the realm's own Error, put in place
++   or taken away, and Error's and Error.prototype's own keys in the order
++   of the dialect (V8's: bootstrapper.cc, InstallError). Putting them in
++   place either completes or leaves none of them. */
++static int js_error_dialect_members(JSContext *ctx, BOOL v8)
++{
++    static const JSAtom ctor_v8[] = { JS_ATOM_length, JS_ATOM_name, JS_ATOM_prototype,
++        JS_ATOM_captureStackTrace, JS_ATOM_isError, JS_ATOM_stackTraceLimit };
++    static const JSAtom ctor_default[] = { JS_ATOM_length, JS_ATOM_name, JS_ATOM_isError,
++        JS_ATOM_prototype };
++    static const JSAtom proto_v8[] = { JS_ATOM_constructor, JS_ATOM_name, JS_ATOM_message,
++        JS_ATOM_toString };
++    static const JSAtom proto_default[] = { JS_ATOM_toString, JS_ATOM_name, JS_ATOM_message,
++        JS_ATOM_constructor };
++    JSObject *ctor, *proto;
++    JSValue fn;
++
++    if (JS_VALUE_GET_TAG(ctx->error_ctor) != JS_TAG_OBJECT ||
++        JS_VALUE_GET_TAG(ctx->class_proto[JS_CLASS_ERROR]) != JS_TAG_OBJECT)
++        return 0;
++    ctor = JS_VALUE_GET_OBJ(ctx->error_ctor);
++    proto = JS_VALUE_GET_OBJ(ctx->class_proto[JS_CLASS_ERROR]);
++    if (!v8) {
++        JS_DeleteProperty(ctx, ctx->error_ctor, JS_ATOM_captureStackTrace, 0);
++        JS_DeleteProperty(ctx, ctx->error_ctor, JS_ATOM_stackTraceLimit, 0);
++        js_object_order_props(ctx, ctor, ctor_default, countof(ctor_default));
++        js_object_order_props(ctx, proto, proto_default, countof(proto_default));
++        return 0;
++    }
++    fn = JS_NewCFunction(ctx, js_error_capture_stack_trace, "captureStackTrace", 2);
++    if (JS_IsException(fn))
++        return -1;
++    if (JS_DefinePropertyValue(ctx, ctx->error_ctor, JS_ATOM_captureStackTrace, fn,
++                               JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE | JS_PROP_THROW) < 0)
++        return -1;
++    if (JS_DefinePropertyValue(ctx, ctx->error_ctor, JS_ATOM_stackTraceLimit, JS_NewInt32(ctx, 10),
++                               JS_PROP_C_W_E | JS_PROP_THROW) < 0 ||
++        js_object_order_props(ctx, ctor, ctor_v8, countof(ctor_v8)) < 0 ||
++        js_object_order_props(ctx, proto, proto_v8, countof(proto_v8)) < 0) {
++        JS_DeleteProperty(ctx, ctx->error_ctor, JS_ATOM_captureStackTrace, 0);
++        JS_DeleteProperty(ctx, ctx->error_ctor, JS_ATOM_stackTraceLimit, 0);
++        js_object_order_props(ctx, ctor, ctor_default, countof(ctor_default));
++        return -1;
++    }
++    return 0;
+ }
+ 
+-/* Note: it is important that no exception is returned by this function */
++/* Note: it is important that no exception is returned by this function
++   os64: under the v8 dialect an error whose frames were taken once is
++   never laid out again where it is thrown, as V8 never does. */
+ static BOOL is_backtrace_needed(JSContext *ctx, JSValueConst obj)
+ {
+     JSObject *p;
++    JSShapeProperty *prs;
++    JSProperty *pr;
+     if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
+         return FALSE;
+     p = JS_VALUE_GET_OBJ(obj);
+     if (p->class_id != JS_CLASS_ERROR)
+         return FALSE;
+-    if (find_own_property1(p, JS_ATOM_stack))
++    /* the `stack` an Error is born with (js_error_stack_first) is none yet */
++    prs = find_own_property(&pr, p, JS_ATOM_stack);
++    if (prs && !((prs->flags & JS_PROP_TMASK) == JS_PROP_AUTOINIT &&
++                 js_autoinit_get_id(pr) == JS_AUTOINIT_ID_ERROR_STACK &&
++                 !pr->u.init.opaque))
++        return FALSE;
++    if (ctx->error_dialect == JS_ERROR_DIALECT_V8 && p->u.opaque)
+         return FALSE;
+     return TRUE;
+ }
+@@ -8962,6 +9490,7 @@
+         /* out of memory: throw JS_NULL to avoid recursing */
+         obj = JS_NULL;
+     } else {
++        js_error_stack_first(ctx, obj);
+         JS_DefinePropertyValue(ctx, obj, JS_ATOM_message,
+                                JS_NewString(ctx, buf),
+                                JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+@@ -9479,6 +10008,7 @@
+     js_instantiate_prototype, /* JS_AUTOINIT_ID_PROTOTYPE */
+     js_module_ns_autoinit, /* JS_AUTOINIT_ID_MODULE_NS */
+     JS_InstantiateFunctionListItem2, /* JS_AUTOINIT_ID_PROP */
++    js_error_stack_autoinit, /* JS_AUTOINIT_ID_ERROR_STACK */
+ };
+ 
+ /* warning: 'prs' is reallocated after it */
+@@ -43604,6 +44134,7 @@
+     JS_FreeValue(ctx, proto);
+     if (JS_IsException(obj))
+         return obj;
++    js_error_stack_first(ctx, obj);
+     arg_index = (magic == JS_AGGREGATE_ERROR);
+ 
+     message = argv[arg_index++];
+@@ -58650,7 +59181,7 @@
+             return -1;
+         }
+     }
+-    JS_FreeValue(ctx, obj);
++    ctx->error_ctor = obj;
+ 
+     /* Array */
+     obj = JS_NewCConstructor(ctx, JS_CLASS_ARRAY, "Array",
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1087,7 +1087,10 @@
+                                 const char *(*handler)(void *opaque, const char *name),
+                                 void *opaque);
+ /* os64: the frames an error's stack was laid out from, kept on the error
+-   where no script can reach them, innermost first. */
++   where no script can reach them, innermost first. Under the v8 dialect
++   they are Error.stackTraceLimit's, as V8 takes them, and on past the
++   limit to the first frame of a script with debug data, so a host still
++   has where the error was made. */
+ typedef enum JSErrorFrameKind {
+     JS_ERROR_FRAME_SCRIPT,  /* a script's function; file JS_ATOM_NULL without debug data */
+     JS_ERROR_FRAME_NATIVE,  /* a native function: no file */

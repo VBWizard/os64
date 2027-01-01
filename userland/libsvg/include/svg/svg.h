@@ -11,6 +11,7 @@ typedef struct svg_geometry svg_geometry_t;
 typedef struct svg_scene svg_scene_t;
 typedef struct svg_raster_key svg_raster_key_t;
 typedef struct svg_raster_cache svg_raster_cache_t;
+typedef struct svg_measure svg_measure_t;
 typedef enum {
     SVG_OK,
     SVG_MALFORMED,
@@ -43,14 +44,16 @@ typedef struct {
 typedef struct {
     size_t live_bytes, peak_bytes, paths, geometries, scenes;
     uint64_t last_work;
-    size_t raster_keys, raster_caches;
+    size_t raster_keys, raster_caches, measures;
 } svg_stats_t;
 typedef enum { SVG_MOVE, SVG_LINE, SVG_QUADRATIC, SVG_CUBIC, SVG_CLOSE, SVG_ARC } svg_verb_t;
 typedef struct {
     svg_verb_t verb;
     os64_geometry_point_t p[3]; /* Same point order as the geometry backend. */
     /* ARC uses p[0] as endpoint; radii are nonnegative, rotation in degrees.
-     * Endpoint arcs remain exact parameters until transform-specific lowering. */
+     * Endpoint arcs remain exact parameters until transform-specific lowering.
+     * In a path made from a basic shape p[1] is the corner of the quarter's
+     * box; elsewhere it is unused. */
     double rx, ry, rotation;
     bool large, sweep;
 } svg_command_t;
@@ -65,7 +68,8 @@ typedef enum {
     SVG_NODE_PATH,
     SVG_NODE_UNSUPPORTED,
     SVG_NODE_SHAPE,
-    SVG_NODE_USE
+    SVG_NODE_USE,
+    SVG_NODE_GLYPHS
 } svg_node_kind_t;
 typedef enum {
     SVG_SHAPE_RECT,
@@ -82,6 +86,10 @@ typedef struct {
      * Initialize unused fields to zero. */
     double x, y, width, height, rx, ry, x2, y2;
     svg_string_t points; /* Borrowed coordinate pairs for polyline/polygon. */
+    /* A rect or ellipse with exactly one zero extent paints nothing, so its
+     * path is empty; its outline can still be measured and stroked. Set, this
+     * keeps that outline. */
+    bool flat;
 } svg_shape_t;
 #define SVG_GRADIENT_STOPS_MAX DRAW2D_GRADIENT_STOPS_MAX
 #define SVG_SPREAD_PAD DRAW2D_SPREAD_PAD
@@ -111,6 +119,16 @@ typedef struct {
     const double *values; /* Nonnegative user-unit lengths; borrowed by a provider. */
     size_t count;         /* Zero is solid; odd lists repeat to even length. */
     double offset;        /* Signed user units, reduced modulo the pattern. */
+    /* Above zero, how long the page says the path is (pathLength): values and
+     * offset are multiplied by the path's own length in user units over it.
+     * That length is the one the dashes are cut along, not
+     * svg_measure_length's, which is short on a circle: a whole number of
+     * periods ends where the path does. In a scene, more of these dashes than
+     * a geometry holds, or than the engine strokes in one paint's share of its
+     * work, paint no stroke, where a pattern without it is LIMIT.
+     * Zero leaves the values as they are; one below zero or not finite is
+     * refused. */
+    double path_length;
 } svg_dash_t;
 typedef struct {
     bool active, clip;
@@ -137,6 +155,39 @@ typedef struct {
     bool empty; /* No geometry; distinct from a point or a zero-width/height path. */
     double min_x, min_y, max_x, max_y;
 } svg_bounds_t;
+/* One glyph's contours in the provider's outline units, painted by the
+ * leaf's style as a path's are, but filled nonzero whatever the style's
+ * fill rule, as glyphs are filled. Equal identities promise equal commands
+ * for the life of the process: a raster key carries the identity, never the
+ * commands. Each outline begins a subpath of its own, at its origin when its
+ * first command draws; a command after CLOSE continues from the closed
+ * subpath's start. */
+typedef struct {
+    uint64_t identity;
+    const os64_geometry_command_t *commands;
+    size_t count;
+} svg_glyph_outline_t;
+typedef struct {
+    const svg_glyph_outline_t *outline;
+    double x, y; /* Where the outline's origin goes, in user units. */
+} svg_glyph_t;
+/* A leaf's glyphs paint as one path holding their outlines would, except
+ * that a list whose outlines need more than about an eighth of the
+ * geometry command limit (each glyph is charged twice its commands and one
+ * more against a quarter of it) is painted in batches, whose coverage adds
+ * where glyphs of two batches overlap. A glyph with no commands (a space)
+ * paints nothing. */
+typedef struct {
+    const svg_glyph_t *glyphs;
+    size_t count;
+    double scale; /* Outline units to user units: finite, nonnegative. */
+    /* The extent bounds take for the leaf, standing for its glyphs wherever
+     * bounds are taken (object bounds, objectBoundingBox units, a group's
+     * union): a text's box is its font's cells, not its ink, and a leaf of
+     * a text may stand for the whole text, whose box objectBoundingBox
+     * units name. What the leaf covers comes from its glyphs alone. */
+    svg_bounds_t box;
+} svg_glyphs_t;
 
 /* One silhouette in user space or normalized object-box coordinates. The provider
  * retains borrowed strings until the next callback. An active empty path defines
@@ -205,6 +256,11 @@ typedef struct {
      * Resource styling uses resource ancestry, not the referencing element's
      * inherited paint. Unsupported unions/units must be reported explicitly. */
     svg_status_t (*clip)(void *, void *snapshot, const svg_style_request_t *, svg_clip_source_t *);
+    /* Required for displayed GLYPHS nodes, which have no children. Called
+     * after the leaf's style; the list survives until the next provider
+     * callback and preparation copies it. The OUTLINES it names are not
+     * copied: the provider keeps each alive until the scene is released. */
+    svg_status_t (*glyphs)(void *, void *snapshot, const svg_style_request_t *, svg_glyphs_t *);
 } svg_provider_t;
 typedef struct {
     uint64_t source, instance;
@@ -215,6 +271,7 @@ typedef struct {
     const svg_path_t *path; /* Borrowed from scene, never release separately. */
     svg_parse_result_t path_result;
     svg_clip_t clip;
+    svg_glyphs_t glyphs; /* GLYPHS only: the list is the scene's, the outlines the provider's. */
 } svg_scene_item_t;
 
 typedef struct {
@@ -243,7 +300,8 @@ typedef struct {
 #pragma GCC visibility push(default)
 /* Owned, process-local value keys. Preparation must resolve fresh styles and
  * resources before key creation. Source identities, pointers and struct padding
- * are not serialized; signed zero is normalized. The immutable geometry backend
+ * are not serialized (a glyph outline is serialized as its identity, which
+ * stands for its commands); signed zero is normalized. The immutable geometry backend
  * is a separate cache domain and must outlive keys and entries made with it.
  * max_bytes bounds key storage, excluding the key descriptor/allocation headers.
  * Target storage is validated but not read. Keys can outlive their scene. */
@@ -307,6 +365,11 @@ svg_status_t svg_path_parse(svg_context_t *, svg_string_t, svg_path_t **, svg_pa
  * lists retain complete coordinate pairs with the same prefix ownership as d. */
 svg_status_t svg_path_from_shape(svg_context_t *, const svg_shape_t *, svg_path_t **,
                                  svg_parse_result_t *);
+/* An attribute that is one number (pathLength): the path scanner's number with
+ * white space around it and one comma after it at most, as the float it is
+ * stored as (Chrome 159's reading; Firefox takes no comma). Zero and false for
+ * any other text, a unit or a value past a float among them. */
+bool svg_number_attribute(svg_string_t, double *out);
 const svg_command_t *svg_path_commands(const svg_path_t *, size_t *count);
 svg_status_t svg_path_release(svg_context_t *, svg_path_t *);
 /* Analytic geometric extrema in the supplied coordinate space, evaluated in
@@ -322,6 +385,41 @@ svg_status_t svg_path_bounds(svg_context_t *, const svg_path_t *, const os64_geo
  * queries are outside. Paint, transforms and clipping belong to the caller. */
 svg_status_t svg_path_contains(svg_context_t *, const svg_path_t *,
     os64_geometry_point_t, bool even_odd, bool *out);
+/* The path's length in user units, and what finds a point along it (measure.c
+ * has the rule for each kind of curve, and why a circle measures short of its
+ * circumference). It copies what it needs: the path may be released. Moves
+ * add nothing and a CLOSE adds its segment. A path too long for a double
+ * measures infinity. */
+svg_status_t svg_measure_create(svg_context_t *, const svg_path_t *, svg_measure_t **);
+double svg_measure_length(const svg_measure_t *);
+/* The point a distance along: the first MOVE at zero or less, the last drawn
+ * point past the end (the first MOVE when nothing is drawn). Where one subpath
+ * ends and another begins the answer is the end. A path without a command has
+ * no point: empty is set. */
+svg_status_t svg_measure_point(svg_context_t *, const svg_measure_t *, double along, bool *empty,
+                               os64_geometry_point_t *out);
+svg_status_t svg_measure_release(svg_context_t *, svg_measure_t *);
+/* The outline the painter would fill for a path's stroke, contours in the
+ * space map leads to. Width, dashes and offset are in that space too: a
+ * non-scaling stroke is the path's map to the space it does not scale from.
+ * The path is first brought to a size of the engine's own grid, so the
+ * answer does not depend on how large it is drawn. Nothing drawn (no command,
+ * width zero, moves alone) is an outline without commands. LIMIT and
+ * UNSUPPORTED are the painter's own refusals, and a geometry table without
+ * outline_commands is UNSUPPORTED. The dash's path_length is of the path
+ * before map. */
+typedef struct {
+    const os64_geometry_backend_t *geometry;
+    os64_geometry_map_t map;
+    os64_geometry_stroke_t stroke;
+    svg_dash_t dash;
+    uint64_t max_geometry_work;
+} svg_stroke_options_t;
+svg_status_t svg_stroke_outline(svg_context_t *, const svg_path_t *, const svg_stroke_options_t *,
+                                svg_geometry_t **);
+/* svg_path_contains's test over geometry commands, by the nonzero rule. */
+svg_status_t svg_geometry_contains(svg_context_t *, const svg_geometry_t *, os64_geometry_point_t,
+                                   bool *out);
 /* Lower arcs to cubic Hermite pieces using a per-axis device-space positional
  * error budget. This is separate from backend quantization, stroke-boundary
  * error and raster coverage. Lowering retains user-space coordinates and adds
@@ -330,7 +428,8 @@ svg_status_t svg_path_lower(svg_context_t *, const svg_path_t *, const os64_geom
                             double arc_error, svg_geometry_t **);
 const os64_geometry_command_t *svg_geometry_commands(const svg_geometry_t *, size_t *count);
 svg_status_t svg_geometry_release(svg_context_t *, svg_geometry_t *);
-/* Prepares groups, paths, basic shapes and bounded same-document use instances.
+/* Prepares groups, paths, basic shapes, glyph leaves and bounded same-document
+ * use instances.
  * The provider supplies resolved viewport frames/content maps and reference targets;
  * CSS layout negotiation and resource loading stay outside this API. Painting
  * uses svg_scene_render. Unsupported visible nodes fail explicitly. display:none
@@ -341,11 +440,12 @@ svg_status_t svg_scene_prepare(svg_context_t *, const svg_provider_t *, svg_mode
                                const os64_geometry_map_t *viewport, svg_scene_t **);
 const svg_scene_item_t *svg_scene_items(const svg_scene_t *, size_t *count);
 svg_status_t svg_scene_release(svg_context_t *, svg_scene_t *);
-/* Bounds of retained paths in a subtree, in that item's content user space.
- * Includes descendant transforms/viewports; excludes the item's placement and
- * own viewBox map. Paint, visibility, opacity and clips do not change bounds.
- * display:none and zero-sized viewports were omitted at preparation. Empty
- * paths/containers add nothing. This is not the DOM getBBox interface. */
+/* Bounds of retained paths and glyph leaves' boxes in a subtree, in that item's
+ * content user space. Includes descendant transforms/viewports; excludes the
+ * item's placement and own viewBox map. Paint, visibility, opacity and clips do
+ * not change bounds. display:none and zero-sized viewports were omitted at
+ * preparation. Empty paths/boxes/containers add nothing. A glyph box under a
+ * rotation adds its four corners. This is not the DOM getBBox interface. */
 svg_status_t svg_scene_object_bounds(svg_context_t *, const svg_scene_t *, size_t item,
                                      svg_bounds_t *out);
 svg_render_options_t svg_render_options_default(const os64_geometry_backend_t *);

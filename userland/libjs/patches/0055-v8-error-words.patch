@@ -1,0 +1,1365 @@
+# Under a realm's v8 error dialect, word the errors a page meets most as V8
+# does (message-template.h): reads and writes on null and undefined, calls
+# and constructions of what cannot be called or constructed, names not
+# defined or not yet initialized, derived constructors, constants and
+# read-only properties, iteration, `in`, BigInt and Symbol conversions, a
+# revoked proxy, ranges, a stack that ran out (a RangeError), JSON and
+# regular expressions; and take the global InternalError away while the
+# dialect lasts (CHROME_LIKE.md § 5, CL.11). Under the default dialect
+# nothing changes.
+# The words are V8's, a value is written into them as V8's
+# NoSideEffectsToString writes it (src/objects/objects.cc), and a JSON
+# error's place is counted and its token named as V8's json-parser.cc does
+# (license/v8-LICENSE).
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -582,6 +582,7 @@
+     JSValue regexp_ctor;
+     JSValue promise_ctor;
+     JSValue error_ctor; /* os64: the realm's own Error, whose stackTraceLimit the v8 dialect reads */
++    JSValue internal_error_ctor; /* os64: the global InternalError the v8 dialect takes away */
+     JSValue native_error_proto[JS_NATIVE_ERROR_COUNT];
+     JSValue iterator_ctor;
+     JSValue async_iterator_proto;
+@@ -3242,6 +3243,7 @@
+     ctx->regexp_ctor = JS_NULL;
+     ctx->promise_ctor = JS_NULL;
+     ctx->error_ctor = JS_NULL;
++    ctx->internal_error_ctor = JS_NULL;
+     init_list_head(&ctx->loaded_modules);
+ 
+     if (JS_AddIntrinsicBasicObjects(ctx)) {
+@@ -3410,6 +3412,7 @@
+     JS_MarkValue(rt, ctx->array_ctor, mark_func);
+     JS_MarkValue(rt, ctx->regexp_ctor, mark_func);
+     JS_MarkValue(rt, ctx->error_ctor, mark_func);
++    JS_MarkValue(rt, ctx->internal_error_ctor, mark_func);
+     JS_MarkValue(rt, ctx->function_ctor, mark_func);
+     JS_MarkValue(rt, ctx->function_proto, mark_func);
+ 
+@@ -3490,6 +3493,7 @@
+     JS_FreeValue(ctx, ctx->array_ctor);
+     JS_FreeValue(ctx, ctx->regexp_ctor);
+     JS_FreeValue(ctx, ctx->error_ctor);
++    JS_FreeValue(ctx, ctx->internal_error_ctor);
+     JS_FreeValue(ctx, ctx->function_ctor);
+     JS_FreeValue(ctx, ctx->function_proto);
+ 
+@@ -9340,10 +9344,40 @@
+     return JS_UNDEFINED;
+ }
+ 
++/* os64: the global InternalError, which V8 has not: taken away only while
++   it is still the realm's own, and given back only where the global has
++   none (it then comes last among the global's keys). */
++static void js_internal_error_global(JSContext *ctx, BOOL present)
++{
++    JSProperty *pr;
++    JSShapeProperty *prs;
++
++    if (JS_VALUE_GET_TAG(ctx->internal_error_ctor) != JS_TAG_OBJECT ||
++        JS_VALUE_GET_TAG(ctx->global_obj) != JS_TAG_OBJECT)
++        return;
++    prs = find_own_property(&pr, JS_VALUE_GET_OBJ(ctx->global_obj), JS_ATOM_InternalError);
++    if (present) {
++        if (!prs &&
++            JS_DefinePropertyValue(ctx, ctx->global_obj, JS_ATOM_InternalError,
++                                   JS_DupValue(ctx, ctx->internal_error_ctor),
++                                   JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
++            JS_FreeValue(ctx, JS_GetException(ctx));
++    } else if (prs && (prs->flags & JS_PROP_CONFIGURABLE)) {
++        JSValueConst v = JS_UNDEFINED;
++        if ((prs->flags & JS_PROP_TMASK) == JS_PROP_NORMAL)
++            v = pr->u.value;
++        else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_VARREF)
++            v = *pr->u.var_ref->pvalue;
++        if (js_same_value(ctx, v, ctx->internal_error_ctor))
++            JS_DeleteProperty(ctx, ctx->global_obj, JS_ATOM_InternalError, 0);
++    }
++}
++
+ /* os64: the v8 dialect's members of the realm's own Error, put in place
+    or taken away, and Error's and Error.prototype's own keys in the order
+-   of the dialect (V8's: bootstrapper.cc, InstallError). Putting them in
+-   place either completes or leaves none of them. */
++   of the dialect (V8's: bootstrapper.cc, InstallError), and the global
++   InternalError away or back. Putting them in place either completes or
++   leaves none of them. */
+ static int js_error_dialect_members(JSContext *ctx, BOOL v8)
+ {
+     static const JSAtom ctor_v8[] = { JS_ATOM_length, JS_ATOM_name, JS_ATOM_prototype,
+@@ -9367,6 +9401,7 @@
+         JS_DeleteProperty(ctx, ctx->error_ctor, JS_ATOM_stackTraceLimit, 0);
+         js_object_order_props(ctx, ctor, ctor_default, countof(ctor_default));
+         js_object_order_props(ctx, proto, proto_default, countof(proto_default));
++        js_internal_error_global(ctx, TRUE);
+         return 0;
+     }
+     fn = JS_NewCFunction(ctx, js_error_capture_stack_trace, "captureStackTrace", 2);
+@@ -9384,6 +9419,7 @@
+         js_object_order_props(ctx, ctor, ctor_default, countof(ctor_default));
+         return -1;
+     }
++    js_internal_error_global(ctx, FALSE);
+     return 0;
+ }
+ 
+@@ -9513,17 +9549,297 @@
+ #define JS_ThrowTypeErrorAtom(ctx, fmt, atom) __JS_ThrowTypeErrorAtom(ctx, atom, fmt, "")
+ #define JS_ThrowSyntaxErrorAtom(ctx, fmt, atom) __JS_ThrowSyntaxErrorAtom(ctx, atom, fmt, "")
+ 
++/* os64: the v8 error dialect's words, V8's own (message-template.h),
++   for the errors the dialect rewords. The default dialect's words stay at
++   each call site, and a call site pays only a test of the dialect. */
++#define JS_V8_READ_PROPERTY "Cannot read properties of %s (reading '%s')"
++#define JS_V8_READ "Cannot read properties of %s"
++#define JS_V8_SET_PROPERTY "Cannot set properties of %s (setting '%s')"
++#define JS_V8_NOT_FUNCTION "%s is not a function"
++#define JS_V8_NOT_DEFINED "%s is not defined"
++#define JS_V8_NOT_CONSTRUCTOR "%s is not a constructor"
++#define JS_V8_CONST_ASSIGN "Assignment to constant variable."
++#define JS_V8_READ_ONLY "Cannot assign to read only property '%s' of %s '%s'"
++#define JS_V8_NOT_ITERABLE "%s is not iterable"
++#define JS_V8_IN "Cannot use 'in' operator to search for '%s' in %s"
++#define JS_V8_BIGINT_NUMBER "Cannot convert a BigInt value to a number"
++#define JS_V8_BIGINT_SHR "BigInts have no unsigned right shift, use >> instead"
++#define JS_V8_BIGINT_MIX "Cannot mix BigInt and other types, use explicit conversions"
++#define JS_V8_SYMBOL_STRING "Cannot convert a Symbol value to a string"
++#define JS_V8_SYMBOL_NUMBER "Cannot convert a Symbol value to a number"
++#define JS_V8_REVOKED "Cannot perform '%s' on a proxy that has been revoked"
++#define JS_V8_GETTER_ONLY "Cannot set property %s of %s which has only a getter"
++#define JS_V8_ARRAY_LENGTH "Invalid array length"
++#define JS_V8_FIXED "toFixed() digits argument must be between 0 and 100"
++#define JS_V8_EXPONENTIAL "toExponential() argument must be between 0 and 100"
++#define JS_V8_PRECISION "toPrecision() argument must be between 1 and 100"
++#define JS_V8_RADIX "toString() radix argument must be between 2 and 36"
++#define JS_V8_STACK_OVERFLOW "Maximum call stack size exceeded"
++#define JS_V8_UNINITIALIZED "Cannot access '%s' before initialization"
++#define JS_V8_SUPER_NOT_CALLED "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"
++#define JS_V8_DERIVED_RETURN "Derived constructors may only return object or undefined"
++#define JS_V8_REGEXP "Invalid regular expression: /%s/%s: %s"
++#define JS_V8_JSON_END "Unexpected end of JSON input"
++#define JS_V8_JSON_TOKEN "Unexpected token '%s', \"%.*s\" is not valid JSON"
++
++static inline BOOL js_v8(JSContext *ctx)
++{
++    return ctx->error_dialect == JS_ERROR_DIALECT_V8;
++}
++
++static inline BOOL js_tag_is_bigint(uint32_t tag)
++{
++    return tag == JS_TAG_BIG_INT || tag == JS_TAG_SHORT_BIG_INT;
++}
++
++/* os64: once ToNumeric has made both operands numeric, V8 refuses a
++   BigInt beside a Number in its own words. Under v8 this frees both and
++   throws; otherwise it leaves them to the conversion that follows. */
++static int js_v8_bigint_mix(JSContext *ctx, JSValue op1, JSValue op2)
++{
++    if (!js_v8(ctx) ||
++        js_tag_is_bigint(JS_VALUE_GET_NORM_TAG(op1)) ==
++        js_tag_is_bigint(JS_VALUE_GET_NORM_TAG(op2)))
++        return 0;
++    JS_FreeValue(ctx, op1);
++    JS_FreeValue(ctx, op2);
++    JS_ThrowTypeError(ctx, JS_V8_BIGINT_MIX);
++    return -1;
++}
++
++static JSValue js_object_toString(JSContext *ctx, JSValueConst this_val,
++                                  int argc, JSValueConst *argv);
++
++/* os64: a string or a rope into buf as UTF-8, cut to fit, read from the
++   rope's pieces in place. */
++static void js_v8_put_string(char *buf, int size, JSValueConst val)
++{
++    JSStringRopeIter iter;
++    const JSString *str;
++    char *q = buf;
++    uint32_t i;
++    int c;
++
++    string_rope_iter_init(&iter, val);
++    while ((str = string_rope_iter_next(&iter)) != NULL) {
++        for(i = 0; i < str->len; i++) {
++            c = string_get(str, i);
++            if ((q - buf) >= size - UTF8_CHAR_LEN_MAX)
++                goto done;
++            if (c < 128)
++                *q++ = c;
++            else
++                q += unicode_to_utf8((uint8_t *)q, c);
++        }
++    }
++ done:
++    *q = '\0';
++}
++
++static int JS_AutoInitProperty(JSContext *ctx, JSObject *p, JSAtom prop,
++                               JSProperty *pr, JSShapeProperty *prs);
++
++/* os64: a data property of an object or its prototypes, found with
++   nothing run (V8's GetDataProperty): a built-in not yet made is made,
++   which runs no script. JS_UNDEFINED at an accessor, a proxy, or none
++   within a few levels. */
++static JSValueConst js_data_lookup(JSContext *ctx, JSValueConst obj, JSAtom prop)
++{
++    JSObject *p;
++    JSProperty *pr;
++    JSShapeProperty *prs;
++    int depth;
++
++    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
++        return JS_UNDEFINED;
++    for(p = JS_VALUE_GET_OBJ(obj), depth = 0; p && depth < 8;
++        p = p->shape->proto, depth++) {
++        if (p->class_id == JS_CLASS_PROXY)
++            return JS_UNDEFINED;
++        prs = find_own_property(&pr, p, prop);
++        if (!prs)
++            continue;
++        if ((prs->flags & JS_PROP_TMASK) == JS_PROP_AUTOINIT) {
++            if (JS_AutoInitProperty(ctx, p, prop, pr, prs)) {
++                JS_FreeValue(ctx, JS_GetException(ctx));
++                return JS_UNDEFINED;
++            }
++            prs = find_own_property(&pr, p, prop);
++            if (!prs)
++                return JS_UNDEFINED;
++        }
++        if ((prs->flags & JS_PROP_TMASK) != JS_PROP_NORMAL)
++            return JS_UNDEFINED;
++        return pr->u.value;
++    }
++    return JS_UNDEFINED;
++}
++
++/* os64: a property key as V8 names it in a message: a symbol as
++   Symbol(description). */
++static const char *js_v8_atom_text(JSContext *ctx, char *buf, int size, JSAtom atom)
++{
++    char inner[ATOM_GET_STR_BUF_SIZE];
++    if (!__JS_AtomIsTaggedInt(atom) && atom != JS_ATOM_NULL &&
++        ctx->rt->atom_array[atom]->atom_type == JS_ATOM_TYPE_SYMBOL) {
++        snprintf(buf, size, "Symbol(%s)", JS_AtomGetStr(ctx, inner, sizeof(inner), atom));
++        return buf;
++    }
++    return JS_AtomGetStr(ctx, buf, size, atom);
++}
++
++/* os64: a value as V8 writes one in a message (objects.cc,
++   NoSideEffectsToString), with nothing run: a primitive as its text, a
++   symbol as Symbol(description), an Error as "Name: message", an object
++   whose toString is Object.prototype's as #<its constructor's name>, any
++   other as [object Class]; a proxy as its target. Cut to fit. */
++static const char *js_v8_value_text(JSContext *ctx, char *buf, int size, JSValueConst val)
++{
++    JSObject *p;
++    JSValueConst v;
++    char name[64];
++    int depth;
++
++    switch(JS_VALUE_GET_TAG(val)) {
++    case JS_TAG_UNDEFINED:
++        return "undefined";
++    case JS_TAG_NULL:
++        return "null";
++    case JS_TAG_BOOL:
++        return JS_VALUE_GET_BOOL(val) ? "true" : "false";
++    case JS_TAG_STRING:
++    case JS_TAG_STRING_ROPE:
++        js_v8_put_string(buf, size, val);
++        return buf;
++    case JS_TAG_SYMBOL:
++        return js_v8_atom_text(ctx, buf, size, js_get_atom_index(ctx->rt, JS_VALUE_GET_PTR(val)));
++    case JS_TAG_OBJECT:
++        break;
++    default:
++        {
++            /* numbers and BigInts: their conversion runs nothing */
++            const char *text = JS_ToCString(ctx, val);
++            if (!text) {
++                JS_FreeValue(ctx, JS_GetException(ctx));
++                return "";
++            }
++            snprintf(buf, size, "%s", text);
++            JS_FreeCString(ctx, text);
++            return buf;
++        }
++    }
++    p = JS_VALUE_GET_OBJ(val);
++    for(depth = 0; p->class_id == JS_CLASS_PROXY && depth < 8; depth++) {
++        JSProxyData *s = p->u.opaque;
++        if (!s || JS_VALUE_GET_TAG(s->target) != JS_TAG_OBJECT)
++            break;
++        p = JS_VALUE_GET_OBJ(s->target);
++    }
++    val = JS_MKPTR(JS_TAG_OBJECT, p);
++    if (p->class_id == JS_CLASS_ERROR) {
++        DynBuf dbuf;
++        js_dbuf_init(ctx, &dbuf);
++        js_error_header(&dbuf, val);
++        dbuf_putc(&dbuf, '\0');
++        snprintf(buf, size, "%s", dbuf_error(&dbuf) ? "Error" : (char *)dbuf.buf);
++        dbuf_free(&dbuf);
++        return buf;
++    }
++    v = js_data_lookup(ctx, val, JS_ATOM_toString);
++    if (JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT &&
++        JS_VALUE_GET_OBJ(v)->class_id == JS_CLASS_C_FUNCTION &&
++        JS_VALUE_GET_OBJ(v)->u.cfunc.c_function.generic == js_object_toString) {
++        v = js_data_lookup(ctx, js_data_lookup(ctx, val, JS_ATOM_constructor), JS_ATOM_name);
++        if (JS_IsString(v) && string_rope_get_len(v) != 0) {
++            js_v8_put_string(name, sizeof(name), v);
++            snprintf(buf, size, "#<%s>", name);
++            return buf;
++        }
++    }
++    v = js_data_lookup(ctx, val, JS_ATOM_Symbol_toStringTag);
++    if (JS_IsString(v)) {
++        js_v8_put_string(name, sizeof(name), v);
++    } else if (p->class_id == JS_CLASS_ARRAY) {
++        snprintf(name, sizeof(name), "Array");
++    } else if (JS_IsFunction(ctx, val)) {
++        snprintf(name, sizeof(name), "Function");
++    } else {
++        char cls[ATOM_GET_STR_BUF_SIZE];
++        snprintf(name, sizeof(name), "%s",
++                 JS_AtomGetStr(ctx, cls, sizeof(cls), ctx->rt->class_array[p->class_id].class_name));
++    }
++    snprintf(buf, size, "[object %s]", name);
++    return buf;
++}
++
++/* os64: V8's words for a read or a write of `prop` on null or
++   undefined. */
++static JSValue js_v8_throw_access(JSContext *ctx, const char *fmt, const char *of, JSAtom prop)
++{
++    char buf[ATOM_GET_STR_BUF_SIZE];
++    return JS_ThrowTypeError(ctx, fmt, of, js_v8_atom_text(ctx, buf, sizeof(buf), prop));
++}
++
++/* A write to a constant variable. */
+ static int JS_ThrowTypeErrorReadOnly(JSContext *ctx, int flags, JSAtom atom)
+ {
+     if ((flags & JS_PROP_THROW) ||
+         ((flags & JS_PROP_THROW_STRICT) && is_strict_mode(ctx))) {
+-        JS_ThrowTypeErrorAtom(ctx, "'%s' is read-only", atom);
++        if (js_v8(ctx))
++            JS_ThrowTypeError(ctx, JS_V8_CONST_ASSIGN);
++        else
++            JS_ThrowTypeErrorAtom(ctx, "'%s' is read-only", atom);
+         return -1;
+     } else {
+         return FALSE;
+     }
+ }
+ 
++/* os64: a write to a read-only property of `obj`, which the v8 dialect
++   names as V8 does: the key, the receiver's type and the receiver. */
++static int JS_ThrowTypeErrorReadOnlyOf(JSContext *ctx, int flags, JSAtom atom,
++                                       JSValueConst obj)
++{
++    char key[ATOM_GET_STR_BUF_SIZE], text[128];
++    const char *type;
++
++    if (!js_v8(ctx) ||
++        !((flags & JS_PROP_THROW) ||
++          ((flags & JS_PROP_THROW_STRICT) && is_strict_mode(ctx)))) {
++        if ((flags & JS_PROP_THROW) ||
++            ((flags & JS_PROP_THROW_STRICT) && is_strict_mode(ctx))) {
++            JS_ThrowTypeErrorAtom(ctx, "'%s' is read-only", atom);
++            return -1;
++        }
++        return FALSE;
++    }
++    switch(JS_VALUE_GET_NORM_TAG(obj)) {
++    case JS_TAG_OBJECT:
++        type = JS_IsFunction(ctx, obj) ? "function" : "object";
++        break;
++    case JS_TAG_STRING:
++    case JS_TAG_STRING_ROPE:
++        type = "string";
++        break;
++    case JS_TAG_SYMBOL:
++        type = "symbol";
++        break;
++    case JS_TAG_BOOL:
++        type = "boolean";
++        break;
++    case JS_TAG_BIG_INT:
++    case JS_TAG_SHORT_BIG_INT:
++        type = "bigint";
++        break;
++    default:
++        type = "number";
++        break;
++    }
++    JS_ThrowTypeError(ctx, JS_V8_READ_ONLY, js_v8_atom_text(ctx, key, sizeof(key), atom),
++                      type, js_v8_value_text(ctx, text, sizeof(text), obj));
++    return -1;
++}
++
+ JSValue __attribute__((format(printf, 2, 3))) JS_ThrowReferenceError(JSContext *ctx, const char *fmt, ...)
+ {
+     JSValue val;
+@@ -9570,6 +9886,8 @@
+ 
+ static JSValue JS_ThrowStackOverflow(JSContext *ctx)
+ {
++    if (js_v8(ctx))
++        return JS_ThrowRangeError(ctx, JS_V8_STACK_OVERFLOW);
+     return JS_ThrowInternalError(ctx, "stack overflow");
+ }
+ 
+@@ -9578,6 +9896,27 @@
+     return JS_ThrowTypeError(ctx, "not an object");
+ }
+ 
++/* os64: a value called that is no function, which the v8 dialect names
++   as V8 writes the value (js_v8_value_text). */
++static JSValue JS_ThrowTypeErrorNotAFunction(JSContext *ctx, JSValueConst val)
++{
++    char buf[128];
++    if (js_v8(ctx))
++        return JS_ThrowTypeError(ctx, JS_V8_NOT_FUNCTION,
++                                 js_v8_value_text(ctx, buf, sizeof(buf), val));
++    return JS_ThrowTypeError(ctx, "not a function");
++}
++
++/* os64: a value that is not iterable, which the v8 dialect names. */
++static JSValue JS_ThrowTypeErrorNotIterable(JSContext *ctx, JSValueConst val)
++{
++    char buf[128];
++    if (js_v8(ctx))
++        return JS_ThrowTypeError(ctx, JS_V8_NOT_ITERABLE,
++                                 js_v8_value_text(ctx, buf, sizeof(buf), val));
++    return JS_ThrowTypeError(ctx, "value is not iterable");
++}
++
+ static JSValue JS_ThrowTypeErrorNotAConstructor(JSContext *ctx,
+                                                 JSValueConst func_obj)
+ {
+@@ -9587,6 +9926,11 @@
+     name = get_prop_string(ctx, func_obj, JS_ATOM_name);
+     if (!name) {
+     fail:
++        if (js_v8(ctx)) {
++            char buf[128];
++            return JS_ThrowTypeError(ctx, JS_V8_NOT_CONSTRUCTOR,
++                                     js_v8_value_text(ctx, buf, sizeof(buf), func_obj));
++        }
+         return JS_ThrowTypeError(ctx, "not a constructor");
+     }
+     JS_ThrowTypeError(ctx, "%s is not a constructor", name);
+@@ -9602,13 +9946,18 @@
+ static JSValue JS_ThrowReferenceErrorNotDefined(JSContext *ctx, JSAtom name)
+ {
+     char buf[ATOM_GET_STR_BUF_SIZE];
+-    return JS_ThrowReferenceError(ctx, "'%s' is not defined",
++    return JS_ThrowReferenceError(ctx, js_v8(ctx) ? JS_V8_NOT_DEFINED : "'%s' is not defined",
+                                   JS_AtomGetStr(ctx, buf, sizeof(buf), name));
+ }
+ 
+ static JSValue JS_ThrowReferenceErrorUninitialized(JSContext *ctx, JSAtom name)
+ {
+     char buf[ATOM_GET_STR_BUF_SIZE];
++    if (js_v8(ctx) && name == JS_ATOM_this)
++        return JS_ThrowReferenceError(ctx, JS_V8_SUPER_NOT_CALLED);
++    if (js_v8(ctx) && name != JS_ATOM_NULL)
++        return JS_ThrowReferenceError(ctx, JS_V8_UNINITIALIZED,
++                                      JS_AtomGetStr(ctx, buf, sizeof(buf), name));
+     return JS_ThrowReferenceError(ctx, "%s is not initialized",
+                                   name == JS_ATOM_NULL ? "lexical variable" :
+                                   JS_AtomGetStr(ctx, buf, sizeof(buf), name));
+@@ -10037,8 +10386,12 @@
+     if (unlikely(tag != JS_TAG_OBJECT)) {
+         switch(tag) {
+         case JS_TAG_NULL:
++            if (js_v8(ctx))
++                return js_v8_throw_access(ctx, JS_V8_READ_PROPERTY, "null", prop);
+             return JS_ThrowTypeErrorAtom(ctx, "cannot read property '%s' of null", prop);
+         case JS_TAG_UNDEFINED:
++            if (js_v8(ctx))
++                return js_v8_throw_access(ctx, JS_V8_READ_PROPERTY, "undefined", prop);
+             return JS_ThrowTypeErrorAtom(ctx, "cannot read property '%s' of undefined", prop);
+         case JS_TAG_EXCEPTION:
+             return JS_EXCEPTION;
+@@ -10907,6 +11260,18 @@
+     slow_path:
+         /* ToObject() must be done before ToPropertyKey() */
+         if (JS_IsNull(this_obj) || JS_IsUndefined(this_obj)) {
++            if (js_v8(ctx)) {
++                /* V8 names a key it can write with nothing run */
++                char buf[ATOM_GET_STR_BUF_SIZE];
++                const char *of = JS_IsNull(this_obj) ? "null" : "undefined";
++                if (JS_IsObject(prop))
++                    JS_ThrowTypeError(ctx, JS_V8_READ, of);
++                else
++                    JS_ThrowTypeError(ctx, JS_V8_READ_PROPERTY, of,
++                                      js_v8_value_text(ctx, buf, sizeof(buf), prop));
++                JS_FreeValue(ctx, prop);
++                return JS_EXCEPTION;
++            }
+             JS_FreeValue(ctx, prop);
+             return JS_ThrowTypeError(ctx, "cannot read property of %s", JS_IsNull(this_obj) ? "null" : "undefined");
+         }
+@@ -11223,8 +11588,10 @@
+     return TRUE;
+ }
+ 
++/* os64: `prop` is the key set, which the v8 dialect names when there is
++   no setter. */
+ static int call_setter(JSContext *ctx, JSObject *setter,
+-                       JSValueConst this_obj, JSValue val, int flags)
++                       JSValueConst this_obj, JSValue val, int flags, JSAtom prop)
+ {
+     JSValue ret, func;
+     if (likely(setter)) {
+@@ -11241,6 +11608,13 @@
+         JS_FreeValue(ctx, val);
+         if ((flags & JS_PROP_THROW) ||
+             ((flags & JS_PROP_THROW_STRICT) && is_strict_mode(ctx))) {
++            if (js_v8(ctx)) {
++                char key[ATOM_GET_STR_BUF_SIZE], text[128];
++                JS_ThrowTypeError(ctx, JS_V8_GETTER_ONLY,
++                                  js_v8_atom_text(ctx, key, sizeof(key), prop),
++                                  js_v8_value_text(ctx, text, sizeof(text), this_obj));
++                return -1;
++            }
+             JS_ThrowTypeError(ctx, "no setter for property");
+             return -1;
+         }
+@@ -11261,7 +11635,8 @@
+         return -1;
+     /* JS_ToArrayLengthFree() must be done before the read-only test */
+     if (unlikely(!(get_shape_prop(p->shape)[0].flags & JS_PROP_WRITABLE)))
+-        return JS_ThrowTypeErrorReadOnly(ctx, flags, JS_ATOM_length);
++        return JS_ThrowTypeErrorReadOnlyOf(ctx, flags, JS_ATOM_length,
++                                           JS_MKPTR(JS_TAG_OBJECT, p));
+ 
+     if (likely(p->fast_array)) {
+         uint32_t old_len = p->u.array.count;
+@@ -11372,7 +11747,8 @@
+         if (new_len > array_len) {
+             if (unlikely(!(get_shape_prop(p->shape)->flags & JS_PROP_WRITABLE))) {
+                 JS_FreeValue(ctx, val);
+-                return JS_ThrowTypeErrorReadOnly(ctx, flags, JS_ATOM_length);
++                return JS_ThrowTypeErrorReadOnlyOf(ctx, flags, JS_ATOM_length,
++                                                   JS_MKPTR(JS_TAG_OBJECT, p));
+             }
+             p->prop[0].u.value = JS_NewInt32(ctx, new_len);
+         }
+@@ -11398,7 +11774,7 @@
+     int i;
+     
+     if (len > INT32_MAX)
+-        return JS_ThrowRangeError(ctx, "invalid array length");
++        return JS_ThrowRangeError(ctx, js_v8(ctx) ? JS_V8_ARRAY_LENGTH : "invalid array length");
+     arr = JS_NewArray(ctx);
+     if (JS_IsException(arr))
+         return arr;
+@@ -11501,10 +11877,18 @@
+             switch(tag) {
+             case JS_TAG_NULL:
+                 JS_FreeValue(ctx, val);
++                if (js_v8(ctx)) {
++                    js_v8_throw_access(ctx, JS_V8_SET_PROPERTY, "null", prop);
++                    return -1;
++                }
+                 JS_ThrowTypeErrorAtom(ctx, "cannot set property '%s' of null", prop);
+                 return -1;
+             case JS_TAG_UNDEFINED:
+                 JS_FreeValue(ctx, val);
++                if (js_v8(ctx)) {
++                    js_v8_throw_access(ctx, JS_V8_SET_PROPERTY, "undefined", prop);
++                    return -1;
++                }
+                 JS_ThrowTypeErrorAtom(ctx, "cannot set property '%s' of undefined", prop);
+                 return -1;
+             default:
+@@ -11535,7 +11919,7 @@
+             assert(prop == JS_ATOM_length);
+             return set_array_length(ctx, p, val, flags);
+         } else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET) {
+-            return call_setter(ctx, pr->u.getset.setter, this_obj, val, flags);
++            return call_setter(ctx, pr->u.getset.setter, this_obj, val, flags, prop);
+         } else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_VARREF) {
+             /* XXX: already use var_ref->is_const. Cannot simplify use the
+                writable flag for JS_CLASS_MODULE_NS. */
+@@ -11627,7 +12011,7 @@
+                                     setter = NULL;
+                                 else
+                                     setter = JS_VALUE_GET_OBJ(desc.setter);
+-                                ret = call_setter(ctx, setter, this_obj, val, flags);
++                                ret = call_setter(ctx, setter, this_obj, val, flags, prop);
+                                 JS_FreeValue(ctx, desc.getter);
+                                 JS_FreeValue(ctx, desc.setter);
+                                 return ret;
+@@ -11659,7 +12043,7 @@
+         prs = find_own_property(&pr, p1, prop);
+         if (prs) {
+             if ((prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET) {
+-                return call_setter(ctx, pr->u.getset.setter, this_obj, val, flags);
++                return call_setter(ctx, pr->u.getset.setter, this_obj, val, flags, prop);
+             } else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_AUTOINIT) {
+                 /* Instantiate property and retry (potentially useless) */
+                 if (JS_AutoInitProperty(ctx, p1, prop, pr, prs))
+@@ -11727,7 +12111,7 @@
+                     p->class_id == JS_CLASS_MODULE_NS) {
+                 read_only_prop:
+                     JS_FreeValue(ctx, val);
+-                    return JS_ThrowTypeErrorReadOnly(ctx, flags, prop);
++                    return JS_ThrowTypeErrorReadOnlyOf(ctx, flags, prop, this_obj);
+                 }
+             }
+             ret = JS_DefineProperty(ctx, this_obj, prop, val,
+@@ -11990,7 +12374,8 @@
+                 if ((idx + 1) > len) {
+                     pslen = get_shape_prop(p->shape);
+                     if (unlikely(!(pslen->flags & JS_PROP_WRITABLE)))
+-                        return JS_ThrowTypeErrorReadOnly(ctx, flags, JS_ATOM_length);
++                        return JS_ThrowTypeErrorReadOnlyOf(ctx, flags, JS_ATOM_length,
++                                                           JS_MKPTR(JS_TAG_OBJECT, p));
+                     /* XXX: should update the length after defining
+                        the property */
+                     len = idx + 1;
+@@ -14782,7 +15167,8 @@
+     case JS_TAG_SHORT_BIG_INT:
+         if (flag != TON_FLAG_NUMERIC) {
+             JS_FreeValue(ctx, val);
+-            return JS_ThrowTypeError(ctx, "cannot convert bigint to number");
++            return JS_ThrowTypeError(ctx, js_v8(ctx) ? JS_V8_BIGINT_NUMBER :
++                                     "cannot convert bigint to number");
+         }
+         ret = val;
+         break;
+@@ -14834,7 +15220,7 @@
+         break;
+     case JS_TAG_SYMBOL:
+         JS_FreeValue(ctx, val);
+-        return JS_ThrowTypeError(ctx, "cannot convert symbol to number");
++        return JS_ThrowTypeError(ctx, js_v8(ctx) ? JS_V8_SYMBOL_NUMBER : "cannot convert symbol to number");
+     default:
+         JS_FreeValue(ctx, val);
+         ret = JS_NAN;
+@@ -15297,7 +15683,7 @@
+                     return -1;
+                 if (len1 != len) {
+                 fail:
+-                    JS_ThrowRangeError(ctx, "invalid array length");
++                    JS_ThrowRangeError(ctx, js_v8(ctx) ? JS_V8_ARRAY_LENGTH : "invalid array length");
+                     return -1;
+                 }
+             }
+@@ -15455,7 +15841,7 @@
+         if (is_ToPropertyKey) {
+             return JS_DupValue(ctx, val);
+         } else {
+-            return JS_ThrowTypeError(ctx, "cannot convert symbol to string");
++            return JS_ThrowTypeError(ctx, js_v8(ctx) ? JS_V8_SYMBOL_STRING : "cannot convert symbol to string");
+         }
+     case JS_TAG_FLOAT64:
+         return js_dtoa2(ctx, JS_VALUE_GET_FLOAT64(val), 10, 0,
+@@ -16594,7 +16980,8 @@
+             v = JS_VALUE_GET_SHORT_BIG_INT(op1);
+             switch(op) {
+             case OP_plus:
+-                JS_ThrowTypeError(ctx, "bigint argument with unary +");
++                JS_ThrowTypeError(ctx, js_v8(ctx) ? JS_V8_BIGINT_NUMBER :
++                                  "bigint argument with unary +");
+                 goto exception;
+             case OP_inc:
+                 if (v == JS_SHORT_BIG_INT_MAX)
+@@ -16627,7 +17014,8 @@
+         bigint_slow_case1:
+             switch(op) {
+             case OP_plus:
+-                JS_ThrowTypeError(ctx, "bigint argument with unary +");
++                JS_ThrowTypeError(ctx, js_v8(ctx) ? JS_V8_BIGINT_NUMBER :
++                                  "bigint argument with unary +");
+                 JS_FreeValue(ctx, op1);
+                 goto exception;
+             case OP_inc:
+@@ -16880,6 +17268,8 @@
+         sp[-2] = JS_CompactBigInt(ctx, r);
+     } else {
+         double dr;
++        if (js_v8_bigint_mix(ctx, op1, op2))
++            goto exception;
+         /* float64 result */
+         if (JS_ToFloat64Free(ctx, &d1, op1)) {
+             JS_FreeValue(ctx, op2);
+@@ -17021,6 +17411,8 @@
+         sp[-2] = JS_CompactBigInt(ctx, r);
+     } else {
+         double d1, d2;
++        if (js_v8_bigint_mix(ctx, op1, op2))
++            goto exception;
+         /* float64 result */
+         if (JS_ToFloat64Free(ctx, &d1, op1)) {
+             JS_FreeValue(ctx, op2);
+@@ -17164,6 +17556,8 @@
+             goto exception;
+         sp[-2] = JS_CompactBigInt(ctx, r);
+     } else {
++        if (js_v8_bigint_mix(ctx, op1, op2))
++            goto exception;
+         if (unlikely(JS_ToInt32Free(ctx, (int32_t *)&v1, op1))) {
+             JS_FreeValue(ctx, op2);
+             goto exception;
+@@ -17573,7 +17967,8 @@
+         JS_VALUE_GET_TAG(op1) == JS_TAG_SHORT_BIG_INT ||
+         JS_VALUE_GET_TAG(op2) == JS_TAG_BIG_INT ||
+         JS_VALUE_GET_TAG(op2) == JS_TAG_SHORT_BIG_INT) {
+-        JS_ThrowTypeError(ctx, "bigint operands are forbidden for >>>");
++        JS_ThrowTypeError(ctx, js_v8(ctx) ? JS_V8_BIGINT_SHR :
++                          "bigint operands are forbidden for >>>");
+         JS_FreeValue(ctx, op1);
+         JS_FreeValue(ctx, op2);
+         goto exception;
+@@ -17771,6 +18166,12 @@
+     op2 = sp[-1];
+ 
+     if (JS_VALUE_GET_TAG(op2) != JS_TAG_OBJECT) {
++        if (js_v8(ctx)) {
++            char key[128], text[128];
++            JS_ThrowTypeError(ctx, JS_V8_IN, js_v8_value_text(ctx, key, sizeof(key), op1),
++                              js_v8_value_text(ctx, text, sizeof(text), op2));
++            return -1;
++        }
+         JS_ThrowTypeError(ctx, "invalid 'in' operand");
+         return -1;
+     }
+@@ -18400,7 +18801,7 @@
+     }
+     if (!JS_IsFunction(ctx, method)) {
+         JS_FreeValue(ctx, method);
+-        return JS_ThrowTypeError(ctx, "value is not iterable");
++        return JS_ThrowTypeErrorNotIterable(ctx, obj);
+     }
+     ret = JS_GetIterator2(ctx, obj, method);
+     JS_FreeValue(ctx, method);
+@@ -19967,7 +20368,7 @@
+         call_func = rt->class_array[p->class_id].call;
+         if (!call_func) {
+         not_a_function:
+-            return JS_ThrowTypeError(caller_ctx, "not a function");
++            return JS_ThrowTypeErrorNotAFunction(caller_ctx, func_obj);
+         }
+         return js_call_class(caller_ctx, func_obj, this_obj, argc,
+                              (JSValueConst *)argv, flags, call_func);
+@@ -20381,7 +20782,7 @@
+                     if (js_is_noted_call(ctx, sf, &call_argv[-1], call_argv[-1], pc - 3,
+                                          call_argc)) {
+                         char buf[ATOM_GET_STR_BUF_SIZE];
+-                        JS_ThrowTypeError(ctx, "'%s' is not a function",
++                        JS_ThrowTypeError(ctx, js_v8(ctx) ? JS_V8_NOT_FUNCTION : "'%s' is not a function",
+                                           JS_AtomGetStr(ctx, buf, sizeof(buf), ctx->nc_atom));
+                         js_forget_not_callable(ctx);
+                         goto exception;
+@@ -20438,7 +20839,8 @@
+             /* return TRUE if 'this' should be returned */
+             if (!JS_IsObject(sp[-1])) {
+                 if (!JS_IsUndefined(sp[-1])) {
+-                    JS_ThrowTypeError(caller_ctx, "derived class constructor must return an object or undefined");
++                    JS_ThrowTypeError(caller_ctx, js_v8(caller_ctx) ? JS_V8_DERIVED_RETURN :
++                                      "derived class constructor must return an object or undefined");
+                     goto exception;
+                 }
+                 sp[0] = JS_TRUE;
+@@ -22964,7 +23366,10 @@
+         call_func = ctx->rt->class_array[p->class_id].call;
+         if (!call_func) {
+         not_a_function:
+-            return JS_ThrowTypeError(ctx, "not a function");
++            /* os64: V8 says what `new` was given is no constructor */
++            if (js_v8(ctx))
++                return JS_ThrowTypeErrorNotAConstructor(ctx, func_obj);
++            return JS_ThrowTypeErrorNotAFunction(ctx, func_obj);
+         }
+         return js_call_class(ctx, func_obj, new_target, argc,
+                              (JSValueConst *)argv, flags, call_func);
+@@ -25535,6 +25940,146 @@
+     return atom;
+ }
+ 
++/* os64: the v8 dialect's JSON errors (V8's json-parser.cc). A place is
++   counted as V8 counts it, in UTF-16 code units from the start of the
++   text, its line and column as CalculateFileLocation finds them. */
++static void js_json_v8_place(JSParseState *s, const uint8_t *at,
++                             int *pos, int *line, int *col)
++{
++    const uint8_t *p = s->buf_start, *next;
++    int units = 0, line_start = 0;
++    uint32_t c;
++
++    *line = 1;
++    while (p < at && p < s->buf_end) {
++        c = *p;
++        if (c < 0x80) {
++            next = p + 1;
++            if (c == '\r' && next < at && *next == '\n') {
++                next++;
++                units++;
++            }
++            units++;
++            if (c == '\r' || c == '\n') {
++                (*line)++;
++                line_start = units;
++            }
++        } else {
++            c = unicode_from_utf8(p, s->buf_end - p, &next);
++            if (c > 0x10FFFF)
++                next = p + 1;
++            units += c > 0xFFFF && c <= 0x10FFFF ? 2 : 1;
++        }
++        p = next;
++    }
++    *pos = units;
++    *col = 1 + units - line_start;
++}
++
++/* os64: "<what> at position N (line L column C)" */
++static int js_json_v8_error(JSParseState *s, const uint8_t *at, const char *what)
++{
++    int pos, line, col;
++    js_json_v8_place(s, at, &pos, &line, &col);
++    return js_parse_error_pos(s, at, "%s at position %d (line %d column %d)",
++                              what, pos, line, col);
++}
++
++/* os64: the first byte at or after `units` UTF-16 code units into the
++   text; a character two units wide that a bound would split is kept
++   whole. */
++static const uint8_t *js_json_v8_at_unit(JSParseState *s, int units)
++{
++    const uint8_t *p = s->buf_start, *next;
++    uint32_t c;
++    int n = 0;
++
++    while (p < s->buf_end && n < units) {
++        c = *p;
++        if (c < 0x80) {
++            next = p + 1;
++            n++;
++        } else {
++            c = unicode_from_utf8(p, s->buf_end - p, &next);
++            if (c > 0x10FFFF)
++                next = p + 1;
++            n += c > 0xFFFF && c <= 0x10FFFF ? 2 : 1;
++        }
++        p = next;
++    }
++    return p;
++}
++
++/* os64: a token where V8's parser takes no such token, in V8's words: the
++   end of the input, a number, a string, one of the four texts V8 names
++   whole, or the character with up to ten units of the text on each side
++   (GetErrorMessageWithEllipses; the whole text when it is shorter than
++   twenty-one units). A word that begins true, false or null and leaves it
++   is named where it leaves it, as V8's ScanLiteral names it. */
++static int js_json_v8_unexpected(JSParseState *s)
++{
++    static const char *const special[] = {
++        "[object Object]", "undefined", "Infinity", "NaN",
++    };
++    static const char *const literals[] = { "true", "false", "null" };
++    const uint8_t *at = s->token.ptr, *start, *end, *next;
++    size_t len = s->buf_end - s->buf_start, k;
++    int pos, line, col, total, i;
++    char ch[UTF8_CHAR_LEN_MAX + 1];
++    const char *form;
++
++    if (s->token.val == TOK_IDENT) {
++        for(i = 0; i < countof(literals); i++) {
++            if (*at != (uint8_t)literals[i][0])
++                continue;
++            for(k = 1; literals[i][k] && at + k < s->buf_end &&
++                    at[k] == (uint8_t)literals[i][k]; k++)
++                continue;
++            if (literals[i][k] == '\0')
++                break;
++            if (at + k >= s->buf_end)
++                return js_parse_error_pos(s, s->buf_end, "%s", JS_V8_JSON_END);
++            at += k;
++            break;
++        }
++    }
++    if (s->token.val == TOK_EOF)
++        return js_parse_error_pos(s, at, "%s", JS_V8_JSON_END);
++    if (s->token.val == TOK_NUMBER)
++        return js_json_v8_error(s, at, "Unexpected number in JSON");
++    if (s->token.val == TOK_STRING)
++        return js_json_v8_error(s, at, "Unexpected string in JSON");
++    for(i = 0; i < countof(special); i++) {
++        if (len == strlen(special[i]) && !memcmp(s->buf_start, special[i], len))
++            return js_parse_error_pos(s, at, "\"%s\" is not valid JSON", special[i]);
++    }
++    if (*at < 0x80) {
++        next = at + 1;
++    } else if (unicode_from_utf8(at, s->buf_end - at, &next) > 0x10FFFF) {
++        next = at + 1;
++    }
++    memcpy(ch, at, next - at);
++    ch[next - at] = '\0';
++    js_json_v8_place(s, at, &pos, &line, &col);
++    js_json_v8_place(s, s->buf_end, &total, &line, &col);
++    if (total < 21)
++        return js_parse_error_pos(s, at, JS_V8_JSON_TOKEN, ch, (int)len, (const char *)s->buf_start);
++    if (pos < 10) {
++        start = s->buf_start;
++        end = js_json_v8_at_unit(s, pos + 10);
++        form = "Unexpected token '%s', \"%.*s\"... is not valid JSON";
++    } else if (pos < total - 10) {
++        start = js_json_v8_at_unit(s, pos - 10);
++        end = js_json_v8_at_unit(s, pos + 10);
++        form = "Unexpected token '%s', ...\"%.*s\"... is not valid JSON";
++    } else {
++        start = js_json_v8_at_unit(s, pos - 10);
++        end = s->buf_end;
++        form = "Unexpected token '%s', ...\"%.*s\" is not valid JSON";
++    }
++    return js_parse_error_pos(s, at, form, ch, (int)(end - start), (const char *)start);
++}
++
+ static int json_parse_string(JSParseState *s, const uint8_t **pp, int sep)
+ {
+     const uint8_t *p, *p_next;
+@@ -25554,7 +26099,10 @@
+         if (c == sep)
+             break;
+         if (c < 0x20) {
+-            js_parse_error_pos(s, p - 1, "Bad control character in string literal");
++            if (js_v8(s->ctx))
++                js_json_v8_error(s, p - 1, "Bad control character in string literal in JSON");
++            else
++                js_parse_error_pos(s, p - 1, "Bad control character in string literal");
+             goto fail;
+         }
+         if (c == '\\') {
+@@ -25572,7 +26120,10 @@
+                 for(i = 0; i < 4; i++) {
+                     int h = from_hex(*p++);
+                     if (h < 0) {
+-                        js_parse_error_pos(s, p - 1, "Bad Unicode escape");
++                        if (js_v8(s->ctx))
++                            js_json_v8_error(s, p - 1, "Bad Unicode escape in JSON");
++                        else
++                            js_parse_error_pos(s, p - 1, "Bad Unicode escape");
+                         goto fail;
+                     }
+                     c = (c << 4) | h;
+@@ -25594,7 +26145,10 @@
+                 if (p > s->buf_end)
+                     goto end_of_input;
+             bad_escape:
+-                js_parse_error_pos(s, p - 1, "Bad escaped character");
++                if (js_v8(s->ctx))
++                    js_json_v8_error(s, p - 1, "Bad escaped character in JSON");
++                else
++                    js_parse_error_pos(s, p - 1, "Bad escaped character");
+                 goto fail;
+             }
+         } else
+@@ -25616,7 +26170,10 @@
+     return 0;
+ 
+  end_of_input:
+-    js_parse_error(s, "Unexpected end of JSON input");
++    if (js_v8(s->ctx))
++        js_json_v8_error(s, s->buf_end, "Unterminated string in JSON");
++    else
++        js_parse_error(s, "Unexpected end of JSON input");
+  fail:
+     string_buffer_free(b);
+     return -1;
+@@ -25669,6 +26226,8 @@
+                 /* prefix is present */
+                 if (to_digit(*p) >= radix) {
+                 unexpected_token:
++                    if (js_v8(s->ctx) && *p_start == '-')
++                        return js_json_v8_error(s, p, "No number after minus sign in JSON");
+                     return js_parse_error_pos(s, p, "Unexpected token '%c'", *p);
+                 }
+                 d = js_atod((const char *)p_start, (const char **)&p, 0,
+@@ -25676,8 +26235,11 @@
+                 goto done;
+             }
+         }
+-        if (is_digit(p[1]))
++        if (is_digit(p[1])) {
++            if (js_v8(s->ctx))
++                return js_json_v8_error(s, p + 1, "Unexpected number in JSON");
+             return js_parse_error_pos(s, p, "Unexpected number");
++        }
+     }
+ 
+     while (is_digit(*p))
+@@ -25686,7 +26248,8 @@
+     if (*p == '.') {
+         p++;
+         if (!is_digit(*p))
+-            return js_parse_error_pos(s, p, "Unterminated fractional number");
++            return js_v8(s->ctx) ? js_json_v8_error(s, p, "Unterminated fractional number in JSON") :
++                js_parse_error_pos(s, p, "Unterminated fractional number");
+         while (is_digit(*p))
+             p++;
+     }
+@@ -25695,7 +26258,8 @@
+         if (*p == '+' || *p == '-')
+             p++;
+         if (!is_digit(*p))
+-            return js_parse_error_pos(s, p, "Exponent part is missing a number");
++            return js_v8(s->ctx) ? js_json_v8_error(s, p, "Exponent part is missing a number in JSON") :
++                js_parse_error_pos(s, p, "Exponent part is missing a number");
+         while (is_digit(*p))
+             p++;
+     }
+@@ -25707,10 +26271,26 @@
+     return 0;
+ }
+ 
++/* os64: the length of the true, false or null a JSON word at `p` begins
++   with, 0 for none */
++static size_t js_json_v8_literal_len(const uint8_t *p, const uint8_t *end)
++{
++    static const char *const literals[] = { "true", "false", "null" };
++    size_t i, n;
++
++    for(i = 0; i < countof(literals); i++) {
++        n = strlen(literals[i]);
++        if ((size_t)(end - p) >= n && !memcmp(p, literals[i], n))
++            return n;
++    }
++    return 0;
++}
++
+ static __exception int json_next_token(JSParseState *s)
+ {
+     const uint8_t *p;
+     int c;
++    size_t ident_len;
+     JSAtom atom;
+ 
+     if (js_check_stack_overflow(s->ctx->rt, 0)) {
+@@ -25830,7 +26410,15 @@
+     case '_':
+     case '$':
+         p++;
+-        atom = json_parse_ident(s, &p, c);
++        /* os64: V8 reads a word that begins true, false or null as that
++           word alone (ScanLiteral), so what follows it is the next token,
++           named where a value cannot be followed by it */
++        if (js_v8(s->ctx) && (ident_len = js_json_v8_literal_len(p - 1, s->buf_end)) != 0) {
++            atom = JS_NewAtomLen(s->ctx, (const char *)p - 1, ident_len);
++            p += ident_len - 1;
++        } else {
++            atom = json_parse_ident(s, &p, c);
++        }
+         if (atom == JS_ATOM_NULL)
+             goto fail;
+         s->token.u.ident.atom = atom;
+@@ -25858,7 +26446,9 @@
+             goto fail;
+         break;
+     default:
+-        if (c >= 128) {
++        /* os64: V8 names a character no JSON token begins with where the
++           parser finds it; the token is never taken. */
++        if (c >= 128 && !js_v8(s->ctx)) {
+             js_parse_error(s, "unexpected character");
+             goto fail;
+         }
+@@ -42123,7 +42713,7 @@
+ {
+     if (likely(JS_IsFunction(ctx, obj)))
+         return 0;
+-    JS_ThrowTypeError(ctx, "not a function");
++    JS_ThrowTypeErrorNotAFunction(ctx, obj);
+     return -1;
+ }
+ 
+@@ -44332,7 +44922,7 @@
+         goto exception;
+     if (!JS_IsUndefined(iter) && !JS_IsNull(iter)) {
+         if (!JS_IsFunction(ctx, iter)) {
+-            JS_ThrowTypeError(ctx, "value is not iterable");
++            JS_ThrowTypeErrorNotIterable(ctx, items);
+             goto exception;
+         }
+         if (JS_IsConstructor(ctx, this_val))
+@@ -46016,7 +46606,7 @@
+ 
+     ok = JS_IsUndefined(argv[0]) || JS_IsFunction(ctx, argv[0]);
+     if (!ok)
+-        return JS_ThrowTypeError(ctx, "not a function");
++        return JS_ThrowTypeErrorNotAFunction(ctx, argv[0]);
+ 
+     ret = JS_EXCEPTION;
+     arr = JS_UNDEFINED;
+@@ -47448,7 +48038,7 @@
+     if (JS_ToInt32Sat(ctx, &radix, val))
+         return -1;
+     if (radix < 2 || radix > 36) {
+-        JS_ThrowRangeError(ctx, "radix must be between 2 and 36");
++        JS_ThrowRangeError(ctx, js_v8(ctx) ? JS_V8_RADIX : "radix must be between 2 and 36");
+         return -1;
+     }
+     return radix;
+@@ -47503,7 +48093,7 @@
+     if (JS_ToInt32Sat(ctx, &f, argv[0]))
+         return JS_EXCEPTION;
+     if (f < 0 || f > 100)
+-        return JS_ThrowRangeError(ctx, "invalid number of digits");
++        return JS_ThrowRangeError(ctx, js_v8(ctx) ? JS_V8_FIXED : "invalid number of digits");
+     if (fabs(d) >= 1e21)
+         flags = JS_DTOA_FORMAT_FREE;
+     else
+@@ -47533,7 +48123,7 @@
+         f = 0;
+     } else {
+         if (f < 0 || f > 100)
+-            return JS_ThrowRangeError(ctx, "invalid number of digits");
++            return JS_ThrowRangeError(ctx, js_v8(ctx) ? JS_V8_EXPONENTIAL : "invalid number of digits");
+         f++;
+         flags = JS_DTOA_FORMAT_FIXED;
+     }
+@@ -47561,7 +48151,7 @@
+         return JS_ToStringFree(ctx,  __JS_NewFloat64(ctx, d));
+     }
+     if (p < 1 || p > 100)
+-        return JS_ThrowRangeError(ctx, "invalid number of digits");
++        return JS_ThrowRangeError(ctx, js_v8(ctx) ? JS_V8_PRECISION : "invalid number of digits");
+     return js_dtoa2(ctx, d, 10, p, JS_DTOA_FORMAT_FIXED);
+ }
+ 
+@@ -50061,6 +50651,51 @@
+ }
+ 
+ /* create a string containing the RegExp bytecode */
++/* os64: libregexp's reason for refusing a pattern in V8's words
++   (regexp-error.h), where the two name one fault; any other keeps
++   libregexp's. A pattern ending in an unpaired backslash is the one
++   "unexpected end" outside a class. */
++static const char *js_v8_regexp_reason(const char *msg, const char *src, size_t len)
++{
++    static const char *const reasons[][2] = {
++        { "expecting ')'", "Unterminated group" },
++        { "extraneous characters at the end", "Unmatched ')'" },
++        { "nothing to repeat", "Nothing to repeat" },
++        { "syntax error", "Lone quantifier brackets" },
++        { "invalid repetition count", "numbers out of order in {} quantifier" },
++        { "invalid group", "Invalid group" },
++        { "invalid escape sequence in regular expression", "Invalid escape" },
++        { "invalid decimal escape in regular expression", "Invalid decimal escape" },
++        { "malformed unicode char", "Invalid Unicode escape" },
++        { "too many captures", "Too many captures" },
++        { "duplicate group name", "Duplicate capture group name" },
++        { "invalid group name", "Invalid capture group name" },
++        { "group name not defined", "Invalid named capture referenced" },
++        { "invalid class range", "Range out of order in character class" },
++        { "invalid class set operation in regular expression",
++          "Invalid set operation in character class" },
++        { "invalid character in class in regular expression",
++          "Invalid character in character class" },
++        { "unknown unicode property name", "Invalid property name" },
++        { "unknown unicode property value", "Invalid property name" },
++        { "unknown unicode general category", "Invalid property name" },
++        { "unknown unicode script", "Invalid property name" },
++        { "stack overflow", "Maximum call stack size exceeded" },
++    };
++    size_t i, slashes;
++
++    if (!strcmp(msg, "unexpected end")) {
++        for(slashes = 0; slashes < len && src[len - 1 - slashes] == '\\'; slashes++)
++            continue;
++        return slashes & 1 ? "\\ at end of pattern" : "Unterminated character class";
++    }
++    for(i = 0; i < countof(reasons); i++) {
++        if (!strcmp(msg, reasons[i][0]))
++            return reasons[i][1];
++    }
++    return msg;
++}
++
+ static JSValue js_compile_regexp(JSContext *ctx, JSValueConst pattern,
+                                  JSValueConst flags)
+ {
+@@ -50071,8 +50706,10 @@
+     int re_bytecode_len;
+     JSValue ret;
+     char error_msg[64];
++    char flags_text[16]; /* os64: each flag at most once, for a v8 message */
+ 
+     re_flags = 0;
++    flags_text[0] = '\0';
+     if (!JS_IsUndefined(flags)) {
+         str = JS_ToCStringLen(ctx, &len, flags);
+         if (!str)
+@@ -50113,6 +50750,10 @@
+                 goto bad_flags1;
+             }
+             re_flags |= mask;
++            if (i + 1 < sizeof(flags_text)) {
++                flags_text[i] = str[i];
++                flags_text[i + 1] = '\0';
++            }
+         }
+         JS_FreeCString(ctx, str);
+     }
+@@ -50128,6 +50769,12 @@
+         return JS_EXCEPTION;
+     re_bytecode_buf = lre_compile(&re_bytecode_len, error_msg,
+                                   sizeof(error_msg), str, len, re_flags, ctx);
++    if (!re_bytecode_buf && js_v8(ctx)) {
++        JS_ThrowSyntaxError(ctx, JS_V8_REGEXP, str, flags_text,
++                            js_v8_regexp_reason(error_msg, str, len));
++        JS_FreeCString(ctx, str);
++        return JS_EXCEPTION;
++    }
+     JS_FreeCString(ctx, str);
+     if (!re_bytecode_buf) {
+         JS_ThrowSyntaxError(ctx, "%s", error_msg);
+@@ -51818,6 +52465,11 @@
+ static int json_parse_expect(JSParseState *s, int tok)
+ {
+     if (s->token.val != tok) {
++        if (js_v8(s->ctx))
++            return js_json_v8_error(s, s->token.ptr,
++                                    tok == ':' ? "Expected ':' after property name in JSON" :
++                                    tok == '}' ? "Expected ',' or '}' after property value in JSON" :
++                                    "Expected ',' or ']' after array element in JSON");
+         /* XXX: dump token correctly in all cases */
+         return js_parse_error(s, "expecting '%c'", tok);
+     }
+@@ -52008,6 +52660,7 @@
+                 pr_size = 0;
+             }
+             if (s->token.val != '}') {
++                BOOL after_comma = FALSE;
+                 for(;;) {
+                     if (s->token.val == TOK_STRING) {
+                         prop_name = JS_ValueToAtom(ctx, s->token.u.str.str);
+@@ -52015,6 +52668,11 @@
+                             goto fail;
+                     } else if (s->ext_json && s->token.val == TOK_IDENT) {
+                         prop_name = JS_DupAtom(ctx, s->token.u.ident.atom);
++                    } else if (js_v8(ctx)) {
++                        js_json_v8_error(s, s->token.ptr, after_comma ?
++                                         "Expected double-quoted property name in JSON" :
++                                         "Expected property name or '}' in JSON");
++                        goto fail;
+                     } else {
+                         js_parse_error(s, "expecting property name");
+                         goto fail;
+@@ -52046,6 +52704,7 @@
+                         break;
+                     if (json_next_token(s))
+                         goto fail;
++                    after_comma = TRUE;
+                     if (s->ext_json && s->token.val == '}')
+                         break;
+                 }
+@@ -52151,7 +52810,9 @@
+         break;
+     default:
+     def_token:
+-        if (s->token.val == TOK_EOF) {
++        if (js_v8(ctx)) {
++            js_json_v8_unexpected(s);
++        } else if (s->token.val == TOK_EOF) {
+             js_parse_error(s, "Unexpected end of JSON input");
+         } else {
+             js_parse_error(s, "unexpected token: '%.*s'",
+@@ -52180,7 +52841,9 @@
+     if (JS_IsException(val))
+         goto fail;
+     if (s->token.val != TOK_EOF) {
+-        if (js_parse_error(s, "unexpected data at the end")) {
++        if (js_v8(ctx) ? js_json_v8_error(s, s->token.ptr,
++                                          "Unexpected non-whitespace character after JSON") :
++            js_parse_error(s, "unexpected data at the end")) {
+             json_free_parse_record(ctx, pr);
+             goto fail;
+         }
+@@ -53103,6 +53766,15 @@
+     return JS_ThrowTypeError(ctx, "revoked proxy");
+ }
+ 
++/* os64: a trap asked of a revoked proxy, which the v8 dialect names. */
++static JSValue js_throw_revoked_trap(JSContext *ctx, JSAtom trap)
++{
++    char buf[ATOM_GET_STR_BUF_SIZE];
++    if (js_v8(ctx))
++        return JS_ThrowTypeError(ctx, JS_V8_REVOKED, JS_AtomGetStr(ctx, buf, sizeof(buf), trap));
++    return JS_ThrowTypeErrorRevokedProxy(ctx);
++}
++
+ static JSProxyData *get_proxy_method(JSContext *ctx, JSValue *pmethod,
+                                      JSValueConst obj, JSAtom name)
+ {
+@@ -53117,7 +53789,7 @@
+ 
+     /* 's' should never be NULL */
+     if (s->is_revoked) {
+-        JS_ThrowTypeErrorRevokedProxy(ctx);
++        js_throw_revoked_trap(ctx, name);
+         return NULL;
+     }
+     method = JS_GetProperty(ctx, s->handler, name);
+@@ -53784,7 +54456,7 @@
+ 
+     /* check if there are non configurable properties */
+     if (s->is_revoked) {
+-        JS_ThrowTypeErrorRevokedProxy(ctx);
++        js_throw_revoked_trap(ctx, JS_ATOM_ownKeys);
+         goto fail;
+     }
+     if (JS_GetOwnPropertyNamesInternal(ctx, &tab2, &len2, JS_VALUE_GET_OBJ(s->target),
+@@ -53792,7 +54464,7 @@
+         goto fail;
+     for(i = 0; i < len2; i++) {
+         if (s->is_revoked) {
+-            JS_ThrowTypeErrorRevokedProxy(ctx);
++            js_throw_revoked_trap(ctx, JS_ATOM_ownKeys);
+             goto fail;
+         }
+         res = JS_GetOwnPropertyInternal(ctx, &desc, JS_VALUE_GET_OBJ(s->target),
+@@ -54718,7 +55390,7 @@
+     if (!s)
+         return JS_EXCEPTION;
+     if (computed && !JS_IsFunction(ctx, argv[1]))
+-        return JS_ThrowTypeError(ctx, "not a function");
++        return JS_ThrowTypeErrorNotAFunction(ctx, argv[1]);
+     key = map_normalize_key_const(ctx, argv[0]);
+     if (s->is_weak && !js_weakref_is_target(key))
+         return JS_ThrowTypeError(ctx, "invalid value used as WeakMap key");
+@@ -59114,6 +59786,8 @@
+             return -1;
+         }
+         ctx->native_error_proto[i] = JS_GetProperty(ctx, func_obj, JS_ATOM_prototype);
++        if (i == JS_INTERNAL_ERROR)
++            ctx->internal_error_ctor = JS_DupValue(ctx, func_obj);
+         JS_FreeValue(ctx, func_obj);
+         if (JS_IsException(ctx->native_error_proto[i])) {
+             JS_FreeValue(ctx, obj);
+@@ -60268,7 +60942,7 @@
+             goto fail;
+         if (offset > dst_len - src_len) {
+         range_error:
+-            JS_ThrowRangeError(ctx, "invalid array length");
++            JS_ThrowRangeError(ctx, js_v8(ctx) ? JS_V8_ARRAY_LENGTH : "invalid array length");
+             goto fail;
+         }
+     }
+@@ -60472,7 +61146,7 @@
+     if (!JS_IsUndefined(iter) && !JS_IsNull(iter)) {
+         uint32_t len1;
+         if (!JS_IsFunction(ctx, iter)) {
+-            JS_ThrowTypeError(ctx, "value is not iterable");
++            JS_ThrowTypeErrorNotIterable(ctx, items);
+             goto exception;
+         }
+         arr = js_array_from_iterator(ctx, &len1, items, iter);

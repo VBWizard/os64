@@ -699,7 +699,10 @@ static JSValue observer_constructor(JSContext *ctx, JSValueConst new_target, int
         JS_FreeValue(ctx, prototype);
         prototype = JS_GetClassProto(ctx, s->observer_class);
     }
-    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) {
+    /* A callback that can never run (d_capture_retired) is kept, and its
+     * delivery refused; a retired window's observer is made as a live
+     * one's is, and never delivers. */
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) {
         JS_FreeValue(ctx, prototype);
         goto failed;
     }
@@ -750,7 +753,7 @@ static int read_options(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst 
     /* Which optional members were given at all, beside their values. */
     uint8_t given = 0;
     for (size_t i = 0; i < sizeof(kMembers) / sizeof(kMembers[0]); i++) {
-        JSValue value = JS_GetPropertyStr(ctx, argv[1], kMembers[i].name);
+        JSValue value = d_dictionary_get(ctx, argv[1], kMembers[i].name);
         if (JS_IsException(value)) goto failed;
         if (JS_IsUndefined(value)) continue;
         given |= kMembers[i].bit;
@@ -900,8 +903,8 @@ int d_observers_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
         {"observe", M_OBSERVE, 1}, {"disconnect", M_DISCONNECT, 0}, {"takeRecords", M_TAKE, 0},
     };
     for (size_t i = 0; i < sizeof(kMethods) / sizeof(kMethods[0]); i++)
-        if (d_method_named(dom, ctx, observer->value, kMethods[i].name, observer_member, kMethods[i].argc,
-                           kMethods[i].magic) < 0)
+        if (d_method(dom, ctx, observer->value, kMethods[i].name, observer_member, kMethods[i].argc,
+                     kMethods[i].magic) < 0)
             return -1;
     static const char *const kFields[] = {"type", "target", "addedNodes", "removedNodes", "previousSibling",
                                           "nextSibling", "attributeName", "attributeNamespace", "oldValue"};

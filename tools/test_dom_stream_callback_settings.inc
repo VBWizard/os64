@@ -100,7 +100,11 @@ static void dom_stream_callback_settings_cases(void)
                   "stream callbacks: independent role retires");
             realm_script(ce_realms[4],"globalThis.done=0;globalThis.failure=undefined;A.stream.abort().then(()=>done++,e=>failure=e)",
                          "stream callbacks: retained data still schedules checked callback");
-            realm_script(ce_realms[4],role==3?"assert(done===1&&failure===undefined)":"assert(done===0&&failure.name==='InvalidStateError')",
+            /* The callback's realm or its incumbent retired is Chrome's
+             * "no longer runnable" Error (libdom report.c not_runnable). */
+            realm_script(ce_realms[4],role==3?"assert(done===1&&failure===undefined)"
+                : role<2?"assert(done===0&&failure.name==='Error'&&failure.message==='The provided callback is no longer runnable.',String(failure))"
+                : "assert(done===0&&failure.name==='InvalidStateError',String(failure))",
                          "stream callbacks: callback roles gate execution, data-owner departure does not");
             check(sc_calls[2]==(unsigned)(role==3),"stream callbacks: ineligible callback does not execute");ce_close(&f);
         }
@@ -128,12 +132,19 @@ static void dom_stream_callback_settings_cases(void)
 }
 
 /* One teardown policy and one operation family, or every one of either
- * given -1, so the whole run can give each pair a part of its own. */
+ * given -1, so the whole run can give each pair a part of its own. A pair
+ * whose sweep cut nothing proves nothing. Under the sanitized profile
+ * every engine allocation reaches the count
+ * (dom_host_engine_counts_every_allocation), so each pair must cut one.
+ * Under the target allocator, only an allocation that grows the process's
+ * heap reaches it, and a pair may cut none when the heap has room for its
+ * whole operation; a run of every pair must cut one among them. */
 static void dom_stream_callback_failure_cases(int sweep_policy, int sweep_family)
 {
     /* Both capture and invocation allocate engine-traced holders/promises.
      * Compile outside the seam; sweep the whole operation, then root teardown. */
     dom_warm_process("stream callback failure sweep");
+    size_t total=0;
     for(int policy=OS64_JS_TEARDOWN_FATAL;policy<=OS64_JS_TEARDOWN_RECLAIM;policy++)
     for(unsigned family=0;family<3;family++) {
         if((sweep_policy>=0&&sweep_policy!=policy)||(sweep_family>=0&&sweep_family!=(int)family))continue;
@@ -168,5 +179,8 @@ static void dom_stream_callback_failure_cases(int sweep_policy, int sweep_family
             ce_cut=0;JS_RunGC(JS_GetRuntime(ctx));ce_close(&f);
         }
         fprintf(stderr,"stream callback allocations: policy=%d family=%u cuts=%zu\n",policy,family,inventory);
+        if(dom_host_engine_counts_every_allocation)check(inventory>0,"stream failure: the operation's allocation was cut");
+        total+=inventory;
     }
+    if(sweep_policy<0&&sweep_family<0)check(total>0,"stream failure: some operation's allocation was cut");
 }

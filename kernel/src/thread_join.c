@@ -47,7 +47,8 @@ static void thread_join_unref(thread_join_t* j)
 }
 
 thread_join_t* thread_join_create(void* taskv, uint64_t entry, uint64_t arg,
-                                  uint64_t exit_stub, const char* name)
+                                  uint64_t exit_stub, const char* name,
+                                  uint64_t stack_bytes)
 {
 	task_t* task = (task_t*)taskv;
 
@@ -58,10 +59,10 @@ thread_join_t* thread_join_create(void* taskv, uint64_t entry, uint64_t arg,
 	// A ring-3 thread: createThread gives it its own user stack AND its own
 	// kernel stack, each with guard pages, each a range of the task's heap
 	// range that is never handed out twice (task.c § Stacks). It may refuse,
-	// with nothing taken, when the memory is not there.
-	// A spawned thread gets the default stack; only a program's main thread
-	// takes the size it declares (SCRIPT_STACK.md § 8).
-	thread_t* t = createThread(task, false, 0, true);
+	// with nothing taken, when the memory is not there, including the
+	// memory for the stack size its caller asked for (WORKERS.md § The
+	// thread's stack).
+	thread_t* t = createThread(task, false, stack_bytes, true);
 	if (t == NULL)
 	{
 		printd(DEBUG_THREAD, "thread_join_create: no memory for another thread of %s; none made\n", task->exename);

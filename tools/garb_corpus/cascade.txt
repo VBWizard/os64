@@ -123,6 +123,31 @@ p: margin-top: 1px; margin-right: 2px; margin-bottom: 3px; margin-left: 4px; pad
 (end)
 END
 
+# An attachment in @supports: `scroll` is drawn, and `fixed` and `local`
+# are drawn as `scroll` (a picture placed against the box and moving with
+# it), so a page takes the fallback it wrote, in the shorthand too. A
+# declaration holding one still applies, every part of it.
+VIEWPORT 800x600
+PAGE
+<!doctype html><style>
+@supports (background-attachment: scroll) { p { margin-top: 1px } }
+@supports (background-attachment: fixed) { p { margin-right: 2px } }
+@supports (background-attachment: local) { p { margin-bottom: 3px } }
+@supports (background: red fixed) { p { margin-left: 4px } }
+@supports not (background-attachment: fixed) { p { padding-top: 5px } }
+@supports (background-attachment: scroll, local) { p { padding-right: 6px } }
+@supports (background: red scroll) { p { padding-bottom: 7px } }
+i { background: url(a.png) fixed 0 0 / 10px }
+b { background-color: red; background-attachment: local }
+</style>
+<p>x<i>y</i><b>z</b>
+WANT
+p: margin-top: 1px; padding-top: 5px; padding-bottom: 7px
+i: background-color: rgba(0, 0, 0, 0); background-image: url(a.png); background-repeat: repeat; background-position-x: 0px; background-position-y: 0px; background-size: 10px auto; background-origin: padding-box; background-clip: border-box; background-attachment: fixed
+b: background-color: rgb(255, 0, 0); background-attachment: local
+(end)
+END
+
 # Transforms in @supports (PILE3.md § Transforms, the painter): what is
 # drawn flat is drawn as it says — a translation, a turn, a scale, a skew,
 # a 3D rotation — and a perspective, or a matrix3d() whose w reads x, y or

@@ -456,16 +456,39 @@ static int32_t field_inset(const os64_ui_theme_t *t)
     return radius > 3 ? radius + 1 : 4;
 }
 
+// The box a field's text lives in, inside `bounds`: a bare field's insets
+// (os64_ui_textfield_t.bare), else its own furniture's margin either side.
+static os64_gui_rect_t field_inner(const os64_ui_textfield_t *tf, const os64_ui_theme_t *t,
+                                   os64_gui_rect_t bounds)
+{
+	if (!tf->bare) {
+		int32_t inset = field_inset(t);
+		return (os64_gui_rect_t){ bounds.x + inset, bounds.y, bounds.w - 2 * inset, bounds.h };
+	}
+	int64_t w = (int64_t)bounds.w - tf->bare_left - tf->bare_right;
+	int64_t h = (int64_t)bounds.h - tf->bare_top - tf->bare_bottom;
+	return (os64_gui_rect_t){ bounds.x + tf->bare_left, bounds.y + tf->bare_top,
+	                          (int32_t)(w > 0 ? w : 0), (int32_t)(h > 0 ? h : 0) };
+}
+
 // The field's text is ONE LINE, laid out whole into the widget's own run —
 // the same slot a label's caption lives in, which is why the constructor
 // points `w.text` at the buffer: adoption stages it like any caption, and a
 // paint after a font change allocates nothing. Its geometry answers the
 // caret, the click and the scroll; anything but OK is a refused layout, and
 // whatever needed the field's pixels does not happen.
+//
+// An EMPTY field has one place for the caret, at zero in any face, so its
+// geometry needs no run and the slot is left alone: while the field is
+// empty the slot holds its placeholder's run (field_paint), which a click or
+// a key on the empty field would otherwise swap for an empty one, and the
+// next paint lay out again.
 static os64_font_status_t field_geom(os64_ui_textfield_t *tf, os64_ui_t *ui,
                                      line_geom_t *g)
 {
 	*g = geom_whole(tf->buf, tf->len);
+	if (tf->len == 0)
+		return OS64_FONT_OK;
 	return os64_ui_run_resolve(ui, &tf->w.run, ui_role(&tf->w, OS64_FONT_ROLE_UI),
 	                           tf->buf, tf->len, &g->run);
 }
@@ -490,7 +513,7 @@ static int64_t scroll_to_show(int64_t left, int64_t cx, int32_t width)
 static void field_scroll_caret(os64_ui_textfield_t *tf, os64_ui_t *ui,
                                const line_geom_t *g)
 {
-	int32_t width = tf->w.bounds.w - 2 * field_inset(&ui->theme);
+	int32_t width = field_inner(tf, &ui->theme, tf->w.bounds).w;
 	int32_t cx = 0;
 	if (geom_caret(g, tf->cursor, &cx) != OS64_FONT_OK)
 		return;
@@ -518,16 +541,27 @@ static os64_font_status_t field_prepare(os64_ui_widget_t *w, os64_ui_t *ui)
 	os64_font_status_t status = os64_ui_stage_caption(w, ui);
 	if (status != OS64_FONT_OK)
 		return status;
-	// An empty field stages no run, and its caret is at zero either way.
+	// An empty field's slot holds its placeholder's run (field_paint), so
+	// that is what is staged for it, and a paint in the new face lays
+	// nothing out.
+	if (tf->len == 0 && tf->placeholder_len > 0) {
+		void *run = (void *)0;
+		status = os64_ui_run_layout(ui, ui_role(w, OS64_FONT_ROLE_UI), tf->placeholder,
+		                            tf->placeholder_len, &run);
+		if (status != OS64_FONT_OK)
+			return status;
+		os64_ui_run_release(w->run_staged);
+		w->run_staged = run;
+	}
+	// An empty field's caret is at zero whatever run is staged.
 	line_geom_t g = geom_whole(tf->buf, tf->len);
-	g.run = w->run_staged;
+	g.run = tf->len > 0 ? w->run_staged : (void *)0;
 	int32_t cx = 0;
 	status = geom_caret(&g, tf->cursor, &cx);
 	if (status != OS64_FONT_OK)
 		return status;
 	os64_gui_rect_t planned = os64_ui_widget_planned_bounds(w);
-	tf->left_staged = (int32_t)scroll_to_show(0, cx,
-	                                          planned.w - 2 * field_inset(&ui->theme));
+	tf->left_staged = (int32_t)scroll_to_show(0, cx, field_inner(tf, &ui->theme, planned).w);
 	return OS64_FONT_OK;
 }
 
@@ -551,21 +585,34 @@ static void field_metrics(os64_ui_widget_t *w, os64_ui_t *ui)
 	w->natural_h = ui_control_min_height(ui, ui_role(w, OS64_FONT_ROLE_UI));
 }
 
+// Colour `ink` laid at `alpha` of 255 over the opaque `paper`,
+// os64_draw_blend's sum: at 255 it is itself.
+static uint32_t field_ink_over(uint32_t ink, uint32_t alpha, uint32_t paper)
+{
+	uint32_t out = 0;
+	for (int shift = 0; shift < 24; shift += 8) {
+		uint32_t c = (ink >> shift) & 0xff, under = (paper >> shift) & 0xff;
+		out |= ((c * alpha + under * (255 - alpha) + 127) / 255) << shift;
+	}
+	return out;
+}
+
 static void field_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,
                         const os64_ui_theme_t *t)
 {
 	os64_ui_textfield_t *tf = (os64_ui_textfield_t *)w;
 	os64_ui_t *ui = os64_ui_of(w);
-	os64_draw_fill_rect(&ctx->surf, w->bounds, t->panel_bg);
-	os64_draw_fill_round_rect(&ctx->surf, w->bounds, t->control_radius, t->field_bg);
-	uint32_t border = w->focused ? t->field_border_focus : t->field_border;
-	os64_draw_round_rect(&ctx->surf, w->bounds, t->control_radius, border, border);
+	// A bare field's box is the app's, drawn before it.
+	if (!tf->bare) {
+		os64_draw_fill_rect(&ctx->surf, w->bounds, t->panel_bg);
+		os64_draw_fill_round_rect(&ctx->surf, w->bounds, t->control_radius, t->field_bg);
+		uint32_t border = w->focused ? t->field_border_focus : t->field_border;
+		os64_draw_round_rect(&ctx->surf, w->bounds, t->control_radius, border, border);
+	}
 
-	int32_t inset = field_inset(t);
-	os64_gui_rect_t inner = { w->bounds.x + inset, w->bounds.y,
-	                          w->bounds.w - 2 * inset, w->bounds.h };
+	os64_gui_rect_t inner = field_inner(tf, t, w->bounds);
 	int32_t row = os64_ui_font_row_height(ui, ui_role(w, OS64_FONT_ROLE_UI));
-	int32_t ty = w->bounds.y + (w->bounds.h - row) / 2;
+	int32_t ty = inner.y + (inner.h - row) / 2;
 
 	// ONE rendering for the whole paint, chosen here: the text and the
 	// caret are both drawn from it, so they cannot disagree about where
@@ -576,8 +623,36 @@ static void field_paint(os64_ui_widget_t *w, os64_draw_ctx_t *ctx,
 	if (tf->rescroll)
 		field_scroll_caret(tf, ui, &g);
 	int32_t origin = inner.x - tf->left_px;
-	os64_ui_draw_run(ui, g.run, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner,
-	                 origin, ty, tf->buf, tf->len, t->field_fg, t->field_bg);
+	// A bare field's text and placeholder are in the inks the app's paint
+	// handed in, since its paint laid the paper they are written on.
+	bool inked = tf->bare && tf->inks.inked;
+	if (tf->bare)
+		os64_ui_draw_run_over(ui, g.run, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner,
+		                      origin, ty, inked ? tf->inks.fg : t->field_fg,
+		                      inked ? tf->inks.fg_alpha : 255);
+	else
+		os64_ui_draw_run(ui, g.run, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner,
+		                 origin, ty, tf->buf, tf->len, t->field_fg, t->field_bg);
+	// An empty field shows its placeholder from its start, its run kept in
+	// the slot the text's would use, so a paint of the same empty field
+	// lays nothing out (field_geom). One the face refuses is not drawn. Its
+	// colour is laid over the background this paint fills the field with,
+	// which is the disabled one for a field that is not enabled; a bare
+	// field's, in its ink at its alpha over the pixels already there.
+	void *ph = NULL;
+	if (tf->len == 0 && tf->placeholder_len > 0 &&
+	    os64_ui_run_resolve(ui, &w->run, ui_role(w, OS64_FONT_ROLE_UI), tf->placeholder,
+	                        tf->placeholder_len, &ph) == OS64_FONT_OK) {
+		if (tf->bare)
+			os64_ui_draw_run_over(ui, ph, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner, inner.x,
+			                      ty, inked ? tf->inks.placeholder_fg : tf->placeholder_fg,
+			                      inked ? tf->inks.placeholder_alpha : tf->placeholder_alpha);
+		else
+			os64_ui_draw_run(ui, ph, ui_role(w, OS64_FONT_ROLE_UI), &ctx->surf, inner, inner.x, ty,
+			                 tf->placeholder, tf->placeholder_len,
+			                 field_ink_over(tf->placeholder_fg, tf->placeholder_alpha, t->field_bg),
+			                 t->field_bg);
+	}
 
 	if (tf->selected && tf->anchor != tf->cursor) {
 		size_t lo = tf->anchor < tf->cursor ? tf->anchor : tf->cursor;
@@ -636,7 +711,7 @@ static bool field_event(os64_ui_widget_t *w, os64_ui_t *ui,
 			if (tf->rescroll)
 				field_scroll_caret(tf, ui, &g);
 			// A scroll still in the old face places nothing.
-			int32_t x = ev->mouse.x - w->bounds.x - field_inset(t) + tf->left_px;
+			int32_t x = ev->mouse.x - field_inner(tf, t, w->bounds).x + tf->left_px;
 			if (!tf->rescroll && geom_hit(&g, x > 0 ? x : 0, &at) == OS64_FONT_OK)
 				tf->cursor = at;
 		}
@@ -815,6 +890,47 @@ void os64_ui_textfield_set(os64_ui_t *ui, os64_ui_textfield_t *tf,
 	tf->left_px = 0;
 	field_keep_caret_visible(tf, ui);   // the caret is at the END of a long path
 	os64_ui_mark_dirty(ui, &tf->w);
+}
+
+void os64_ui_textfield_placeholder(os64_ui_t *ui, os64_ui_textfield_t *tf,
+                                   const char *text, uint32_t fg, uint8_t alpha)
+{
+	tf->placeholder = text;
+	tf->placeholder_len = text ? os64_strlen(text) : 0;
+	tf->placeholder_fg = fg;
+	tf->placeholder_alpha = alpha;
+	os64_ui_mark_dirty(ui, &tf->w);
+}
+
+void os64_ui_textfield_bare(os64_ui_t *ui, os64_ui_textfield_t *tf, bool bare, int32_t left,
+                            int32_t top, int32_t right, int32_t bottom)
+{
+	if (!bare)
+		left = top = right = bottom = 0;
+	left = left > 0 ? left : 0;
+	top = top > 0 ? top : 0;
+	right = right > 0 ? right : 0;
+	bottom = bottom > 0 ? bottom : 0;
+	if (tf->bare == bare && tf->bare_left == left && tf->bare_top == top && tf->bare_right == right &&
+	    tf->bare_bottom == bottom)
+		return;
+	tf->bare = bare;
+	tf->bare_left = left;
+	tf->bare_top = top;
+	tf->bare_right = right;
+	tf->bare_bottom = bottom;
+	tf->rescroll = true;
+	os64_ui_mark_dirty(ui, &tf->w);
+}
+
+void os64_ui_textfield_inks(os64_ui_textfield_t *tf, uint32_t fg, uint8_t fg_alpha,
+                            uint32_t placeholder_fg, uint8_t placeholder_alpha)
+{
+	tf->inks.inked = true;
+	tf->inks.fg = fg;
+	tf->inks.fg_alpha = fg_alpha;
+	tf->inks.placeholder_fg = placeholder_fg;
+	tf->inks.placeholder_alpha = placeholder_alpha;
 }
 
 void os64_ui_textfield_select_all(os64_ui_t *ui, os64_ui_textfield_t *tf)

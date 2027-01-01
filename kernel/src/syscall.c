@@ -18,6 +18,7 @@
 #include "memory/paging.h"
 #include "memory/kmalloc.h"
 #include "memory/vma.h"   // call_in_kernel_context
+#include "memory/frame_batch.h"   // unmap releases its frames a batch at a time
 #include "log.h"
 #include "os64/klog.h"     // os64_logent_t — klog_read's out-struct (abi)
 #include "thread_join.h"   // the object behind HANDLE_THREAD
@@ -3793,24 +3794,30 @@ static uint64_t syscall_unmap(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 
 	// Give back every page that was actually faulted in. paging_unmap_page
 	// invlpg's locally; pages never touched have no PTE and nothing to free.
+	// The frames go back a batch at a time (frame_batch.h): one broadcast
+	// tells the other CPUs to drop a batch's translations, cleared before
+	// it, and the batch is released after it.
 	//
-	// EACH PAGE UNDER signalLock (Codex #29 rd8). Signal delivery writes a
-	// frame onto the target thread's user stack through the HHDM alias, which
-	// is dereferenceable only while the page is ALLOCATED — so a sibling
-	// thread that pivoted RSP into a map()'d region and then raced unmap()
-	// here could free the page between delivery's resolve and its store, and
-	// that store would take a ring-0 #PF. Ring 3 must not be able to panic
-	// the kernel by racing its own address space. The lock is what delivery
-	// holds across its frame writes (see task.h), so taking it here is the
-	// whole barrier.
+	// EACH PAGE'S CLEAR UNDER signalLock (Codex #29 rd8). Signal delivery
+	// writes a frame onto the target thread's user stack through the HHDM
+	// alias, which is dereferenceable only while the page is ALLOCATED — so
+	// a sibling thread that pivoted RSP into a map()'d region and then raced
+	// unmap() here must never see a frame freed between delivery's resolve
+	// and its store, or that store would take a ring-0 #PF. Ring 3 must not
+	// be able to panic the kernel by racing its own address space. Delivery
+	// resolves and stores inside one hold of the lock (see task.h), and
+	// re-resolves before every 8-byte store: with the clear inside a hold of
+	// its own, delivery either stores before the clear, into a frame that
+	// stays the task's until its batch is released, or resolves nothing
+	// after it. So the release needs no hold, and runs outside it, where a
+	// full batch is made room for before the next page's hold is taken
+	// (TLB_BATCH.md § 5 tables every reader that resolves a task's entry and
+	// then touches the frame).
 	//
-	// PER PAGE, not around the loop: wrapping a large region in one
-	// irqsave hold would keep IF=0 across every free and its TLB-shootdown
-	// broadcast — seconds of a wedged core on a big unmap. One uncontended
-	// spinlock round-trip per page is noise next to the IPI already there.
-	// Per-page is sufficient because signal_write_user RE-RESOLVES before
-	// every 8-byte store, so the only fatal window is one resolve→store
-	// pair, and that pair is entirely inside delivery's own hold.
+	// PER PAGE, not around the loop: one hold around a large region would
+	// keep signal delivery and every fault of the task's other threads
+	// waiting for the whole walk. One uncontended spinlock round-trip per
+	// page is noise next to the clear itself.
 	//
 	// What this deliberately does NOT prevent: a free landing BETWEEN two
 	// deliveries, so a program that unmaps the stack it is about to be
@@ -3821,10 +3828,12 @@ static uint64_t syscall_unmap(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	// AND EACH PAGE'S WALK AND REMOVAL UNDER THE TASK'S PAGE LOCK, inside
 	// signalLock (the order task.h gives), so a fault's publish lands wholly
 	// before the walk (and the page is freed here) or wholly after it (and
-	// finds the mapping delisted). The frame is freed after the page lock is
-	// released, still under signalLock.
+	// finds the mapping delisted).
+	frame_batch_t batch;
+	frame_batch_begin(&batch, &kFrameBatchOps);
 	for (uintptr_t va = vma->start; va < vma->end; va += PAGE_SIZE)
 	{
+		frame_batch_make_room(&batch);
 		uint64_t uf = spinlock_acquire_irqsave(&task->signalLock);
 		uint64_t pf = counted_lock_acquire(&task->pageLock);
 		uintptr_t phys = paging_walk_paging_table((pt_entry_t *)task->pml4v, va);
@@ -3832,12 +3841,11 @@ static uint64_t syscall_unmap(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 		if (present)
 			paging_unmap_page((pt_entry_t *)task->pml4v, va);
 		counted_lock_release(&task->pageLock, pf);
-		// The allocator choke point: also HHDM-unmaps + TLB-shoots the
-		// kernel alias, per the lazy-HHDM rules.
 		if (present)
-			free_memory(phys);
+			frame_batch_add(&batch, phys);   // a store: the batch has room
 		spinlock_release_irqrestore(&task->signalLock, uf);
 	}
+	frame_batch_end(&batch);
 
 	printd(DEBUG_SYSCALL, "unmap: task %s: region 0x%016lx-0x%016lx released\n",
 	       task->exename, vma->start, vma->end);
@@ -5464,18 +5472,22 @@ static uint64_t syscall_klog_read(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 	return ok ? (uint64_t)got : SYSCALL_RESULT_BAD_USER_DATA;
 }
 
-// thread(entry, arg, exit_stub, name) — os64's first ring-3 threads.
+// thread(entry, arg, exit_stub, name, stack_bytes) — os64's first ring-3
+// threads.
 //
 // Everything the new thread needs already existed: createThread gives it
 // its own guarded user and kernel stacks at unique task-local addresses,
 // and the scheduler has always scheduled THREADS. All that was missing
 // was a way to ask. See os64/syscall_numbers.h for the API argument and
 // thread_join.h for why the handle points at a join object. `name` (arg3)
-// is os64/thread_name.h's, NULL for unnamed.
+// is os64/thread_name.h's, NULL for unnamed. `stack_bytes` (arg4) is the
+// ring-3 stack's size: 0 for THREAD_USER_STACK_SIZE, or from that up to
+// THREAD_USER_STACK_MAX, which the thread gets exactly (rounded up to a
+// page) or no thread is made (WORKERS.md § The thread's stack).
 static uint64_t syscall_thread(uint64_t arg0, uint64_t arg1, uint64_t arg2,
     uint64_t arg3, uint64_t arg4, uint64_t arg5)
 {
-	(void)arg4; (void)arg5;
+	(void)arg5;
 
 	core_local_storage_t *cls = get_core_local_storage();
 	task_t *task = cls ? cls->task : NULL;
@@ -5505,12 +5517,25 @@ static uint64_t syscall_thread(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 		return SYSCALL_RESULT_BAD_USER_DATA;
 	}
 
-	// THE NAME FIRST, so a refusal leaves nothing behind: no park, no
-	// handle, no thread. It is copied once into the kernel and checked
-	// there, so what is checked is what the thread keeps whatever ring 3
-	// does to its buffer meanwhile. The length scan only tells "too long"
-	// (INVALID, a rule) from "cannot be read" (BAD_USER_DATA); the copy
-	// checks its own terminator, because the buffer may change between them.
+	// THE STACK'S SIZE, a rule like the name's, so it is refused before
+	// anything is made. A caller sizes what it runs on the thread by what it
+	// asked, so a size outside the rule is refused rather than given the
+	// default: a thread with less stack than its caller believes is a guard
+	// fault far from the cause.
+	if (arg4 != 0 && (arg4 < THREAD_USER_STACK_SIZE || arg4 > THREAD_USER_STACK_MAX))
+	{
+		printd(DEBUG_THREAD, "syscall_thread: %s asked for a %lu-byte stack, outside %u..%u — refused\n",
+		       task->exename, arg4, THREAD_USER_STACK_SIZE, THREAD_USER_STACK_MAX);
+		return SYSCALL_RESULT_INVALID;
+	}
+
+	// THE NAME, before anything is made, so a refusal leaves nothing behind:
+	// no park, no handle, no thread. It is copied once into the kernel and
+	// checked there, so what is checked is what the thread keeps whatever
+	// ring 3 does to its buffer meanwhile. The length scan only tells "too
+	// long" (INVALID, a rule) from "cannot be read" (BAD_USER_DATA); the
+	// copy checks its own terminator, because the buffer may change between
+	// them.
 	char name[OS64_THREAD_NAME_MAX];
 	name[0] = '\0';
 	if (arg3 != 0)
@@ -5582,7 +5607,7 @@ static uint64_t syscall_thread(uint64_t arg0, uint64_t arg1, uint64_t arg2,
 		printd(DEBUG_THREAD, "syscall_thread: %s out of handles; no thread made\n", task->exename);
 		return SYSCALL_RESULT_INVALID;
 	}
-	thread_join_t *j = thread_join_create(task, arg0, arg1, arg2, name[0] ? name : NULL);
+	thread_join_t *j = thread_join_create(task, arg0, arg1, arg2, name[0] ? name : NULL, arg4);
 	if (j == NULL)
 	{
 		(void)handle_cancel_reserved(task, h);

@@ -1,0 +1,47 @@
+<!DOCTYPE html><meta charset=utf-8><title>F37: what is DRAWN of an svg whose viewBox or preserveAspectRatio cannot be read</title>
+<!-- Builder F37. Each case is a small svg of our own, drawn as an image into a 120 by 40 canvas and its pixels read
+     back: three rows of 120 characters (y = 3, 12, 30), 'r', 'g' or 'b' for a pixel of the red, green or blue shape at
+     three quarters of full ink or more, '.' at a quarter or less, '?' between; then the markup, which is what
+     tools/test_yonder_svg_view_draw.inc draws. A name says where the attributes are (root: the svg itself, 120 by 40;
+     nest: an svg inside it; sym: a symbol a use shows; img: a root 60 by 20 drawn at 120 by 40, as an img would be),
+     which attribute is on trial (vb viewBox, par preserveAspectRatio beside a viewBox of 0 0 20 10), and its number.
+     Served by svgt_cap.sh. -->
+<body>
+<script>
+var out=[], who=new URLSearchParams(location.search).get('c')||'x';
+var hold=new Image(); hold.style.display='none'; hold.src='/hold?c='+who; document.body.append(hold);
+var S='<rect width="6" height="6" fill="#f00"/><rect x="8" y="2" width="10" height="20" fill="#0f0"/><rect x="24" y="2" width="30" height="14" fill="#00f"/>';
+var V=['0 0 20 10','none','0 0 20px 10','0 0 20','0 0 -20 10','0 0 20 -10','0 0 20 10 5','a b c d','','  ','0,0,20,10','0,0,20,10,',
+ ',0 0 20 10','  0 0 20 10  ','0 0 20 10;','0 0 NaN 10','0 0 1e40 10','0 0 0 10','0 0 20 0','0 0 20% 10','0 0 2e1 10','0 0 20. 10','0,,0 20 10','0 0 20 10 x','-4 -2 20 10','1e-50 0 20 10','0 0 1e-50 10','.0 -.0 2.0e+1 1e1','0 0 20 1e39','0 0 20e 10'];
+var P=[null,'','word','xMidYMid meat','xMinYMin meat','xMinYMin meet extra','xminymin','defer xMinYMin','xMinYMin slice','none slice','none word','none',
+ 'xMinYMin,slice','xMinYMin meetx','  xMinYMin  meet  ','xMinYMin slice junk','meet','slice','xMinYMinslice','xMaxYMax slice','xMinYMinx','none none','NONE','xMinYMinmeet','noneslice','xMaxYMax\tslice','none meet','xMinYMin slicex'];
+var C=[];
+function attrs(v,p){ return 'viewBox="'+v+'"'+(p===null?'':' preserveAspectRatio="'+p+'"'); }
+function add(name,a){
+ var X='xmlns="http://www.w3.org/2000/svg"';
+ C.push(['root.'+name,'<svg '+X+' width="120" height="40" '+a+'>'+S+'</svg>']);
+ C.push(['nest.'+name,'<svg '+X+' width="120" height="40"><svg x="10" y="2" width="90" height="34" '+a+'>'+S+'</svg></svg>']);
+ C.push(['sym.'+name,'<svg '+X+' width="120" height="40"><symbol id="s" '+a+'>'+S+'</symbol><use href="#s" x="10" y="2" width="90" height="34"/></svg>']);
+ C.push(['img.'+name,'<svg '+X+' width="60" height="20" '+a+'>'+S+'</svg>']);
+}
+V.forEach(function(v,i){ add('vb'+i,attrs(v,null)); });
+P.forEach(function(p,i){ add('par'+i,attrs('0 0 20 10',p)); });
+C.push(['root.novb','<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">'+S+'</svg>']);
+C.push(['img.novb','<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20">'+S+'</svg>']);
+C.push(['root.parnovb','<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" preserveAspectRatio="word">'+S+'</svg>']);
+C.push(['nest.both','<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="none"><svg x="10" y="2" width="90" height="34" viewBox="0 0 20 10" preserveAspectRatio="word">'+S+'</svg></svg>']);
+function one(i){
+ if(i==C.length){ var x=new XMLHttpRequest(); x.open('POST','/report?c='+who,true); x.send(out.join('\n')+'\nDONE\n'); return; }
+ var im=new Image();
+ im.onerror=function(){ out.push(C[i][0]+'|no image'); one(i+1); };
+ im.onload=function(){
+  var c=document.createElement('canvas'); c.width=120; c.height=40; var g=c.getContext('2d'); g.drawImage(im,0,0,120,40);
+  var rows=[3,12,30].map(function(y){ var d=g.getImageData(0,y,120,1).data, s='';
+   for(var x=0;x<120;x++){ var p=x*4, a=d[p+3], m=Math.max(d[p],d[p+1],d[p+2]);
+    s+=a<=63?'.':a<192||m<192?'?':d[p]==m?'r':d[p+1]==m?'g':'b'; } return s; });
+  out.push(C[i][0]+'|'+rows.join('|')+'|'+C[i][1]);
+  one(i+1); };
+ im.src='data:image/svg+xml,'+encodeURIComponent(C[i][1]);
+}
+window.addEventListener('DOMContentLoaded',function(){setTimeout(function(){one(0)},300)});
+</script>

@@ -23,7 +23,7 @@ answers three questions:
 after a `--`.)
 
 A directory is read for its `*.txt` files, not below it: a kept page's
-`.html` and `.d/` beside its record are not records. Every record is read
+`.html`, `.d/` and `.net/` beside its record are not records. Every record is read
 through tools/yonder_records.py, the one reader of page files, which
 judges it whole and says its State. A CENSUS IS NOT A DIFF: it counts
 every page yonder recorded, a record marked unjudged included (lines
@@ -185,7 +185,8 @@ def failure_key(what, message):
     failed) and its message. A picture's and a font's message begins with
     the file's own address, which would make every one unique, so for
     those (and their fetches') the reason after the last `: ` is the
-    message. A media element's is its class and its reason, without the
+    message. A sheet's is all that follows its address, which ends at the
+    first `: `, since its reason may hold one. A media element's is its class and its reason, without the
     address, the element or the details in brackets after it."""
     kind = what.split(' ', 1)[0]
     if kind == 'media':
@@ -194,6 +195,8 @@ def failure_key(what, message):
             return kind, m.group(1) + ': ' + m.group(2)
     if kind in ('picture', 'font', 'picture-fetch', 'font-fetch') and ': ' in message:
         message = message.rsplit(': ', 1)[1]
+    if kind == 'sheet' and ': ' in message:
+        message = message.split(': ', 1)[1]
     return kind, message
 
 

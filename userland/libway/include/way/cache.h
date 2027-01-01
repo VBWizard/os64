@@ -134,8 +134,9 @@ typedef way_said_t (*way_request_value_t)(void *ctx, const char *name, size_t nl
 
 // What the request said of each header `vary` (a response's Vary value)
 // names, as lines into `out`: "name: =value\r\n" for one it sent, "name:
-// -\r\n" for one it did not — but Accept-Encoding, which libfetch asks for
-// the same way every time. The length written; SIZE_MAX when `vary` is `*`,
+// -\r\n" for one it did not — but Accept-Encoding, which makes no
+// difference to a body kept decoded: a request with a Range asks for no
+// encoding, and any other for gzip. The length written; SIZE_MAX when `vary` is `*`,
 // or names a header `value_of` cannot say, or the lines do not fit.
 size_t way_vary_lines(const char *vary, way_request_value_t value_of, void *ctx, char *out, size_t cap);
 // Whether a request says, of each header `lines` (way_vary_lines') names,
@@ -231,6 +232,13 @@ typedef struct {
     int32_t status;
     char content_type[HTTP_TYPE_MAX];
     char charset[HTTP_CHARSET_MAX];
+    // Its response was heard and its policies ask nothing (way/csp.h): what
+    // a worker's own script needs to know before it runs from here. False
+    // for a reply whose keeper did not listen.
+    bool no_policy;
+    // Its Referrer-Policy, WAY_POLICY_UNSAID for none, and for one kept
+    // before entries said it.
+    way_policy_t referrer_policy;
     way_keep_t keep;
 } way_entry_t;
 

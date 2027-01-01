@@ -33,6 +33,8 @@ void *os64_malloc(size_t size)
     block->metadata.size = size;
     return block + 1;
 }
+// A region is what the caller would book on os64; there are none here.
+void *os64_malloc_from(size_t size, const void *caller) { (void)caller; return os64_malloc(size); }
 size_t os64_malloc_size(const void *pointer) { return ((const Block *)pointer)[-1].metadata.size; }
 void os64_free(void *pointer) { if (pointer) free((Block *)pointer - 1); }
 void *os64_realloc(void *pointer, size_t size)

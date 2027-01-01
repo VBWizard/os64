@@ -55,8 +55,9 @@ typedef struct {
 } os64_font_engine_options_t;
 
 typedef enum {
-    /* Backend's normal grayscale hinting. The selected FreeType build uses
-     * the autofitter for TrueType and native Adobe hinting for CFF outlines. */
+    /* Backend's normal grayscale hinting. The selected FreeType build hints
+     * a TrueType face by its own instructions, or by the autofitter when it
+     * carries none, and uses native Adobe hinting for CFF outlines. */
     OS64_FONT_HINT_NORMAL = 0,
     /* Disable both native hinting and autohinting. */
     OS64_FONT_HINT_NONE = 1
@@ -66,6 +67,21 @@ typedef struct {
     uint32_t pixel_height; /* 1..OS64_FONT_PIXEL_MAX, nominal em size */
     os64_font_hint_t hint;
 } os64_font_face_options_t;
+
+/* OpenType tag in big-endian numeric order. All coordinates are signed
+ * 16.16. normalized is the blend after avar, in [-1,1]. */
+#define OS64_FONT_AXES_MAX 16u
+typedef struct {
+    uint32_t tag;
+    int32_t minimum, def, maximum, value, normalized;
+} os64_font_axis_t;
+
+typedef struct {
+    uint32_t count;
+    os64_font_axis_t axes[OS64_FONT_AXES_MAX];
+} os64_font_instance_t;
+
+typedef struct { uint32_t tag; int32_t value; } os64_font_setting_t;
 
 typedef struct os64_font_engine os64_font_engine_t;
 typedef struct os64_font_face os64_font_face_t;
@@ -85,6 +101,15 @@ typedef struct {
     char style[OS64_FONT_NAME_CAP];
     /* Nonnegative distances; line_height >= ascent + descent. */
     os64_font_pos_t ascent, descent, line_height;
+    /* Nonnegative widths at the face's size, what a text field's default
+     * width is measured in: the face's average advance (OS/2's
+     * xAvgCharWidth) and the width of the box every glyph fits in (head's
+     * xMax - xMin). A face without the average answers its '0''s advance,
+     * or else its widest advance, and then max_extent is 0: Blink adds the
+     * extent to a field's width only for a face with an average of its own,
+     * and 0 is how a reader knows. A face with an average but no box
+     * answers its widest advance for the box. */
+    os64_font_pos_t avg_advance, max_extent;
 } os64_font_face_info_t;
 
 typedef struct {
@@ -150,6 +175,23 @@ typedef struct {
     os64_font_status_t (*outline)(os64_font_face_t *,uint32_t glyph_index,size_t max_commands,
         os64_font_outline_emit_t emit,void *,os64_geometry_bounds_t *);
 
+    /* Optional v1 tail. Check struct_size and the pointer before use.
+     * Borrow WOFF2 for this call. Scratch counts against the engine cap.
+     * Success transfers a plain SFNT allocated separately via memory.alloc,
+     * releasable via memory.free(context, *out, *size) after engine teardown.
+     * Input and result each obey OS64_FONT_FILE_MAX. Failure clears both. */
+    os64_font_status_t (*unwrap_woff2)(os64_font_engine_t *, const uint8_t *bytes,
+                                      size_t length, uint8_t **out, size_t *size);
+
+    /* Optional v1 tail. An empty request uses file defaults. Ignore unknown
+     * tags and clamp known ones. The immutable result describes every axis
+     * in fvar order, or zero axes for static outlines. Both outputs required.
+     * The setting array is borrowed for this call and must have unique tags. */
+    os64_font_status_t (*face_open_instance)(
+        os64_font_engine_t *, const uint8_t *, size_t,
+        const os64_font_face_options_t *,
+        const os64_font_setting_t *, size_t,
+        os64_font_instance_t *, os64_font_face_t **);
 } os64_font_backend_t;
 
 /* The FreeType library exports this getter. Consumers check revision and

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""One deliberate break at a time to keep-alive and the presets' asking
+"""One deliberate break at a time to keep-alive, the presets' asking and
+naming a preset
 (docs/design/pending/WIRE.md § 2), against the harnesses that hold each
 rule: a mutant is CAUGHT when its harness fails, MISSED when it passes,
 which means a test is missing and gets written. A build failure is neither.
@@ -30,12 +31,14 @@ ORIGIN_C = 'userland/libway/origin.c'
 LOAD_C = 'userland/libway/load.c'
 JOB_C = 'userland/apps/yonder/fetch_job.c'
 AGENT_C = 'userland/apps/yonder/agent.c'
+SETTINGS_C = 'userland/apps/yonder/settings.c'
 FETCH = 'tools/test_fetch_host.sh'
 POOL = 'tools/test_fetch_pool_host.sh'
 WAYO = 'tools/test_way_origin_host.sh'
 WAYF = 'tools/test_way_fetch_host.sh'
 JOB = 'tools/test_yonder_fetch_job_host.sh'
 YONDER = 'tools/test_yonder_host.sh'
+SCRIPTS = 'tools/test_yonder_scripts_host.sh'
 
 # (name, file, old, new, harness). Each breaks one rule the design states;
 # none supplies a replacement expectation.
@@ -267,7 +270,13 @@ mutants = [
      'return m->mode == WAY_MODE_NO_CORS ? WAY_ORDER_NO_CORS : WAY_ORDER_CORS;', 'return WAY_ORDER_CORS;', WAYO),
     ('way-order-preflight-as-request', ORIGIN_C,
      '    if (m->preflight)\n        return WAY_ORDER_PREFLIGHT;\n', '', WAYO),
-    ('way-keep-alive-ignored', ORIGIN_C, '    return id != NULL && id->keep_alive;', '    return false && id;', WAYO),
+    ('way-order-reload-as-a-pages', ORIGIN_C, 'return m->reload || m->unopened ?', 'return m->unopened ?', YONDER),
+    ('way-order-window-alone-as-a-pages', ORIGIN_C, 'return m->reload || m->unopened ?', 'return m->reload ?', YONDER),
+    ('way-order-no-browser-row', ORIGIN_C,
+     '    if (order == WAY_ORDER_BROWSER && id->order[order] == NULL)\n        order = WAY_ORDER_NAVIGATE;\n', '', YONDER),
+    ('agent-browser-order-is-the-pages', AGENT_C,
+     '[WAY_ORDER_BROWSER] = kChromeBrowser', '[WAY_ORDER_BROWSER] = 0 ? kChromeBrowser : kChromeNavigate', YONDER),
+    ('way-keep-alive-ignored', ORIGIN_C,'    return id != NULL && id->keep_alive;', '    return false && id;', WAYO),
     ('way-hooks-accept', LOAD_C, '    if (accept != NULL)\n        opt->accept = accept;', '    (void)accept;', WAYF),
     ('way-hooks-order', LOAD_C,
      '    opt->order = way_identity_order(hooks->identity, &hooks->metadata);', '', WAYF),
@@ -280,6 +289,15 @@ mutants = [
      '    way_metadata_t m = h->metadata;\n    opt->order', JOB),
     ('job-fetch-accept', JOB_C,
      '        if (fields->accepts == 0 && preset != NULL)', '        if (false && preset != NULL)', JOB),
+    # Whose client hints go (WORKERS.md § Fetch)
+    ('hints-from-a-worker', ORIGIN_C, '!m->from_worker && ', '', WAYO),
+    ('hints-by-the-destination', ORIGIN_C, '!m->from_worker && ', 'm->dest != WAY_DEST_EMPTY && ', WAYO),
+    ('hints-with-a-workers-script', ORIGIN_C, ' && m->dest != WAY_DEST_WORKER;', ';', WAYO),
+    ('hints-with-a-preflight', ORIGIN_C,
+     'trustworthy && !m->preflight && ', 'trustworthy && ', WAYO),
+    ('hints-the-job-forgets-the-worker', JOB_C, '    h.metadata.from_worker = job->worker != 0;\n', '', JOB),
+    ('hints-every-job-is-a-workers', JOB_C,
+     'h.metadata.from_worker = job->worker != 0;', 'h.metadata.from_worker = true;', JOB),
     # The table
     ('table-chrome-webp', AGENT_C,
      '[WAY_DEST_IMAGE] = "image/*,*/*;q=0.8"', '[WAY_DEST_IMAGE] = "image/webp,image/*,*/*;q=0.8"', YONDER),
@@ -291,7 +309,17 @@ mutants = [
      '"User-Agent, Accept, Accept-Language, Accept-Encoding, Connection, Referer, Origin, Sec-Fetch-Dest, "',
      YONDER),
     ('table-chrome-silent', AGENT_C,
-     '.reload_cache_control = "max-age=0", .keep_alive = true,', '.reload_cache_control = "max-age=0",', YONDER),
+     '.fresh_cache_control = "max-age=0", .keep_alive = true,', '.fresh_cache_control = "max-age=0",', YONDER),
+    # A preset named in yonder.conf or typed in the Settings window
+    ('agent-name-is-literal', AGENT_C,
+     '        if (os64_streq(text, kPresets[i].name))\n            return kPresets[i].agent;', '        ;', YONDER),
+    ('agent-name-any-is-the-first', AGENT_C,
+     '        if (os64_streq(text, kPresets[i].name))\n', '        if (os64_streq(text, kPresets[i].name) || text[0] != 0)\n', YONDER),
+    ('agent-name-not-in-the-file', AGENT_C, '    return yonder_agent_named(agent);', '    return agent;', YONDER),
+    ('agent-retired-is-its-name', AGENT_C, '            return yonder_agent_named(kRetired[i].now);',
+     '            return kRetired[i].now;', YONDER),
+    ('agent-name-typed-is-literal', SETTINGS_C, 'yonder_agent_keep(yonder_agent_named(typed))',
+     'yonder_agent_keep(typed)', SCRIPTS),
 ]
 
 caught, missed, unbuilt = [], [], []

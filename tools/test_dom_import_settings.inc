@@ -27,7 +27,7 @@ static void dom_import_settings_cases(void)
         CeFixture f;if(!ce_open(&f,policy,4)){ce_close(&f);continue;}
         dom_import_base[0]=0;dom_import_loads=0;dom_import_realm=99;os64_js_outcome_t out;
         for(unsigned i=0;i<5;i++) {
-            os64_js_module_loader_t loader={(void *)(uintptr_t)i,dom_import_resolve,dom_import_load};
+            os64_js_module_loader_t loader={(void *)(uintptr_t)i,dom_import_resolve,dom_import_load,NULL,NULL};
             check(os64_js_realm_set_module_loader(ce_realms[i],OS64_JS_ABI_ID,&loader,&out)==OS64_JS_OK,
                   "import DOM: distinct realm loaders configured");
         }

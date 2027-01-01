@@ -4,8 +4,8 @@
  * randomUUID, over the host's entropy (options.entropy; yonder's is
  * /dev/random, through libtls's door), and `subtle`, SubtleCrypto and
  * CryptoKey, which are subtle.c's (WEB_CRYPTO.md). randomUUID and subtle are
- * [SecureContext]: they exist only in a secure context, as the window's
- * browsing context answers it (browsing.c's d_secure_context, the answer
+ * [SecureContext]: they exist only in a secure context, window's or
+ * worker's, as browsing.c's d_secure_context answers it (the answer
  * isSecureContext reads), and so do the SubtleCrypto and CryptoKey
  * interfaces.
  *
@@ -25,14 +25,33 @@ enum { C_GET_RANDOM_VALUES, C_RANDOM_UUID, W_CRYPTO };
 
 bool d_crypto_entropy(os64_dom_t *dom, JSContext *ctx, uint8_t *out, size_t length)
 {
+    static const char refused[] = "This browser could not read the system's randomness";
     if (length == 0) return true;
-    if (!d_require_active(dom, ctx)) return false;
+    /* A retired window's randomness comes from a live member of its
+     * cluster, as Chrome 159 fills for a removed frame (frames-f3 kit
+     * chrome_f36b_w.txt, "W crypto randomUUID"); with no member live it is
+     * refused as a host with none is. Work done, so no quiet act. A window
+     * that retires while its host is asked starts again here, and its
+     * host's bytes are not used. */
+    d_owner_t owner = d_owner_look(dom, ctx);
+    if (owner.is == D_OWNER_INERT) {
+        os64_dom_cluster_t *cluster = dom->cluster;
+        for (size_t i = 0; cluster != NULL && i < cluster->count; ++i)
+            if (cluster->members[i] != dom && d_delivery_active(cluster->members[i]))
+                return d_crypto_entropy(cluster->members[i], ctx, out, length);
+        d_error(ctx, "OperationError", refused);
+        return false;
+    }
+    if (owner.is != D_OWNER_LIVE) return false;
     uint8_t *scratch = d_alloc(dom, length);
     if (scratch == NULL) {
         d_error(ctx, "QuotaExceededError", "crypto quota exceeded");
         return false;
     }
-    if (!d_provider_begin(dom, ctx)) { d_free(dom, scratch); return false; }
+    if ((owner = d_owner_borrow(dom, ctx)).is != D_OWNER_LIVE) {
+        d_free(dom, scratch);
+        return owner.is == D_OWNER_INERT && d_crypto_entropy(dom, ctx, out, length);
+    }
     bool got = dom->options.entropy != NULL && dom->options.entropy(dom->options.host_opaque, scratch, length);
     bool active = d_delivery_active(dom);
     got = got && active;
@@ -42,8 +61,8 @@ bool d_crypto_entropy(os64_dom_t *dom, JSContext *ctx, uint8_t *out, size_t leng
     for (size_t i = 0; i < length; i++) v[i] = 0;
     d_free(dom, scratch);
     d_provider_leave(dom);
-    if (!active) return d_require_active(dom, ctx);
-    if (!got) d_error(ctx, "OperationError", "This browser could not read the system's randomness");
+    if (!active) return d_crypto_entropy(dom, ctx, out, length);
+    if (!got) d_error(ctx, "OperationError", refused);
     return got;
 }
 
@@ -212,11 +231,11 @@ int d_crypto_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JSValue prototype;
     if (take_buffer_getters(dom, ctx, global) < 0) return -1;
     if (d_interface_class(dom, ctx, global, id, &crypto_class, &prototype) < 0 ||
-        d_method_named(dom, ctx, prototype, "getRandomValues", crypto_member, 1, C_GET_RANDOM_VALUES) < 0)
+        d_method(dom, ctx, prototype, "getRandomValues", crypto_member, 1, C_GET_RANDOM_VALUES) < 0)
         return -1;
-    /* [SecureContext]: on a page that is not one, the member is not there. */
+    /* [SecureContext]: where the global is not one, the member is not there. */
     if (d_secure_context(dom) &&
-        d_method_named(dom, ctx, prototype, "randomUUID", crypto_member, 0, C_RANDOM_UUID) < 0)
+        d_method(dom, ctx, prototype, "randomUUID", crypto_member, 0, C_RANDOM_UUID) < 0)
         return -1;
     JSValue crypto = JS_NewObjectClass(ctx, (int)id);
     dom->crypto = d_retain(dom, ctx, crypto);

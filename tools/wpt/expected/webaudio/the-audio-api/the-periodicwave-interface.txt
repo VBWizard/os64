@@ -1,0 +1,34 @@
+# WPT's webaudio/the-audio-api/the-periodicwave-interface in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh webaudio/the-audio-api/the-periodicwave-interface --update
+# rewrites [passing].
+[required]
+createPeriodicWaveInfiniteValuesThrows.html	createPeriodicWave with Infinity imag values should throw
+[excluded]
+[passing]
+createPeriodicWaveInfiniteValuesThrows.html	createPeriodicWave with Infinity imag values should throw
+createPeriodicWaveInfiniteValuesThrows.html	createPeriodicWave with Infinity real values should throw
+periodicWave.html	  context.createPeriodicWave(new Float32Array(1), new Float32Array(1)) threw IndexSizeError: "No such audio port or channel".
+periodicWave.html	  context.createPeriodicWave(new Float32Array(512), new Float32Array(4)) threw IndexSizeError: "No such audio port or channel".
+periodicWave.html	  context.createPeriodicWave(new Float32Array(8192), new Float32Array(8192)) did not throw an exception.
+periodicWave.html	  new PeriodicWave(context, { real : new Float32Array(1), imag : new Float32Array(1) }) threw IndexSizeError: "No such audio port or channel".
+periodicWave.html	  new PeriodicWave(context, { real : new Float32Array(8192), imag : new Float32Array(4) }) threw IndexSizeError: "No such audio port or channel".
+periodicWave.html	  new PeriodicWave(context, { real : new Float32Array(8192), imag : new Float32Array(8192) }) did not throw an exception.
+periodicWave.html	  rendering PeriodicWave is identical to the array AudioBuffer.
+periodicWave.html	# AUDIT TASK RUNNER FINISHED: 7 tasks ran successfully.
+periodicWave.html	# AUDIT TASK RUNNER STARTED.
+periodicWave.html	< [create with constructor] All assertions passed. (total 1 assertions)
+periodicWave.html	< [create with factory method] All assertions passed. (total 1 assertions)
+periodicWave.html	< [different length with constructor] All assertions passed. (total 1 assertions)
+periodicWave.html	< [different length with factory method] All assertions passed. (total 1 assertions)
+periodicWave.html	< [output test] All assertions passed. (total 1 assertions)
+periodicWave.html	< [too small with constructor] All assertions passed. (total 1 assertions)
+periodicWave.html	< [too small with factory method] All assertions passed. (total 1 assertions)
+periodicWave.html	Audit report
+periodicWave.html	Executing "create with constructor"
+periodicWave.html	Executing "create with factory method"
+periodicWave.html	Executing "different length with constructor"
+periodicWave.html	Executing "different length with factory method"
+periodicWave.html	Executing "output test"
+periodicWave.html	Executing "too small with constructor"
+periodicWave.html	Executing "too small with factory method"

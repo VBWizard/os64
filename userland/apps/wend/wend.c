@@ -645,7 +645,11 @@ static void view_layout(view_t *v)
 // is the form being sent, NULL for a GET. `referrer` is the page a link,
 // form or refresh was on, which the Referer names; NULL for none. `by` is
 // who started it; for anyone but the browser, `referrer` is the page it
-// started on.
+// started on. A reply with no content (204 or 205) is a load that shows
+// nothing, so false, and the last load's status code stays in
+// s_no_content (0 for every other outcome) for the caller that must tell
+// it from a failure.
+static int32_t s_no_content;
 static bool load(const char *url, view_t *out, os64_fetch_status_t *why,
                  const os64_page_request_t *request, const char *referrer, way_initiator_t by)
 {
@@ -661,6 +665,7 @@ static bool load(const char *url, view_t *out, os64_fetch_status_t *why,
         way_metadata_navigation(&leg.metadata, by, &from);
     }
     bool loaded = way_load(&leg, url, request, &out->way, why);
+    s_no_content = leg.no_content;
     os64_strcopy(s_way.status, sizeof(s_way.status), leg.status);
     if (!loaded)
         return false;
@@ -1394,7 +1399,17 @@ static int32_t session(const char *start)
     view_t view = { 0 };
     view.sel = -1;
     os64_fetch_status_t why = OS64_FETCH_OK;
-    if (!load(start, &view, &why, NULL, NULL, WAY_BY_BROWSER)) {
+    bool loaded = load(start, &view, &why, NULL, NULL, WAY_BY_BROWSER);
+    if (!loaded && s_no_content != 0) {
+        // A FIRST PAGE ANSWERED 204 OR 205 has nothing to show, but the
+        // server answered and nothing failed: the session opens on an empty
+        // page with the sentence under it, as for a body of nothing, at the
+        // address asked for, so its title names it and a reload asks again.
+        os64_strcopy(view.way.url, sizeof(view.way.url), start);
+        view_layout(&view);
+        loaded = view.page != NULL;
+    }
+    if (!loaded) {
         // THE FIRST PAGE IS THE COMMAND, and a command that failed owes an
         // exit code that says which thing to go and fix. An address nobody
         // could parse is the typist's to mend; everything else is the

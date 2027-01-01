@@ -4,7 +4,8 @@
  * out), a request for an element in no document, exitFullscreen, the
  * element removed or moved into another document while full screen, a
  * request for another element, the binding drained under a full-screen
- * element, and a document with no host. A fake host records what it was asked; the view step fires the
+ * element, and a document with no host. A fake host records what it was
+ * asked and told; the view step fires the
  * events, one a call. The page records each event it hears in L as
  * "type@where". */
 
@@ -17,9 +18,11 @@
 
 static struct {
     bool activated;
-    unsigned entered, left;
+    unsigned entered, left, steps_owed;
     const os64_html_node_t *asked;
 } fs_host;
+
+static void fs_step_owed(void *opaque) { (void)opaque; fs_host.steps_owed++; }
 
 static bool fs_consume(void *opaque)
 {
@@ -49,7 +52,7 @@ static DomFixture fs_fixture(bool with_host)
     os64_dom_options_t options = p2b_options(P2B_URL);
     DomFixture f = fixture_new(&options);
     if (fixture_ready(&f)) {
-        os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &fs_view, NULL, false};
+        os64_dom_view_provider_t view = {fake_view_read, fake_view_scroll, &fs_view, NULL, false, NULL, NULL, fs_step_owed, NULL};
         os64_dom_set_view(f.binding, &view);
         if (with_host)
             os64_dom_set_fullscreen(f.binding, &fs_provider);
@@ -72,7 +75,7 @@ static int fs_script(DomFixture *f, const char *body, const char *name)
 static void fs_steps(DomFixture *f, const char *what)
 {
     os64_js_outcome_t out;
-    for (int i = 0; i < 32 && os64_dom_view_step(f->binding, &out); i++) {
+    for (int i = 0; i < 32 && step_as_owed(f->binding, &out, what); i++) {
         if (out.status != OS64_JS_OK) fprintf(stderr, "%s: %s\n", what, out.message);
         check(out.status == OS64_JS_OK, what);
     }
@@ -99,6 +102,7 @@ static void dom_fullscreen_cases(void)
     fs_script(&f, "globalThis.R=[];v.requestFullscreen().then(()=>R.push('ok'),e=>R.push(e.name));",
               "fullscreen: a request without activation");
     check(fs_host.entered == 0, "fullscreen: the host is not asked without activation");
+    check(fs_host.steps_owed == 1, "fullscreen: and is told that the refusal waits on a view step");
     fs_steps(&f, "fullscreen: the refusal's task");
     fs_script(&f, "const h=heard();assert(h==='fullscreenerror@v fullscreenerror@doc webkitfullscreenerror@v "
                   "webkitfullscreenerror@doc','the error, bubbling, then the prefixed one: '+h);"

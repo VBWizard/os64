@@ -285,9 +285,11 @@ static void style_cases(void)
         "      tbody table-row-group valign=middle holds-block\n"
         "        tr table-row valign=middle holds-block\n"
         "          td table-cell padding=1/1/1/1 valign=middle\n"
-        "            input inline-block\n"
+        "            input inline-block font=sans size=13.33 color=#000000 bg=#ffffff padding=1/2/1/2 "
+        "border=2:inset:#767676 field=well\n"
         "            select inline-block\n"
-        "            textarea inline-block\n"
+        "            textarea inline-block font=mono size=13.33 color=#000000 bg=#ffffff padding=2/2/2/2 "
+        "border=1:solid:#767676 field=well\n"
         "            button inline-block align=center\n");
 
     // ── Quirks mode ─────────────────────────────────────────────────────

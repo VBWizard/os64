@@ -37,9 +37,10 @@ static void args_free(os64_dom_t *dom, Arg *args, int count)
     d_free(dom, args);
 }
 
-/* Node-or-string arguments, converted in order. False with the exception
- * thrown (a node from another document is appendChild's TypeError);
- * `*args` is NULL for none. */
+/* Node-or-string arguments, converted in order; a TrustedScript is its kept
+ * text, whatever the node (TRUSTED_TYPES.md § 3.1, row 15a). False with
+ * the exception thrown (a node from another document is appendChild's
+ * TypeError); `*args` is NULL for none. */
 static bool args_of(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *argv, Arg **args)
 {
     *args = NULL;
@@ -52,7 +53,7 @@ static bool args_of(os64_dom_t *dom, JSContext *ctx, int argc, JSValueConst *arg
         } else if (JS_GetOpaque(argv[i], dom->node_class) != NULL) {
             (*args)[i].node = d_node(dom, ctx, argv[i]);
             if ((*args)[i].node == NULL) { args_free(dom, *args, i); *args = NULL; return false; }
-        } else if (!d_string(dom, ctx, argv[i], &(*args)[i].text)) {
+        } else if (!d_trusted_string(dom, NULL, ctx, argv[i], D_TRUSTED_SCRIPT, NULL, &(*args)[i].text)) {
             args_free(dom, *args, i);
             *args = NULL;
             return false;
@@ -234,7 +235,7 @@ const os64_html_node_t *d_fragment_context(os64_dom_t *dom, const os64_html_node
 /* After the arguments are converted (the position, then the HTML or the
  * text, both strings; or the element). */
 static JSValue adjacent_steps(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *self, int magic,
-                              DString *word, const os64_html_node_t *element, const DString *text)
+                              DString *word, const os64_html_node_t *element, const DString *text, bool run)
 {
     const os64_html_node_t *parent = NULL, *before = NULL;
     int place = adjacent(ctx, self, word->data, &parent, &before);
@@ -256,8 +257,10 @@ static JSValue adjacent_steps(os64_dom_t *dom, JSContext *ctx, const os64_html_n
             os64_html_parse_fragment(dom->document, context, text->data, text->length, d_scripting(dom, parent), &status);
         if (fragment == NULL) return d_html_error(ctx, status);
         os64_html_hold(dom->document, fragment);
-        /* A script insertAdjacentHTML inserts never runs: it is born started. */
-        int placed = d_script_mark_tree(dom, fragment) < 0
+        /* A script insertAdjacentHTML inserts never runs, born started,
+         * unless a default policy's parser options run it (`run`). */
+        if (run) d_members_made(fragment);
+        int placed = !run && d_script_mark_tree(dom, fragment, true) < 0
             ? (d_error(ctx, "QuotaExceededError", "DOM script mark quota exceeded"), -1)
             : d_tree_change(dom, ctx, D_INSERT, parent, fragment, before);
         os64_html_release(dom->document, fragment);
@@ -286,6 +289,7 @@ static JSValue insert_adjacent(os64_dom_t *dom, JSContext *ctx, const os64_html_
 {
     if (argc < 2) return JS_ThrowTypeError(ctx, "insertAdjacent takes a position and what to insert");
     DString word = {0}, text = {0};
+    DHtmlOptions options = {0};
     const os64_html_node_t *element = NULL;
     if (!d_string(dom, ctx, argv[0], &word)) return JS_EXCEPTION;
     JSValue result = JS_EXCEPTION;
@@ -295,9 +299,14 @@ static JSValue insert_adjacent(os64_dom_t *dom, JSContext *ctx, const os64_html_
             JS_ThrowTypeError(ctx, "insertAdjacentElement takes an element");
             element = NULL;
         }
-        if (element != NULL) result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, element, NULL);
-    } else if (d_string(dom, ctx, argv[1], &text)) {
-        result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, NULL, &text);
+        if (element != NULL) result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, element, NULL, false);
+    } else if (magic == D_ADJACENT_HTML
+                   /* A Trusted Types sink (TRUSTED_TYPES.md § 3.1, row 3). */
+                   ? d_trusted_fragment(dom, self, ctx,
+                                        D_SINK_OF("Element", "insertAdjacentHTML", D_SINK_CALL, D_EMPTY_NONE),
+                                        argv[1], &options, &text)
+                   : d_string(dom, ctx, argv[1], &text)) {
+        result = adjacent_steps(d_owner(dom, self), ctx, self, magic, &word, NULL, &text, options.run);
     }
     d_string_free(dom, &text);
     d_string_free(dom, &word);
@@ -371,7 +380,7 @@ int d_root_options(JSContext *ctx, int argc, JSValueConst *argv)
         JS_ThrowTypeError(ctx, "GetRootNodeOptions must be an object");
         return -1;
     }
-    JSValue composed = JS_GetPropertyStr(ctx, argv[0], "composed");
+    JSValue composed = d_dictionary_get(ctx, argv[0], "composed");
     if (JS_IsException(composed)) return -1;
     int truth = JS_ToBool(ctx, composed);
     JS_FreeValue(ctx, composed);
@@ -432,7 +441,7 @@ static JSValue mixin_method(JSContext *ctx, JSValueConst this_value, int argc,
 /* ── Reflected attributes ─────────────────────────────────────────────── */
 
 enum { R_HIDDEN, R_LANG, R_DIR, R_TAB_INDEX, R_URL, R_CLASS_LIST, R_DATASET, R_CONNECTED,
-       R_TYPE, R_DEFER, R_NO_MODULE, R_REL, R_REL_LIST };
+       R_TYPE, R_DEFER, R_NO_MODULE, R_REL, R_REL_LIST, R_AUTOFOCUS };
 
 /* An element that can take focus without a tabindex: its tabIndex reads 0
  * where any other reads -1 (HTML § The tabindex attribute). */
@@ -500,7 +509,7 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
     const char *name = magic == R_HIDDEN ? "hidden" : magic == R_LANG ? "lang" : magic == R_DIR ? "dir" :
                        magic == R_TAB_INDEX ? "tabindex" : magic == R_CLASS_LIST ? "class" :
                        magic == R_TYPE ? "type" : magic == R_DEFER ? "defer" : magic == R_NO_MODULE ? "nomodule" :
-                       magic == R_REL || magic == R_REL_LIST ? "rel" :
+                       magic == R_REL || magic == R_REL_LIST ? "rel" : magic == R_AUTOFOCUS ? "autofocus" :
                        is_html(self, OS64_HTML_TAG_SCRIPT) || is_html(self, OS64_HTML_TAG_IFRAME) ? "src" : "href";
     if (magic == R_CLASS_LIST || magic == R_REL_LIST) {
         if (!set) return magic == R_CLASS_LIST ? d_class_list(dom, ctx, self) : d_rel_list(dom, ctx, self);
@@ -515,7 +524,7 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
     const os64_html_attr_t *attr = os64_html_attr(self, name);
     if (!set) {
         switch (magic) {
-        case R_HIDDEN: case R_DEFER: case R_NO_MODULE: return JS_NewBool(ctx, attr != NULL);
+        case R_HIDDEN: case R_DEFER: case R_NO_MODULE: case R_AUTOFOCUS: return JS_NewBool(ctx, attr != NULL);
         case R_DIR: return d_dir_value(ctx, self);
         case R_TAB_INDEX: {
             int32_t index;
@@ -528,7 +537,8 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
             if (attr == NULL) return JS_NewString(ctx, "");
             char *absolute = d_alloc(dom, OS64_DOM_URL_MAX);
             if (absolute == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
-            JSValue result = os64_dom_resolve(dom->document, dom->url, attr->value, absolute, OS64_DOM_URL_MAX)
+            JSValue result = os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute,
+                                              OS64_DOM_URL_MAX)
                 ? JS_NewString(ctx, absolute) : JS_NewString(ctx, attr->value);
             d_free(dom, absolute);
             return result;
@@ -536,7 +546,7 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
         default: return JS_NewString(ctx, attr != NULL ? attr->value : "");
         }
     }
-    if (magic == R_HIDDEN || magic == R_DEFER || magic == R_NO_MODULE) {
+    if (magic == R_HIDDEN || magic == R_DEFER || magic == R_NO_MODULE || magic == R_AUTOFOCUS) {
         int on = JS_ToBool(ctx, value);
         if (on < 0) return JS_EXCEPTION;
         return set_attribute(dom, ctx, self, name, "", 0, !on);
@@ -549,7 +559,13 @@ static JSValue reflect(JSContext *ctx, JSValueConst this_value, int argc,
         return set_attribute(dom, ctx, self, name, digits, os64_strlen(digits), false);
     }
     DString text = {0};
-    if (!d_string(dom, ctx, value, &text)) return JS_EXCEPTION;
+    /* A script's src is a Trusted Types sink (TRUSTED_TYPES.md § 3.1, row
+     * 17). */
+    bool converted = magic == R_URL && is_html(self, OS64_HTML_TAG_SCRIPT)
+        ? d_trusted_string(dom, self, ctx, value, D_TRUSTED_SCRIPT_URL,
+                           D_SINK_OF("HTMLScriptElement", "src", D_SINK_SET, D_EMPTY_NONE), &text)
+        : d_string(dom, ctx, value, &text);
+    if (!converted) return JS_EXCEPTION;
     JSValue result = set_attribute(dom, ctx, self, name, text.data, text.length, false);
     d_string_free(dom, &text);
     return result;
@@ -591,7 +607,7 @@ static JSValue hyperlink_member(JSContext *ctx, JSValueConst this_value, int arg
         result = d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
     } else {
         bool resolved = attr != NULL &&
-                        os64_dom_resolve(dom->document, dom->url, attr->value, absolute, OS64_DOM_URL_MAX);
+                        os64_dom_resolve(dom->document, d_fallback_base(dom), attr->value, absolute, OS64_DOM_URL_MAX);
         if (!set) {
             result = resolved ? d_url_component(ctx, absolute, os64_strlen(absolute), magic)
                      : JS_NewString(ctx, magic == D_URL_PROTOCOL ? ":"
@@ -610,7 +626,8 @@ static JSValue hyperlink_member(JSContext *ctx, JSValueConst this_value, int arg
     return result;
 }
 
-/* ── DOMTokenLists: classList, relList, htmlFor and an iframe's sandbox ── */
+/* ── DOMTokenLists: classList, relList, htmlFor, an iframe's sandbox and
+ * an element's part ── */
 
 typedef struct { const char *at; size_t length; } Token;
 
@@ -618,7 +635,7 @@ typedef struct { const char *at; size_t length; } Token;
 static const char *token_attribute(const DValue *entry)
 {
     return entry->tokens == D_TOKENS_REL ? "rel" : entry->tokens == D_TOKENS_FOR ? "for"
-         : entry->tokens == D_TOKENS_SANDBOX ? "sandbox" : "class";
+         : entry->tokens == D_TOKENS_SANDBOX ? "sandbox" : entry->tokens == D_TOKENS_PART ? "part" : "class";
 }
 
 static bool space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'; }
@@ -695,13 +712,12 @@ enum { T_LENGTH, T_VALUE, T_ITEM, T_CONTAINS, T_ADD, T_REMOVE, T_TOGGLE, T_REPLA
 /* A <link>'s supported tokens and a hyperlink's (DOM § DOMTokenList's
  * validation steps): the link types yonder acts on, compared without ASCII
  * case. A stylesheet is libpage's; style and module preloads use the
- * Modern Web surface. Of a hyperlink's three (noopener, noreferrer,
- * opener), noopener alone is kept: no page yonder opens has an opener,
- * and a navigation sends its Referer whatever the link's rel says. */
+ * Modern Web surface. A hyperlink's three say what the window it opens and
+ * its request are given. */
 static bool rel_supported(const os64_dom_t *dom, const os64_html_node_t *link, const char *token, size_t length)
 {
     static const char *const kLink[] = {"stylesheet", "modulepreload", "preload"};
-    static const char *const kHyperlink[] = {"noopener"};
+    static const char *const kHyperlink[] = {"noopener", "noreferrer", "opener"};
     bool is_link = is_html(link, OS64_HTML_TAG_LINK);
     const char *const *kinds = is_link ? kLink : kHyperlink;
     size_t count = is_link ? sizeof(kLink) / sizeof(kLink[0]) : sizeof(kHyperlink) / sizeof(kHyperlink[0]);
@@ -716,25 +732,11 @@ static bool rel_supported(const os64_dom_t *dom, const os64_html_node_t *link, c
     return false;
 }
 
-/* An iframe's sandbox: HTML's sandboxing keywords (§ 4.8.5), ASCII case
- * folded. What each would allow is the host's to enforce; the list says
- * which keywords exist. */
+/* An iframe's sandbox: the keywords libway's sandbox word knows, ASCII case
+ * folded, which are the ones a frame's word is parsed by. */
 static bool sandbox_supported(const char *token, size_t length)
 {
-    static const char *const kKeywords[] = {
-        "allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock", "allow-pointer-lock",
-        "allow-popups", "allow-popups-to-escape-sandbox", "allow-presentation", "allow-same-origin",
-        "allow-scripts", "allow-top-navigation", "allow-top-navigation-by-user-activation",
-        "allow-top-navigation-to-custom-protocols",
-    };
-    for (size_t k = 0; k < sizeof(kKeywords) / sizeof(kKeywords[0]); k++) {
-        size_t n = 0;
-        while (n < length && kKeywords[k][n] != '\0' &&
-               (token[n] >= 'A' && token[n] <= 'Z' ? token[n] - 'A' + 'a' : token[n]) == kKeywords[k][n])
-            n++;
-        if (n == length && kKeywords[k][n] == '\0') return true;
-    }
-    return false;
+    return way_sandbox_token(token, length) != 0;
 }
 
 static JSValue token_method(JSContext *ctx, JSValueConst this_value, int argc,
@@ -790,17 +792,18 @@ static JSValue token_method(JSContext *ctx, JSValueConst this_value, int argc,
             result = JS_NewBool(ctx, find_token(tokens, count, given[0].data, given[0].length) < count);
             break;
         case T_SUPPORTS:
-            /* A classList and an htmlFor have no supported tokens, which
-             * is a TypeError; a form's rel names none yonder acts on, and
-             * neither does a list a relList getter was called on any
-             * other element for. A sandbox list answers its keywords. */
+            /* A classList, an htmlFor and a part have no supported tokens,
+             * which is a TypeError; a list a relList getter was called on
+             * an element with no rel for supports nothing. A sandbox list
+             * answers its keywords. */
             result = entry->tokens == D_TOKENS_SANDBOX
                 ? JS_NewBool(ctx, sandbox_supported(given[0].data, given[0].length))
                 : entry->tokens != D_TOKENS_REL
                 ? JS_ThrowTypeError(ctx, "DOMTokenList has no supported tokens")
                 : JS_NewBool(ctx, (is_html(entry->target, OS64_HTML_TAG_LINK) ||
                                    is_html(entry->target, OS64_HTML_TAG_A) ||
-                                   is_html(entry->target, OS64_HTML_TAG_AREA)) &&
+                                   is_html(entry->target, OS64_HTML_TAG_AREA) ||
+                                   is_html(entry->target, OS64_HTML_TAG_FORM)) &&
                                       rel_supported(dom, entry->target, given[0].data, given[0].length));
             break;
         case T_ADD: case T_REMOVE: case T_TOGGLE: case T_REPLACE: {
@@ -934,7 +937,7 @@ JSClassExoticMethods d_token_exotic = {
     .define_own_property = token_define, .delete_property = token_delete,
 };
 
-enum { VIEW_CLASS_LIST, VIEW_REL_LIST, VIEW_FOR_LIST, VIEW_SANDBOX_LIST, VIEW_DATASET };
+enum { VIEW_CLASS_LIST, VIEW_REL_LIST, VIEW_FOR_LIST, VIEW_SANDBOX_LIST, VIEW_PART_LIST, VIEW_DATASET };
 
 /* One view object per element, made the first time it is asked for. */
 static JSValue element_view(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node,
@@ -950,7 +953,7 @@ static JSValue element_view(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
     if (more == NULL) return JS_EXCEPTION;
     DValue **slot = view == VIEW_CLASS_LIST ? &more->class_list : view == VIEW_REL_LIST ? &more->rel_list
                   : view == VIEW_FOR_LIST ? &more->for_list : view == VIEW_SANDBOX_LIST ? &more->sandbox_list
-                  : &more->dataset;
+                  : view == VIEW_PART_LIST ? &more->part_list : &more->dataset;
     if (*slot != NULL) return JS_DupValue(ctx, (*slot)->value);
     JSValue object = JS_NewObjectClass(ctx, class_id);
     DValue *entry = d_retain(dom, ctx, object);
@@ -958,7 +961,8 @@ static JSValue element_view(os64_dom_t *dom, JSContext *ctx, const os64_html_nod
     entry->dom = dom;
     entry->target = node;
     entry->tokens = view == VIEW_REL_LIST ? D_TOKENS_REL : view == VIEW_FOR_LIST ? D_TOKENS_FOR
-                  : view == VIEW_SANDBOX_LIST ? D_TOKENS_SANDBOX : D_TOKENS_CLASS;
+                  : view == VIEW_SANDBOX_LIST ? D_TOKENS_SANDBOX : view == VIEW_PART_LIST ? D_TOKENS_PART
+                  : D_TOKENS_CLASS;
     os64_html_hold(dom->document, node);
     d_view_keep(owner, entry);
     JS_SetOpaque(object, entry);
@@ -984,6 +988,11 @@ JSValue d_sandbox_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *
 JSValue d_for_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
 {
     return element_view(dom, ctx, node, dom->token_class, VIEW_FOR_LIST);
+}
+
+JSValue d_part_list(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
+{
+    return element_view(dom, ctx, node, dom->token_class, VIEW_PART_LIST);
 }
 
 /* ── dataset: a DOMStringMap over the data-* attributes ─────────────── */
@@ -1173,7 +1182,8 @@ JSValue d_dataset(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *node)
 #define CHILDREN (D_KIND(D_PROTO_ELEMENT) | D_KIND(D_PROTO_CHARACTER_DATA) | D_KIND(D_PROTO_DOCTYPE))
 #define ELEMENTS D_KIND(D_PROTO_ELEMENT)
 #define HTML_ELEMENTS D_KIND(D_PROTO_HTML_ELEMENT)
-#define HTML_OR_SVG (D_KIND(D_PROTO_HTML_ELEMENT) | D_KIND(D_PROTO_SVG))
+/* The interfaces that include HTMLOrSVGElement, MathMLElement's among them. */
+#define HTML_OR_SVG_OR_MATHML (D_KIND(D_PROTO_HTML_ELEMENT) | D_KIND(D_PROTO_SVG) | D_KIND(D_PROTO_MATHML))
 
 int d_url_reflection(os64_dom_t *dom, JSContext *ctx, JSValueConst prototype, const char *name)
 {
@@ -1199,13 +1209,13 @@ static JSValue rendered_text_accessor(JSContext *ctx, JSValueConst this_value, i
     const os64_html_node_t *self = d_node(dom, ctx, this_value);
     if (self == NULL) return JS_EXCEPTION;
     if (!is_element(self) || self->ns != OS64_HTML_NS_HTML)
-        return JS_ThrowTypeError(ctx, "innerText requires an HTML element");
+        return JS_ThrowTypeError(ctx, "Illegal invocation");
     bool set = (magic & D_SET) != 0;
     magic &= ~D_SET;
-    /* A setter called with no value at all is a TypeError (WebIDL); an
-     * undefined passed is converted like any other value. */
-    if (set && argc < 1) return JS_ThrowTypeError(ctx, "innerText needs a value");
-    return d_rendered_text_member(dom, ctx, self, magic == T_OUTER, set, set ? argv[0] : JS_UNDEFINED);
+    /* A setter called with no value is given undefined (WebIDL), which is
+     * converted like any other value. */
+    return d_rendered_text_member(dom, ctx, self, magic == T_OUTER ? D_RENDERED_OUTER : D_RENDERED_INNER, set,
+                                  argc > 0 ? argv[0] : JS_UNDEFINED);
 }
 
 int d_mixin_install(os64_dom_t *dom, JSContext *ctx)
@@ -1231,14 +1241,15 @@ int d_mixin_install(os64_dom_t *dom, JSContext *ctx)
     };
     static const struct { const char *name; int magic; bool writable; d_kinds_t on; } reflections[] = {
         {"isConnected", R_CONNECTED, false, D_KIND(D_PROTO_NODE)},
-        // HTMLElement's own, and HTMLOrSVGElement's (HTMLElement's and
-        // SVGElement's), where HTML puts them: Svelte sets a member as a
+        // HTMLElement's own, and HTMLOrSVGElement's (HTMLElement's,
+        // SVGElement's and MathMLElement's), where HTML puts them: Svelte sets a member as a
         // property only when it finds its setter below Element.prototype,
         // and as an attribute otherwise, so `hidden = false` on Element's
         // became the attribute hidden="false", which hides.
         {"hidden", R_HIDDEN, true, HTML_ELEMENTS}, {"lang", R_LANG, true, HTML_ELEMENTS},
-        {"dir", R_DIR, true, HTML_ELEMENTS}, {"tabIndex", R_TAB_INDEX, true, HTML_OR_SVG},
-        {"classList", R_CLASS_LIST, true, ELEMENTS}, {"dataset", R_DATASET, false, HTML_OR_SVG},
+        {"dir", R_DIR, true, HTML_ELEMENTS}, {"tabIndex", R_TAB_INDEX, true, HTML_OR_SVG_OR_MATHML},
+        {"autofocus", R_AUTOFOCUS, true, HTML_OR_SVG_OR_MATHML},
+        {"classList", R_CLASS_LIST, true, ELEMENTS}, {"dataset", R_DATASET, false, HTML_OR_SVG_OR_MATHML},
         {"src", R_URL, true, D_KIND(D_PROTO_SCRIPT)},
         // What a loader sets before it connects a script (`type = 'module'`
         // makes it a module, MODERN_WEB.md § Slice 3); `async`, with HTML's
@@ -1410,6 +1421,12 @@ static JSValue text_member(JSContext *ctx, JSValueConst this_value, int argc, JS
     int64_t status = os64_page_node_split_text(d_owner(dom, self)->state, (os64_html_node_t *)self, offset, &tail);
     if (status < 0) return d_html_error(ctx, status);
     JSValue wrapped = d_wrap_in(dom, ctx, tail, d_node_document(dom, self));
+    if (JS_IsException(wrapped)) return wrapped;
+    /* The new node is a child put into its parent. */
+    if (tail->parent != NULL && d_script_filled(dom, tail->parent) < 0) {
+        JS_FreeValue(ctx, wrapped);
+        return JS_EXCEPTION;
+    }
     return wrapped;
 }
 
@@ -1453,13 +1470,15 @@ static JSValue element_names(JSContext *ctx, JSValueConst this_value, int argc, 
 
 /* Node's `baseURI` (DOM § 4.4): its node document's base URL, the `<base
  * href>` as that document's tree stands now, its fragment kept (libpage's
- * os64_page_base_url_in). A document with no window has no URL of its
- * own, so about:blank is its fallback, and a base in it still counts. */
+ * os64_page_base_url_in), resolved against the window's document's
+ * fallback base (d_fallback_base). A document with no window has no URL of
+ * its own, so about:blank is its fallback, and a base in it still counts. */
 JSValue d_base_uri(os64_dom_t *dom, JSContext *ctx, const os64_html_node_t *self)
 {
     dom = d_owner(dom, self);
     bool window = d_window_document(dom, self);
-    const char *url = window && dom->url != NULL ? dom->url : "about:blank";
+    const char *fallback = d_fallback_base(dom);
+    const char *url = window && fallback != NULL ? fallback : "about:blank";
     char *base = d_alloc(dom, OS64_DOM_URL_MAX);
     if (base == NULL) return d_error(ctx, "QuotaExceededError", "DOM address quota exceeded");
     JSValue result = os64_page_base_url_in(dom->document, window ? NULL : d_node_document(dom, self), url, base,

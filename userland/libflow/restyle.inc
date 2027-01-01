@@ -275,18 +275,24 @@ static bool keep_judge(FKeeps *k, const os64_html_node_t *node, FStyled *was, co
         return true;
     if (was->motion != NULL || is->motion != NULL)
         return keep_declined(k, FLOW_RESTYLE_MOTION, node, "an animated element");
+    // A new value written in place would show its end with no transition,
+    // and the tree it is written into is the next layout's before-change
+    // style (TRANSITIONS.md § 6, A read between writes); a live transition
+    // makes the element's motion, declined above.
+    if (was->style.transitions.runs || is->style.transitions.runs)
+        return keep_declined(k, FLOW_RESTYLE_MOTION, node, "a transition");
     if (derived != NULL) {
         char said[48] = "derived ";
         os64_strcopy(said + 8, sizeof(said) - 8, derived);
         return keep_declined(k, FLOW_RESTYLE_GEOMETRY, node, said);
     }
     int64_t dx = 0, dy = 0;
-    if (!f_style_paint_only(&was->style, &is->style) && f_style_insets_only(&was->style, &is->style)) {
+    if (!f_style_paint_only(node, &was->style, &is->style) && f_style_insets_only(node, &was->style, &is->style)) {
         char said[sizeof(k->detail)];
         if (!keep_move(k, node, was_self, &was->style, &is->style, &dx, &dy, said, sizeof(said)))
             return keep_declined(k, FLOW_RESTYLE_GEOMETRY, node, said);
-    } else if (!f_style_paint_only(&was->style, &is->style)) {
-        int64_t at = f_style_placement_byte(&was->style, &is->style);
+    } else if (!f_style_paint_only(node, &was->style, &is->style)) {
+        int64_t at = f_style_placement_byte(node, &was->style, &is->style);
         if (at < 0)
             return keep_declined(k, FLOW_RESTYLE_GEOMETRY, node,
                                  at == -2 ? "a transform or filter came or went" : "a placement list");
@@ -603,7 +609,7 @@ static flow_restyle_t restyle_in_place(flow_tree_t *tree, const os64_html_docume
         flow_frame_t *f = (flow_frame_t *)box->frame;
         if (f != NULL && f->box == box && f->kind == F_FRAME_TRANSFORM)
             transform_fill(f, box->style);
-        ink_grown(box);
+        ink_grown(box, tree->zoom);
         drawn_changed(box, true, stamp);
     }
     f_map_free(&written);

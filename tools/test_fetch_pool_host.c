@@ -424,26 +424,32 @@ static void cap_cases(void)
     // A retry, which takes no kept connection, waits at the cap all the same.
     CHECK(!obtain(&seventh, &cap_key, FETCH_POOL_IDLE_MS, true, 60, 20) && seventh.answer == FETCH_POOL_TIMED_OUT);
 
-    // It proceeds when one is given back: on that very connection.
+    // It proceeds when one is given back: on that very connection, and
+    // rung, not at the look it takes by itself every FETCH_POOL_LOOK_MS,
+    // which would find it too: a wait that ends by its own time lapses.
     asker_t a = an_asker(&cap_key, 21);
     pthread_t t;
     unsigned long parked = host_bell_waits();
     pthread_create(&t, NULL, asker, &a);
     until_parked(parked, 1);
     int given = held[0].io.handle;
+    unsigned long lapsed = host_bell_lapses();
     give_back(&held[0], 10);
     pthread_join(t, NULL);
     CHECK(a.got && a.f.reused && a.f.io.handle == given);
+    CHECK(host_bell_lapses() == lapsed);
     takes_over(&held[0], &a.f);                 // six in use again, under thread 21's claim
 
-    // It proceeds when one goes: in the slot that left.
+    // It proceeds when one goes: in the slot that left, rung again.
     a = an_asker(&cap_key, 22);
     parked = host_bell_waits();
     pthread_create(&t, NULL, asker, &a);
     until_parked(parked, 1);
+    lapsed = host_bell_lapses();
     shut(&held[0], 21);
     pthread_join(t, NULL);
     CHECK(a.got && !a.f.reused && fetch_pool_live() == FETCH_POOL_PER_KEY);
+    CHECK(host_bell_lapses() == lapsed);
     takes_over(&held[0], &a.f);
 
     // Cancelled while it waits: it leaves at the next wake, takes nothing,
@@ -534,12 +540,14 @@ static void cap_cases(void)
         until_parked(parked, 1);                // in order, so the last to park heads the list
     }
     atomic_store(&w[2].f.cancelled, true);
+    lapsed = host_bell_lapses();
     give_back(&held[2], 12);
     pthread_join(wt[2], NULL);
     CHECK(!w[2].got && w[2].f.answer == FETCH_POOL_INTERRUPTED);
     for (int i = 0; i < 400 && !atomic_load(&w[0].answered) && !atomic_load(&w[1].answered); i++)
         nap_ms(5);
     CHECK(atomic_load(&w[0].answered) != atomic_load(&w[1].answered));    // one connection, one of the two
+    CHECK(host_bell_lapses() == lapsed);                                  // which was rung for it
     give_back(&held[3], 13);
     pthread_join(wt[0], NULL);
     pthread_join(wt[1], NULL);
@@ -603,9 +611,10 @@ static void cap_cases(void)
     parked = host_bell_waits();
     pthread_create(&t, NULL, asker, &a);
     until_parked(parked, 1);
+    lapsed = host_bell_lapses();
     shut(&held[8], 18);
     pthread_join(t, NULL);
-    CHECK(a.got && !a.f.reused);
+    CHECK(a.got && !a.f.reused && host_bell_lapses() == lapsed);
     takes_over(&held[8], &a.f);
 
     for (int i = 0; i < FETCH_POOL_TOTAL; i++) {

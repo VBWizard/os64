@@ -211,7 +211,7 @@ static void request_redirected_page_case(void) {
         "setTimeout(()=>get('timer'),10);</script>");
     loop_asked=loop_final=NULL; loop_encrypted=false;
     check(loop_settle() && g.page.tree!=NULL && os64_streq(g.page.way.url,"https://fixture.test/") &&
-          nrequest_jobs==3,"requests: a redirected page's fetches at parse, DOMContentLoaded and load are out");
+          nrequest_jobs==2,"requests: a redirected page's fetches at parse and DOMContentLoaded are out");
     bool late=false;
     for(int i=0;i<nscript_jobs;i++) {
         const yonder_script_job_t *job=script_jobs[i].job;
@@ -219,6 +219,8 @@ static void request_redirected_page_case(void) {
             late=os64_streq(job->hooks.referrer,"https://fixture.test/");
     }
     check(late,"requests: a script its DOMContentLoaded adds is fetched with the page's own address as Referer");
+    /* The script it added holds the page's load. */
+    check(script_land("/late.js","") && loop_load() && nrequest_jobs==3,"requests: and its load's");
     now_ms+=20;
     check(script_turn() && nrequest_jobs==4,"requests: and its timer's");
     for(int i=0;i<nrequest_jobs;i++) {
@@ -255,7 +257,7 @@ static void request_redirected_page_case(void) {
     os64_dom_response_t answer;
     int jobs=nrequest_jobs, scripts=nscript_jobs, sent=nfake_requests;
     check(script_request(NULL,gone,1,&q)==0 && !script_run(NULL,gone,&q,NULL,NULL,&answer) &&
-          script_fetch(NULL,gone,1,"https://fixture.test/gone.js","")==0 &&
+          script_fetch(NULL,gone,1,"https://fixture.test/gone.js","",&OS64_DOM_SCRIPT_SAYS_NOTHING)==0 &&
           nrequest_jobs==jobs && nscript_jobs==scripts && nfake_requests==sent,
           "requests: a page that is gone has its requests refused");
     request_drop();
@@ -342,9 +344,10 @@ static void navigation_cases(void) {
 }
 
 /* A page at an address longer than its scripts' host keeps
- * (OS64_DOM_URL_MAX) holds only its start there, and a cut address names
- * a page that is not this one: its script fetch, its fetch() and its
- * navigation go with no Referer at all. */
+ * (OS64_DOM_URL_MAX) holds only its start there, and a cut address names a
+ * page that is not this one: what its script fetch and its fetch() name is
+ * the page's whole address. Past WAY_REFERER_BYTES either goes as the
+ * page's origin, on its own site too. */
 static void request_long_address_case(void) {
     static char address[OS64_DOM_URL_MAX+1024];
     int n=snprintf(address,sizeof(address),"https://fixture.test/long?q=");
@@ -363,26 +366,32 @@ static void request_long_address_case(void) {
     bool script=false;
     for(int i=0;i<nscript_jobs;i++) {
         const yonder_script_job_t *job=script_jobs[i].job;
-        if(os64_streq(job->url,"https://fixture.test/s.js")) script=job->hooks.referrer[0]=='\0';
+        if(os64_streq(job->url,"https://fixture.test/s.js")) script=os64_streq(job->hooks.referrer,address) &&
+            os64_streq(referer_line(job->url,job->hooks.referrer,job->hooks.policy),"https://fixture.test/");
     }
-    check(script,"long address: its script's fetch names no Referer");
+    check(script,"long address: its script's fetch names the page, whose origin goes");
     char origin[WAY_ORIGIN_TEXT_MAX];
     way_origin_serialize(&request_jobs[0].job->request.origin,origin,sizeof(origin));
-    check(request_jobs[0].job->referrer[0]=='\0' && os64_streq(origin,"https://fixture.test"),
-          "long address: its fetch() names no Referer, and is still the page's own origin");
+    check(os64_streq(request_jobs[0].job->referrer,address) && os64_streq(origin,"https://fixture.test"),
+          "long address: its fetch() names the page, and is still the page's own origin");
     check(request_land("/f.json") && loop_settle(),"long address: the fetch is answered");
     char referer[64]="x";
     fake_field(request_sent("/f.json"),"Referer",referer,sizeof(referer));
-    check(referer[0]=='\0',"long address: no Referer reaches the wire");
+    check(os64_streq(referer,"https://fixture.test/"),"long address: the page's origin reaches the wire");
     now_ms+=20;
-    check(script_turn() && nav_sent("https://fixture.test/next",""),
-          "long address: its navigation names no Referer");
+    /* libdom's own copy of the address, which a navigation is asked with, is
+     * the cut one: its origin is the page's all the same. */
+    check(script_turn(),"long address: its script navigates");
+    const yonder_trip_t *next=pool_work.job;
+    check(next!=NULL && next->kind==YONDER_JOB_TRIP && os64_streq(next->url,"https://fixture.test/next") &&
+          os64_streq(trip_line(next),"https://fixture.test/"),
+          "long address: its navigation sends the page's origin");
     request_drop();
     /* The page's address moves the same way: a binding refuses to push an
      * address past its own limit, so a page gets back to its long address
      * by traversing to the entry it arrived at, and away from it by
      * traversing to the one it pushed. Each move is kept or cut as the
-     * arrival was: the long entry names nothing, the short one names it. */
+     * arrival was, and either entry names the page at its whole address. */
     loop_asked=address; loop_final=address; loop_encrypted=true;
     loop_page("<script>onload=()=>history.pushState(null,'','/short');"
         "onpopstate=()=>{var s=document.createElement('script');"
@@ -398,11 +407,11 @@ static void request_long_address_case(void) {
     bool cut=false, whole=false;
     for(int i=0;i<nscript_jobs;i++) {
         const yonder_script_job_t *job=script_jobs[i].job;
-        if(os64_streq(job->url,"https://fixture.test/cut.js")) cut=job->hooks.referrer[0]=='\0';
+        if(os64_streq(job->url,"https://fixture.test/cut.js")) cut=os64_streq(job->hooks.referrer,address);
         if(os64_streq(job->url,"https://fixture.test/whole.js"))
             whole=os64_streq(job->hooks.referrer,"https://fixture.test/short");
     }
-    check(cut && whole,"long address: a move to the long address names nothing, and back from it names the page");
+    check(cut && whole,"long address: a move to the long address names it whole, and back from it the short one");
     request_drop();
 }
 
@@ -529,7 +538,328 @@ static void request_stream_case(void) {
     request_drop();
 }
 
+/* WHAT A STEP LEAVES (work_left; the rule at yonder's loop): a streamed
+ * answer reaches its page after the pages' turns of the pass, so what its
+ * handler left to do waits for another pass, which the loop must ring
+ * itself: with nothing else on the page to wake it, it sleeps. So does what
+ * any other step after those turns leaves. Each case runs passes of its
+ * own, the steps it needs in the loop's order, while they ring, and stops
+ * at the first that does not. */
+static bool late_pass(void) {
+    bool stream=stream_turn();
+    bool coming=coming_turn();
+    bool ready=script_turn();
+    bodies_turn();
+    bool more=script_followup(ready,false);
+    return stream || coming || s_bodies_asked || more;
+}
+static int late_passes(void) {
+    int n=1;
+    while(n<50 && late_pass()) n++;
+    return n;
+}
+/* The page's one picture, held for the case to answer: the pool's own slot
+ * holds the page's trip. */
+static yonder_picture_job_t *late_picture;
+static bool late_pool_full;     /* the pool will not take a picture */
+static os64_work_id_t late_submit(const os64_work_t *work) {
+    if(*(const uint32_t *)work->job==YONDER_JOB_PICTURE && late_pool_full) return 0;
+    if(*(const uint32_t *)work->job==YONDER_JOB_PICTURE && late_picture==NULL) {
+        late_picture=work->job;
+        return ++pool_ids;
+    }
+    pool_submit_hook=NULL;
+    os64_work_id_t id=os64_work_submit(g.pool,work);
+    pool_submit_hook=late_submit;
+    return id;
+}
+static os64_work_id_t late_refuse(const os64_work_t *work) { (void)work; return 0; }
+/* The picture held lands, which wakes the loop. False with none held. */
+static bool late_picture_land(void) {
+    if(late_picture==NULL) return false;
+    void *shown=NULL;
+    (void)yonder_picture_run(late_picture,NULL,NULL,&shown);
+    picture_arrived(late_picture,shown);
+    yonder_picture_release(late_picture,shown);
+    late_picture=NULL;
+    return true;
+}
+static void request_late_case(void) {
+    /* `full`: the pool refuses the picture as it is asked for. */
+    static const struct { const char *left, *what; bool full; } left[]={
+        {"var i=new Image();i.onload=()=>say('done');i.src='data:image/png,SIZED%2080x40'","a picture it made is asked for",false},
+        {"var i=new Image();i.onerror=()=>say('done');i.src='odd:thing'","an address no picture can be asked of is told",false},
+        {"var i=new Image();i.onerror=()=>say('done');i.src='data:image/png,SIZED%2080x40'",
+         "a picture the pool will not take is told",true},
+        {"onmessage=()=>say('done');postMessage(0,'*')","a message it posted runs",false},
+        {"requestIdleCallback(()=>say('done'))","an idle callback it asked for runs",false}};
+    char html[1024], name[200];
+    /* Each left by an answer's handler, which comes after the page's turn,
+     * and by a timer's, which runs in it: that turn's close asks the page. */
+    for(size_t k=0;k<2*sizeof(left)/sizeof(left[0]);k++) {
+        bool timer=k%2!=0;
+        fake_fetch_reset();
+        fake_answer("GET","http://fixture.test/l",200,"Content-Type: text/plain\r\n","late");
+        snprintf(html,sizeof(html),"<p id=out>-</p><script>function say(t){document.getElementById('out').textContent=t}"
+            "function go(){%s}%s</script>",left[k/2].left,timer ? "setTimeout(go,30)"
+            : "var x=new XMLHttpRequest();x.open('GET','/l');x.onload=go;x.send()");
+        loop_page(html);
+        check(loop_settle() && late_passes()<50 && probe_text_is("out","-"),
+              timer ? "late: the page waits for its timer, asleep" : "late: the page waits for its answer, asleep");
+        pool_submit_hook=late_submit;
+        late_pool_full=left[k/2].full;
+        bool woken=timer || request_land("/l");
+        if(timer) now_ms+=40;
+        int passes=late_passes();
+        pool_submit_hook=NULL;
+        late_pool_full=false;
+        if(late_picture_land()) (void)late_passes();
+        script_rebuild();
+        snprintf(name,sizeof(name),"late: %s handler, and %s in the passes the loop rings itself",
+                 timer ? "a timer's" : "an answer's",left[k/2].what);
+        check(woken && passes<50 && probe_text_is("out","done"),name);
+        request_drop();
+    }
+
+    /* A picture the page has already: a new Image of it is settled as it is
+     * asked for, so its load is told with no arrival to wake the loop. */
+    fake_fetch_reset();
+    loop_page("<p id=out>-</p><script>function ask(w){var i=new Image();"
+        "i.onload=()=>{document.getElementById('out').textContent=w};i.src='data:image/png,SIZED%2080x40'}"
+        "setTimeout(ask,30,'first');setTimeout(ask,60,'second')</script>");
+    pool_submit_hook=late_submit;
+    check(loop_settle() && late_passes()<50,"late: a page with two timers, asleep");
+    now_ms+=40;
+    bool first=late_passes()<50 && late_picture_land() && late_passes()<50;
+    script_rebuild();
+    check(first && probe_text_is("out","first"),"late: a timer's picture arrives and is told");
+    now_ms+=30;
+    bool second=late_passes()<50 && late_picture==NULL;
+    script_rebuild();
+    check(second && probe_text_is("out","second"),
+          "late: another timer's new Image of the same picture is told in the passes the loop rings itself");
+    pool_submit_hook=NULL;
+    request_drop();
+
+    /* The windows linked to this one are told its document and its address
+     * by a turn before the pass's others, so what comes after rings: a page
+     * shown, with no scripts and nothing else to do, and an address the page
+     * gives itself in its own turn, unless it is the one it has. The passes
+     * here have no such turn, so each case takes one by hand to show that
+     * there was news and that it is told. */
+    for(int linked=0;linked<=1;linked++) {
+        check(!linked || windows_table()!=NULL,"late: a window with windows linked to it");
+        s_cost.passes_left=0;
+        loop_page("<p>plain");
+        check(late_passes()<50 && g.page.tree!=NULL && (s_cost.passes_left>0)==(linked!=0),
+              linked ? "late: a page shown there is rung for" : "late: a page shown with no window linked rings for nothing");
+        if(linked) check(s_document_serial!=g.page.serial,"late: and is news the window's own turn has not told");
+        windows_turn();
+        if(linked) check(s_document_serial==g.page.serial,"late: which its next one tells");
+        request_drop();
+    }
+    for(int moves=0;moves<=1;moves++) {
+        snprintf(html,sizeof(html),"<script>setTimeout(()=>history.pushState(1,''%s),30)</script>",moves ? ",'/moved'" : "");
+        loop_page(html);
+        check(loop_settle() && late_passes()<50,"late: a page in that window, asleep");
+        windows_turn();
+        uint64_t counted=s_cost.passes_left;
+        bool there=has(s_document_sent,"/moved");
+        now_ms+=40;
+        check(!there && late_passes()<50 && (s_cost.passes_left>counted)==(moves!=0),
+              moves ? "late: an address the page gave itself is rung for"
+                    : "late: a state pushed at the same address is no news for them");
+        check((os64_strcmp(s_document_sent,g.page.way.url)!=0)==(moves!=0),
+              moves ? "late: and is news the window's own turn has not told" : "late: they have the page's address already");
+        windows_turn();
+        check(os64_strcmp(s_document_sent,g.page.way.url)==0,"late: which its next one tells, if there was any");
+        request_drop();
+    }
+    links_free(s_links);    /* it holds no link */
+    s_links=NULL;
+    s_document_sent[0]='\0'; s_document_serial=0;
+
+    /* One that leaves nothing costs one pass more, and the loop sleeps. */
+    fake_fetch_reset();
+    fake_answer("GET","http://fixture.test/n",200,"Content-Type: text/plain\r\n","");
+    loop_page("<p id=out>-</p><script>var x=new XMLHttpRequest();x.open('GET','/n');x.onload=()=>{};x.send()</script>");
+    check(loop_settle() && late_passes()<50 && request_land("/n"),"late: an answer whose handler leaves nothing");
+    bool rang=false;
+    uint64_t counted=s_cost.passes_left;
+    for(int i=0;i<50 && s_streamed!=NULL;i++) rang=late_pass();
+    uint64_t told=s_cost.passes_left;
+    check(rang && !late_pass() && !late_pass(),"late: the loop goes round once more, then sleeps");
+    check(told>counted && s_cost.passes_left==told,"late: the record counts the passes rung for, and none once it sleeps");
+    request_drop();
+
+    /* A page still arriving, its parse stopped at a script on the wire: its
+     * task is no task of the shown page's, and the message it left runs. */
+    fake_fetch_reset();
+    fake_answer("GET","http://fixture.test/a",200,"Content-Type: text/plain\r\n","arriving");
+    loop_page("<script>onmessage=()=>fetch('/told');var x=new XMLHttpRequest();x.open('GET','/a');"
+        "x.onload=()=>postMessage(0,'*');x.send()</script><script src=blocking.js></script><p>");
+    check(loop_settle() && late_passes()<50 && g.stream.stopped && nscript_jobs==1 && nrequest_jobs==1,
+          "late: a page stopped at a script, its request out");
+    check(request_land("/a") && late_passes()<50 && nrequest_jobs==1 &&
+          strcmp(request_jobs[0].job->url,"http://fixture.test/told")==0,
+          "late: the message an arriving page's answer left runs before its script comes");
+    check(script_land("/blocking.js",""),"late: the script comes");
+    check(loop_settle(),"late: the page arrives");
+    request_drop();
+
+    /* What an arriving page's inline script left runs too while the parse
+     * waits for the next script's source, whether the parse that went on
+     * after it stops there or a later slice of the body does. */
+    static char far[2*STREAM_SLICE_BYTES];
+    for(int apart=0;apart<=1;apart++) {
+        fake_fetch_reset();
+        char *rest=far;
+        rest+=sprintf(rest,"<script>onmessage=()=>fetch('/told');postMessage(0,'*')</script>");
+        if(apart) rest+=sprintf(rest,"<!-- %0*d -->",(int)STREAM_SLICE_BYTES,0);
+        sprintf(rest,"<script src=blocking.js></script><p>");
+        loop_page(far);
+        snprintf(name,sizeof(name),"late: a message an inline script posted runs before the next script comes%s",
+                 apart ? ", a slice further on" : "");
+        check(late_passes()<50 && g.stream.stopped && nscript_jobs==1 && nrequest_jobs==1 &&
+              strcmp(request_jobs[0].job->url,"http://fixture.test/told")==0,name);
+        check(script_land("/blocking.js","") && loop_settle(),"late: that page arrives");
+        request_drop();
+    }
+
+    /* What a step that runs no script leaves a page, each done after the
+     * page's turn: the window's answers about full screen, a scroll, and
+     * what a layout made then finds, a sheet and a picture the pool will not
+     * take. The events of the first four are the view step's, which has a
+     * cadence, so the ticker is told of it; the rest ring. */
+    loop_page("<p id=out>-</p><div id=d>d</div><img id=i><div style='height:5000px'></div>"
+        "<script>var said=[],i=document.getElementById('i');"
+        "function say(t){said.push(t);document.getElementById('out').textContent=said.join()}"
+        "document.onfullscreenerror=()=>say('refused');document.onfullscreenchange=()=>say('changed');"
+        "document.addEventListener('scroll',()=>say('scrolled'));"
+        "document.addEventListener('load',e=>say(e.target.localName),true);i.onerror=()=>say('no picture')</script>");
+    check(loop_settle() && late_passes()<50 && probe_text_is("out","-"),"late: a page with nothing to do, asleep");
+    static const char *const steps[]={"a refused full screen","an entered full screen","a full screen left","a scroll",
+                                      "a late sheet","a late picture refused"};
+    static const char *const says[]={"refused","refused,changed","refused,changed,changed",
+                                     "refused,changed,changed,scrolled","refused,changed,changed,scrolled,style",
+                                     "refused,changed,changed,scrolled,style,no picture"};
+    for(int k=0;k<6;k++) {
+        os64_js_outcome_t asked;
+        if(k<2) (void)yonder_scripts_fullscreen_request(g.page.scripts,probe_id("d"),&asked);
+        (void)script_turn();
+        g.bar.up=k==0;
+        host_window_placed=k==1;    /* the person's chord put the window there: no ask of it */
+        host_window_state_now=(os64_gui_window_state_t){.flags=OS64_GUI_WINDOW_FULL_SCREEN};
+        pool_submit_hook=k==5 ? late_refuse : NULL;
+        yonder_host_rung=0;
+        if(k<2) fs_turn();
+        else if(k==2) fs_leave(true);
+        else if(k==3) scroll_to(0,40);
+        else if(k==4) damage_insert("d","style","p{color:red}",NULL);
+        else os64_html_set_attr(g.page.way.doc,probe_id("i"),"src","http://fixture.test/i.png",25);
+        if(k>3) (void)relayout(true);
+        pool_submit_hook=NULL;
+        g.bar.up=host_window_placed=false;
+        if(k==1 || k==2) {
+            snprintf(name,sizeof(name),"late: %s: the layout it owes is rung for",steps[k]);
+            check((yonder_host_rung&BELL_SCRIPTS)!=0 && g.relayout_due,name);
+        }
+        bool rang=script_followup(false,false);
+        pictures_schedule();
+        bool timed=ticker_due<=now_ms+YONDER_SCRIPTS_VIEW_CADENCE_MS;
+        if(timed && ticker_due>now_ms) now_ms=ticker_due;
+        snprintf(name,sizeof(name),"late: %s: its event runs in the pass the loop has itself woken for",steps[k]);
+        check((k<4 ? timed : rang) && late_passes()<50 && script_rebuild() && probe_text_is("out",says[k]),name);
+        if(!probe_text_is("out",says[k])) fprintf(stderr,"late: said %s\n",probe_text_of("out"));
+        snprintf(name,sizeof(name),"late: %s: and then the loop sleeps",steps[k]);
+        rang=late_pass();
+        pictures_schedule();
+        check(!rang && ticker_due>now_ms+YONDER_SCRIPTS_VIEW_CADENCE_MS,name);
+    }
+    request_drop();
+}
+
+/* THE NETWORK RECORD (diagnostics_network): with it on, a page's fetch()
+ * and XMLHttpRequest are each a message in the record's <name>.net folder,
+ * the request as sent and the answer as it came, the record's request lines
+ * name them, and its head says what the folder holds; with it off, or with
+ * no directory, there is no folder and no head fact. */
+static void request_network_case(void) {
+    for(int on=0;on<2;on++) {
+        snprintf(saved_diagnostics_network,sizeof(saved_diagnostics_network),"%s",on ? "on" : "off");
+        keep_begin(false);
+        check(s_diag.net==(on==1),"network: diagnostics_network is read with the diagnostics directory");
+        fake_fetch_reset();
+        fake_answer("POST","http://fixture.test/api",200,"Content-Type: text/plain\r\nSet-Cookie: sid=...\r\n","posted");
+        fake_answer("GET","http://fixture.test/x",200,"Content-Type: text/plain\r\n","xhr");
+        loop_page("<p id=out>-</p><script>"
+            "fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:'{\"a\":1}'})"
+            ".then(r=>r.text()).then(t=>{document.getElementById('out').textContent=t});"
+            "var q=new XMLHttpRequest();q.open('GET','/x');q.send();</script>");
+        check(loop_settle() && nrequest_jobs==2,"network: the page's fetch and XHR are out");
+        check(request_land("/api") && request_land("/x") && loop_settle() && script_rebuild() &&
+              probe_text_is("out","posted"),"network: both answered");
+        char name[64], txt[96], net[96], file[128];
+        yonder_diag_file_name(g.page.diag,name,sizeof(name));
+        snprintf(txt,sizeof(txt),"/tmp/kept/%s",name);
+        snprintf(net,sizeof(net),"/tmp/kept/%.*s.net",(int)strlen(name)-4,name);
+        /* A request after the page settled, as a page that polls makes: its
+         * message is written by the messages' turn, with no record written,
+         * and its storage freed there. */
+        fake_answer("GET","http://fixture.test/poll",200,"Content-Type: text/plain\r\n","polled");
+        check(yonder_scripts_address(g.page.scripts,"javascript:void(fetch('/poll'))",NULL) && script_turn() &&
+              request_land("/poll") && loop_settle(),"network: the page polls after it settled");
+        snprintf(file,sizeof(file),"%s/0003.txt",net);
+        bool before=fake_text(file)!=NULL;
+        now_ms+=NET_TURN_MS;
+        net_turn();
+        const char *poll=fake_text(file);
+        if(on) {
+            check(!before && yonder_net_owed(yonder_diag_net(g.page.diag))==false && poll!=NULL &&
+                  has(poll,"<| polled\n") && has(poll,"answered whole\n"),
+                  "network: the messages' turn writes what ended after the record was written");
+        } else {
+            check(!before && poll==NULL,"network off: the messages' turn writes nothing");
+        }
+        request_drop();
+        const char *record=fake_text(txt);
+        if(!on) {
+            check(record!=NULL && !fake_is_dir(net) && !has(record,"\nnetwork: ") && !has(record,", message "),
+                  "network off: no folder, no head fact, no message numbers");
+        } else {
+            check(fake_is_dir(net),"network: the folder is beside the record");
+            snprintf(file,sizeof(file),"%s/0001.txt",net);
+            const char *post=fake_text(file);
+            check(post!=NULL && has(post,"asked by: fetch\n") && has(post,"method: POST\n") &&
+                  has(post,"> POST http://fixture.test/api HTTP/1.1\n") && has(post,"> Content-Type: application/json\n") &&
+                  has(post,">| {\"a\":1}\n") && has(post,"< Set-Cookie: sid=...\n") && has(post,"<| posted\n") &&
+                  has(post,"answered whole\n"),
+                  "network: the fetch's message holds what was sent and what came");
+            snprintf(file,sizeof(file),"%s/0002.txt",net);
+            const char *xhr=fake_text(file);
+            check(xhr!=NULL && has(xhr,"asked by: xhr\n") && has(xhr,"<| xhr\n"),"network: the XHR's message is its own");
+            snprintf(file,sizeof(file),"%s/index.txt",net);
+            const char *index=fake_text(file);
+            check(index!=NULL && has(index,"\n1\tfetch\tPOST\thttp://fixture.test/api\t200\t") &&
+                  has(index,"\n2\txhr\tGET\thttp://fixture.test/x\t200\t") && has(index,"\n3\tfetch\tGET\thttp://fixture.test/poll\t200\t") &&
+                  has(index,"# kept 3 of 3;"),
+                  "network: the index has a row for each");
+            check(record!=NULL && has(record,"request POST http://fixture.test/api: 200 basic, 0 hops, 6 bytes") &&
+                  has(record,", message 1\n") && has(record,", message 2\n"),
+                  "network: the record's request lines name their messages");
+            char fact[200];
+            snprintf(fact,sizeof(fact),"\nnetwork: 3 messages kept in %.*s.net, 0 not kept; it holds what was sent "
+                     "and answered: cookies, session keys and whatever was typed into a form\n",(int)strlen(name)-4,name);
+            check(record!=NULL && has(record,fact),"network: the head says what the folder holds");
+            if(record!=NULL && !has(record,fact)) fprintf(stderr,"%s\n",record);
+        }
+        keep_end();
+    }
+    saved_diagnostics_network[0]='\0';
+}
+
 static void request_cases(void) {
+    request_network_case();
     request_long_address_case();
     navigation_cases();
     request_redirected_page_case();
@@ -540,4 +870,5 @@ static void request_cases(void) {
     request_xhr_case();
     request_cancel_case();
     request_stream_case();
+    request_late_case();
 }

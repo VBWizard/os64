@@ -80,6 +80,24 @@ mutants = [
     ('defaulted-line-unwritten', RUNNER,
      '        if(rp_any_taken(o)) {',
      '        if(false && rp_any_taken(o)) {', PROOF),
+    # § 3: a page's workers are waited for.
+    ('workers-not-waited-for', RUNNER,
+     '        if(at!=YONDER_WORKERS_RUNNING) return true;',
+     '        return true;', PROOF),
+    # § 3: what two workers send at once is in the order their threads were
+    # made.
+    ('last-thread-first', 'tools/test_yonder_scripts_host.c',
+     '    return now << 40 | s_link_thread_order << 24 | count;',
+     '    return now << 40 | (0xffff - s_link_thread_order) << 24 | count;', PROOF),
+    # § 3: a turn that leaves the page's scripts a task is followed by
+    # another before the clock moves or the page is called quiet.
+    ('task-owed-not-turned', RUNNER,
+     '        if(more || (g.scripts_on && g.page.scripts!=NULL && scripts_owed(g.page.scripts))) {',
+     '        if(more) {', PROOF),
+    # § 3: a replay's clock starts where the keeping process's did.
+    ('layout-rate-read-on-the-pages-clock', RUNNER,
+     '    if(s_counter_per_ms==0) (void)counter_per_ms();\n',
+     '', PROOF),
     # § 3 and § 4: versions.
     ('unknown-version-read', RUNNER,
      '            else if(l.n[0]!=1 && l.n[0]!=YONDER_DIAG_INDEX_VERSION) {',
@@ -337,8 +355,7 @@ mutants = [
     # § 4: a style preload's fetch is kept at its arrival, and the sheet
     # it feeds keeps nothing more.
     ('preload-not-kept', PRELOADS,
-     '    bool came = got != NULL && got->fetched && got->usable;\n    diag_keep(',
-     '    bool came = got != NULL && got->fetched && got->usable;\n    if (false) diag_keep(',
+     '"a preloaded style sheet");\n    diag_keep(', '"a preloaded style sheet");\n    if (false) diag_keep(',
      PROOF),
     # § 4: a preload's identity is marked as a preload's, so a preload and
     # a stylesheet for one address at the same place are two jobs.
@@ -346,8 +363,8 @@ mutants = [
      '    return (uint32_t)index | (preload ? YONDER_DIAG_SHEET_PRELOAD : 0u);',
      '    (void)preload;\n    return (uint32_t)index;', PROOF),
     ('fed-sheet-kept-again', YONDER,
-     '    if (!job->input_present)\n        diag_keep(',
-     '    if (true)\n        diag_keep(',
+     '    if (!job->input_present) {\n        local_refused_note(',
+     '    if (true) {\n        local_refused_note(',
      PROOF),
     ('setting-change-unmarked', YONDER,
      '        if (then != NULL && !os64_streq(then, diag_setting(kDiagSettings[i], now, sizeof(now))))',
@@ -408,6 +425,60 @@ mutants = [
     ('kept-going-replay-not', RUNNER,
      '    if(to==NULL && going==NULL) return true;',
      '    if(going==NULL) return true;', PROOF),
+    # § 5: a replay is one window alone. A page whose window was opened by
+    # another, or whose windows block counts a window asked for, or lacks
+    # a count, is unjudged; a block that counts nothing is judged.
+    ('window-opened-judged', RUNNER,
+     '    if(rp_is(key,klen,"windows") && rp_starts(v,n,"opened by ")) return RP_WINDOWS_OPENED;',
+     '    if(false) return RP_WINDOWS_OPENED;', PROOF),
+    ('window-asked-judged', RUNNER,
+     '                      count!=0 ? RP_WINDOWS_ASKED : RP_WINDOWS_QUIET;',
+     '                      count!=0 ? RP_WINDOWS_QUIET : RP_WINDOWS_QUIET;', PROOF),
+    ('window-quiet-unjudged', RUNNER,
+     '                      count!=0 ? RP_WINDOWS_ASKED : RP_WINDOWS_QUIET;',
+     '                      count!=0 ? RP_WINDOWS_ASKED : RP_WINDOWS_ASKED;', PROOF),
+    ('window-unread-judged', RUNNER,
+     '        RpWindows one=!rp_window_count(v,n,kWindowCounts[i].words,&count) ? RP_WINDOWS_UNREAD :',
+     '        RpWindows one=!rp_window_count(v,n,kWindowCounts[i].words,&count) ? RP_WINDOWS_QUIET :', PROOF),
+    ('window-short-judged', RUNNER,
+     '    if(block_lines!=0 && block_lines!=RP_WINDOWS_LINES && r->windows<RP_WINDOWS_UNREAD) r->windows=RP_WINDOWS_UNREAD;',
+     '    if(false && block_lines!=0 && block_lines!=RP_WINDOWS_LINES && r->windows<RP_WINDOWS_UNREAD) r->windows=RP_WINDOWS_UNREAD;', PROOF),
+    ('window-last-line-stands', RUNNER,
+     '            if(w>r->windows) r->windows=w;',
+     '            r->windows=w;', PROOF),
+    ('window-not-unjudged', RUNNER,
+     '    if((unjudged=rp_windows_why(r.windows))!=NULL) goto judge;',
+     '    if(false && (unjudged=rp_windows_why(r.windows))!=NULL) goto judge;', PROOF),
+    ('window-kept-with-the-rest', RUNNER,
+     'const char *to=apart!=NULL ? apart_dir :',
+     'const char *to=apart!=NULL ? kept :', PROOF),
+    # The self-test's keeper loads every fixture in one process, as one
+    # window would: what a page leaves in it the next page must not find.
+    ('leave-keeps-window-table', RUNNER,
+     '    if(s_links!=NULL) {\n        links_counts_t c;',
+     '    if(false) {\n        links_counts_t c;', PROOF),
+    # § 4: no run answers a module's fetch, so a fixture whose module
+    # imports a file never arrives, and is no kept page to replay.
+    ('module-fetch-unseen', RUNNER,
+     '    if(j->kind==YONDER_JOB_FETCH && ((const yonder_fetch_job_t *)work->job)->module) rp_module_asked=true;\n',
+     '', PROOF),
+    ('keeper-console-kept-full', RUNNER,
+     '                output_len=0;\n',
+     '', PROOF),
+    # § 3, the window's frames: a page is not quiet while its scripts ask
+    # for a frame, a frame is answered a display's period after the last,
+    # and the turn ends painted, as the window's does.
+    ('quiet-ignores-asked-frames', RUNNER,
+     '(yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX && animation_asked()==YONDER_NEVER)',
+     'yonder_scripts_timer_next(g.page.scripts)==UINT64_MAX', PROOF),
+    ('frames-answered-every-turn', RUNNER,
+     '(!any_frame || yonder_now_ms()-framed>=RP_FRAME_MS)', '((void)any_frame, (void)framed, true)', PROOF),
+    ('turn-ends-unpainted', RUNNER,
+     '        motion_painted();\n', '', PROOF),
+    # yonder's side: a frame may answer what the scripts asked for when
+    # nothing holds it back.
+    ('asked-frame-never-answered', YONDER,
+     '    return animation_asked();\n', '    return YONDER_NEVER;\n', PROOF),
 ]
 
 caught, missed, unbuilt = [], [], []

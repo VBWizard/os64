@@ -6,9 +6,10 @@ static uint8_t *gallery_font_bytes;
 static size_t gallery_font_length;
 static os64_text_font_t *gallery_font;
 static uint32_t gallery_font_size;
-static os64_font_status_t gallery_fonts(void *ctx,const flow_family_list_t *family,bool bold,bool italic,
+static os64_font_status_t gallery_fonts(void *ctx,const flow_family_list_t *family,flow_font_request_t request,bool italic,
     uint32_t px,os64_text_font_t *const **fonts,size_t *count,os64_font_face_info_t *info)
 {
+    bool bold = request.weight >= 600 * 65536;
     (void)ctx;(void)family;(void)bold;(void)italic;
     if(!gallery_font||gallery_font_size!=px) {
         os64_text_font_t *fresh=NULL;os64_font_face_options_t options={px,OS64_FONT_HINT_NONE};
@@ -164,6 +165,8 @@ int main(int argc,char **argv)
     probe_drop();os64_text_font_release(probe_font);
     os64_text_font_release(gallery_font);free(gallery_font_bytes);
     check(os64_text_destroy(probe_text)==OS64_FONT_OK,"gallery text released");
+    yonder_canvas_keeps_free(g.canvas_keeps); g.canvas_keeps=NULL;
+    unseen_canvases_release();
     check(live==0,"gallery heap released");
     printf("Canvas gallery: %u failed\n",failures);return failures?1:0;
 }

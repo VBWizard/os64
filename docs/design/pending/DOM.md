@@ -128,7 +128,10 @@ cannot fail. Two rules read the stamps:
 - *Reclaim.* A block retired at version V is freed when no live pin is
   below V. A snapshot built at V or later was built after the swap and
   never saw the old bytes. With no pins at all, retiring frees at once,
-  which is what the parser's buffers do today.
+  which is what the parser's buffers do today. In a lifetime group V is
+  the group's epoch, and the pins that count are those of the document
+  whose tree held the block, plus another member's taken before a node
+  last left that member for another one (IFRAME_F2_OWNERSHIP.md § Pins).
 - *Grow in place* (with D2, when a tree can be read mid-parse). The
   parser may append to a text buffer in place only when every live pin is
   older than the buffer. Otherwise a layout built mid-parse could be
@@ -238,7 +241,13 @@ to break what every consumer assumes:
 - **The document keeps its `html` element.** `doc->html` is promised never
   NULL, and libflow's root is that element. A verb that would leave the
   document node without an `html` element child is refused. That is a
-  deviation (the DOM allows an empty document), booked below.
+  deviation (the DOM allows an empty document), booked below. The
+  exception is a REOPEN's (html.h, A REOPEN: document.open() on a window's
+  document): from the reopen parser's construction to its promote the
+  verbs let the element go, so the host can empty the document, and while
+  it has none (once a verb has changed its children) `doc->html` names
+  the reopen's own `html`, unlinked, as it does after any promote until
+  the parse links it. The promote is refused while an element is left.
   `doc->head` and `doc->body` are recomputed by the verbs when a child of
   `html` changes, by the standard's definitions of them.
 - **A form-owner record is cleared by the mutation that invalidates it,
@@ -483,8 +492,10 @@ script asks for is recorded and performed when its task has ended):
    of its pin, then the control state.
 7. The document, which checks that no pin is left.
 
-No `unload` handler runs. A page being left must not be able to keep a
-person there, and teardown must be bounded.
+Before step 1 the page is told that it is being left (LEAVING.md):
+`pagehide`, `visibilitychange` and `unload`, under one limit of time. A
+page being left must not be able to keep a person there, and teardown must
+be bounded.
 
 ## Where script runs, and how a page arrives
 
@@ -561,6 +572,134 @@ for (a script's fetch, later a script's own requests) is a pool job that
 carries the page's serial, as pictures and sheets do. A timer lives in its
 page's own table. So every door into a runtime either belongs to the page
 or is checked against it.
+
+**An address's fragment, at every door** (built on
+`opus/fragment-doors`; `tools/test_yonder_fragment_doors.inc` is a case
+for each door and each reader below that can go wrong). A navigation's URL keeps its fragment;
+the request sends the URL without it; a redirect whose `Location` has no
+fragment keeps the request's (Fetch § Responses, a response's location
+URL, given the request's fragment); the document's URL is the response's
+URL with that fragment, and the history entry's URL is the document's
+(HTML § Navigate). So
+`location.href`, `location.hash`, the address field and the entry all carry
+it, whichever door started the trip. The arrival scrolls to it on a new way
+only: a reload and a traversal restore the entry's scroll position (HTML §
+Restore persisted state), the fragment riding on the address.
+Chrome 159 does each of these (the kit's `fragment-doors/doors-chrome.json`,
+ten captures, the back-forward cache off so Back fetches): typed `#x`,
+`r#x` redirected to a bare address, a link, a script's `location.href`, a
+declared refresh and a `file:` address with `?q=1#x` all read `#x` at parse
+and arrive at `x`; a redirect to `#y` reads `#y`; a reload left at 1000 and
+a Back left at 1500 read `#x` and stay at 1000 and 1500; Back to the entry
+`location.hash = 'b'` made, after the page was left, fetches and reads `#b`.
+
+What each door did before, and does now:
+
+| Door | Enters at | Before | Now |
+|---|---|---|---|
+| The address field | `open_address`, http(s) | the trip's URL keeps `#x`, libfetch drops it from the wire, the stream has no fragment: no scroll; `location.hash` empty; the field and the entry lose it | the split: fetched bare, the document's address `…#x`, scrolled to `x` |
+| The command line | `open_address` from `main` | the same function as the address field, the same result | the same |
+| A typed path (`/p.html?q#x`) | `open_address`'s leading `/` | `open_local` with the literal text: "No such file" | becomes `file:///p.html?q#x` and takes the trip's door: the file branch below |
+| A script's navigation | `page_go_url` → `request_for` → `request_navigate` | the request's URL keeps `#x`, `has_fragment` false: as the address field | the split, as the address field |
+| A link, a form's GET | `follow_link` → libpage's request (`navigate_ref`) | `has_fragment` and the fragment DECODED beside a bare URL: scrolled to the decoded name; the document's address bare, so `location.hash` empty | the request's fragment as spelled, the split's input; the address carries it |
+| A declared refresh | `refresh_if_declared` → `way_refresh_step` → `request_navigate` | as a link (libpage's request) | as a link |
+| A `file:` address, by any door | `trip_send`'s file branch → `open_local` | the path cut at `#` (not at `?`); `open_local` clears the stream, so even a link's fragment is lost: no scroll, `location.hash` and `location.search` empty | the path cut at `?` and `#`; the document's address keeps the query and the fragment; scrolled |
+| Back, Forward that fetch | `session_go` → `start_trip(crumb.url)` | the entry's `#b` reaches the trip's URL only: the page arrives with a bare address, so `location.hash` is empty and the entry, left again, goes back without `#b` | the split; the address keeps `#b`; the position restored, no fragment scroll |
+| Reload | `reload_as` → `start_trip(g.page.way.url)` | a page whose address gained `#x` (a fragment navigation) comes back without it | the split; the address keeps `#x`; the position kept, no fragment scroll |
+| A frame's load | `frame_load_start`, then `frame_open` at its head | its first layout scrolls to the asked fragment (`frame_fragment_owed`), matched as written; its document's address is the final address, bare, so its `location.hash` is empty | its trip fetches the address before its `#`; the head joins the asked fragment back (`frame_load_step`), a file's head is written with it (`frame_load_start`), and `frame_open` keeps it for the first layout's scroll |
+
+**One split, one join.** Every top-level trip passes `trip_send`, so the
+split is made there, before the file branch and before the stop that may
+free the caller's text: the address before its `#`, and the fragment as
+spelled, which is the request's own when it carries one (a link, a form, a
+refresh) and otherwise the text after the address's `#`, written as the URL
+parser's fragment state writes it (`fragment_spell`: a typed space becomes
+`%20`). `stream_fragment` keeps it for the join (`g.stream.join`) and, for
+a new way only (`NAV_GO`, `NAV_REFRESH`), for the arrival's scroll
+(`g.stream.fragment`), so the page held at its DOMContentLoaded and the
+page waiting for its sheets have it too, and a fragment-only navigation
+before the page is shown moves it (`page_go_url`). The join
+(`stream_join`) is made where the head is taken (`stream_turn`, and
+`open_local`, which writes a file's head): the final address, `#`, the
+fragment, unless the final address has a fragment of its own. A file's
+address is cut at `?` or `#` to name the file (`file_name_end`) and keeps
+its query and fragment.
+
+**The limits.** The scroll's copy of a fragment is `FRAGMENT_KEPT_MAX`
+(256) bytes with its NUL, for the arrival, a fragment navigation before the
+page is shown and a frame's first layout. A longer fragment is never cut to
+fit, since a cut name could be another element's: the address carries it
+whole and nothing is scrolled to (`fragment_keep`; a case has a 300-byte
+fragment, the page an element named by its first 255 bytes, and the view
+stays at the top). The address itself is `OS64_FETCH_URL_MAX` bytes: a
+fragment that would carry it past that is not joined, and the page arrives
+at the fetched address, scrolled nowhere, rather than at a shorter name.
+
+**The lookup is HTML's** (§ Find a potential indicated element):
+the element named by the fragment as spelled, else by its percent-decoding,
+else the top for an empty fragment or a decoded `top` in any case. Chrome
+159: a link to `t.html#a%41` on a page with ids `a%41` and `aA` arrives at
+`a%41`, and at `aA` when there is no `a%41`. libpage carries the fragment AS
+SPELLED in its references and requests (`os64_page_ref_t.fragment`,
+`os64_page_request_t.fragment`), escaping what the URL parser's fragment set
+escapes, and `os64_page_resolve_fragment` makes HTML's two tries; every
+caller (yonder's arrival, its same-document link, frames, scripts'
+fragments, wend's `jump_to_fragment`) holds one spelling and one rule. A
+decoded U+0000 matches nothing, so libpage no longer refuses such a link;
+a `javascript:` link with one reaches the script runner, which decodes the
+address and its fragment and keeps the source's length
+(`yonder_scripts_address`).
+
+**A fragment navigation before the page has completely loaded replaces**
+its entry, as an address does (HTML's Location-object navigate, step 3;
+`page_navigation_replaces`, now asked by `history_fragment` and
+`page_go_url`'s fragment branch). Chrome 159 (`early.html` in the kit): a
+page that sets `location.hash` at parse, at DOMContentLoaded and in its
+`load` handler keeps `history.length` at 1 through all three, and a timer
+after load makes it 2; Back from there lands on the load handler's
+fragment.
+
+**The readers of the page's address**, root and frame, and what each does
+with a fragment now that the address carries one. No reader wanted the
+fragment-less form in more than one place, so the Page has one spelling:
+the wire's readers parse the address, and the parser drops the fragment.
+Chrome 159 for the ones not plain from the standard (the kit's
+`fragment-doors/readers-chrome.json`, page `r.html#x`, its server's
+request log beside it):
+
+| Reader | What it does with the fragment | Evidence |
+|---|---|---|
+| The request line | absent: the trip fetches the address before its `#` (top level and frame) | case: the fake libfetch records `…/p`, never `…/p#x`; Chrome's log has no `#` in any request line |
+| Referer, of every fetch the page makes | absent: `way_referrer_for` builds it from the parsed address | case: a script's `fetch` and the next page's request from `…/p#x` send `Referer: …/p`; Chrome sends `r.html` for an image, a `fetch`, the favicon and a link |
+| Origin | structurally absent: built from `way_origin_t` | case: the script's POST sends `Origin: http://fixture.test` |
+| The cache's key | absent: keyed by the fetched (bare) address | `libway/load.c` reads the trip's URL |
+| The cookie jar's path and domain match | absent: the jar takes the parsed URL | `way_jar_cookies(…, const os64_url_t *to, …)` |
+| A navigation's same-document test | addresses equal apart from their fragments | `page_go_url` compares `before_fragment` of each |
+| Reload | reloads the address with its fragment; fetched bare, joined back, the scroll kept; a form sent again arrives with the reply's address's | cases |
+| Back-skip and Back/Forward | the entry's address with its fragment; fetched bare, joined back, the entry's scroll | case: Back to a `#b` entry made by a link after the page was left |
+| History's "is this the entry I am on" | by position in the session (`g.way.depth`), never by address, so the fragment changes nothing | libway `session.c` compares no address |
+| Favorites | the address as shown, fragment included; the star lights for that exact address | yonder's favorites compare `g.page.way.url` whole |
+| The visited-link store | none: `:visited` matches nothing in yonder | `libgarb/select.c` (`P_NEVER`) |
+| The diagnostics record | its `address` line names what was asked; its `final address` the joined document address; the file name uses the host alone | `diag.c` `yonder_diag_file_name` stops at `#` |
+| Relative references | the base's fragment is dropped by the resolution: `z.html` from `r.html#x` is `z.html` | libpage `resolve.c`: the reference's own parts replace the base's from the path on; Chrome's `<a href=z.html>` |
+| `<a href="#y">` on a page arrived at with `#x` | `r.html#y` | case (same-document link); Chrome |
+| `document.baseURI`, a worker's and a module's base | keeps the fragment, as Chrome does (`r.html#x`); resolving against it drops it | Chrome; `new URL('#y', baseURI)` is `r.html#y` |
+| A frame's inherited base (about:blank, srcdoc) | the parent's address, fragment included | Chrome: both frames' `baseURI` is `r.html#x`, their URLs `about:blank` and `about:srcdoc` |
+| `location.href`, `location.hash`, `document.URL`, `documentURI` | the whole address: `#x` | cases at every door; Chrome |
+| `location.search` and `pathname` of a `file:` page | the query and the path, read without the parser (which takes no hostless address) | case: `?q=1` on a typed path; libdom `window.c` `url_part` |
+| `document.referrer` in the NEXT page | absent: it is the request's Referer | case; Chrome: `r.html` |
+| `hashchange`'s `oldURL` and `newURL` | the whole addresses, each with its fragment | Chrome: `r.html#x` and `r.html#y` |
+| A message's `origin` | unaffected: an origin has no path | — |
+
+**What it closes in DEBTS.md:** the page opened at an address with a
+fragment (removed); the file page brought back to a pushed entry (removed);
+the fragment navigation before the page has loaded (removed); the `file:`
+query and fragment row, for the top level and a frame (rewritten to what is
+left: `media.c`'s `file_path`, which cuts at neither); the `javascript:`
+row's decoded-NUL half (removed from the row). It books one: a redirect
+whose `Location` names its own fragment arrives with the request's,
+because libfetch renders the final address without a fragment
+(`http_url_render`); Chrome arrives at the `Location`'s.
 
 ## The event loop
 
@@ -2123,13 +2262,12 @@ timer of the arriving page. One task a turn. So
 `<script>setTimeout(f,0)</script><script>g()</script>` runs g before f, as a
 browser does, where a parser-blocking script runs inside the parser's own
 task. A wait for a fetch rings no bell; the pool's reap does. `end` replaces
-the blind `finish`, the deferred scripts run one a turn after it, then the
-ready scripts and the timers that were due when the parse ended (HTML queues
-`DOMContentLoaded` behind them; a timer set later waits for arrival, so a 0 ms
-chain cannot hold the page back), then `finish`, the model (adopting the
-scripts' control state, so a value a script set mid-parse is the one the
-widget shows), `DOMContentLoaded`, and arrival. `load` is dispatched at
-window when the page is shown. A navigation a task asks for is performed
+the blind `finish`, and what runs from there to `load`, and in what order, is
+LOAD_ORDER.md's: the tasks queued before the parse ended, `readyState`
+"interactive", the deferred scripts one a turn, then `finish`, the model
+(adopting the scripts' control state, so a value a script set mid-parse is the
+one the widget shows), `DOMContentLoaded`, and arrival; `load` is dispatched at
+window once the page is shown and its `async` scripts have run. A navigation a task asks for is performed
 after the task; asked at `DOMContentLoaded`, it replaces the page before it
 is ever shown. One that changes only the fragment of the asking page's own
 address is no navigation, on any of the three hosts: the page on screen
@@ -2273,7 +2411,7 @@ and reported its layouts. D7c did the rest (§ D7c, as built).
 | `history.go(n)` past one step, and a script's refresh chain cap | one step covers back and forward; a chain of script navigations is not counted as a declared refresh's is | a page that walks history, or a page that navigates itself in a loop |
 | A link or form a page still arriving asks to follow or send | it has no model until it arrives | a page that clicks itself before it has loaded |
 | Inline script source captured once, at prepare | HTML's rule; a script whose text is changed after it is connected runs what it had then | none expected |
-| `location.hash` reads the old fragment after a fragment-only assignment | the document's URL is set when it is made, and a hash scroll does not change it | a page that reads `location.hash` back after setting it |
+| ~~`location.hash` reads the old fragment after a fragment-only assignment~~ **paid**: the binding makes a page's fragment navigation itself, inside the setter (MODERN_WEB.md § Slice 1b), and the fragment-doors cases read it back in the same script; a frame's own is DEBTS.md's row on a frame's `location.hash` | | |
 
 ### D7c, as built
 
@@ -2372,14 +2510,14 @@ ends" and the D7b departure "sheets are not awaited at a script's stop".
 **The stream's page.** `g.stream.page` is a `Page` with the stream's
 document, address and serial (`stream_page`) and a sheet table of its own.
 `stream_sheets` adds to it every `link` and `style` element the tree holds
-that the table has no entry for: a `style` parsed at once, a `link` fetched
-under the stream's serial, so `sheet_arrived` finds the stream's page as a
-third home beside the coming page and the page on screen. At
+that the table has no entry for: a `style` parsed at once, a `link`
+fetched, whose entry `sheet_arrived` finds in the stream's page as a third
+home beside the coming page and the page on screen. At
 `stream_finish` the table MOVES to the arriving page with its jobs still
 out, and `sheets_start` adds only the rest the arrival model lists: one job
 per sheet in a page's life. `stream_drop` cancels the stream's jobs
 (`sheets_leave`) and frees its table before the document; a sheet landing
-for a stream that is gone finds no page by its serial and is let go.
+for a stream that is gone finds no entry waiting for it and is let go.
 
 **How the tree is looked at, measured.** The brief left the builder a model
 on the partial tree or a walk of it, measured on the saved Wikipedia page.
@@ -2602,7 +2740,7 @@ task ends `wrote N bytes`.
 | An id index kept by the verbs | `getElementById` as a walk is right and linear | a profile that shows it |
 | An empty document; a root that is not `html` | libflow's root and `doc->html`'s promise | a page that needs one |
 | `document.write` after the parse has ended | it replaces the document | a page that needs it |
-| `unload` and `beforeunload` | teardown must be bounded | a ruling that a page may delay leaving |
+| `beforeunload` | it asks the person a question from inside the call that navigates (LEAVING.md, LV.3) | that slice |
 | Namespaced attribute verbs | no caller until SVG is scripted | that |
 | A modal `alert`, `confirm` and `prompt` | each needs a loop nested inside a script; the first cut answers without waiting | a page that cannot be used without a real `confirm` |
 | A process per page | a different browser | tabs |

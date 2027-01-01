@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en" id="top">
+<meta charset="utf-8">
+<title>document.all</title>
+<style>
+body { max-width: 36em; margin: 2em auto; padding: 0 1em; font: 18px sans-serif; }
+#verdict { font-weight: bold; }
+.pass { color: #060; }
+.fail { color: #a00; }
+</style>
+<h1>document.all</h1>
+<p>Every browser has <code>document.all</code>, a collection of the page's
+elements that nevertheless reads as <code>undefined</code> to
+<code>typeof</code> and to a loose comparison. Template libraries lean on that:
+a value is passed through their cleaning step only when
+<code>value || value === document.all</code>, so where
+<code>document.all</code> is missing a missing value looks like the collection
+and comes back as the cleaner's placeholder.</p>
+<p>The list below is shown or hidden by such a binding. Its model leaves
+<code>hideList</code> undefined, so the list shows, and every line of it
+should say PASS.</p>
+<p id="verdict">Checking...</p>
+<ul id="results" data-bind-hidden="hideList"></ul>
+<p><a name="pair" id="first-of-pair" href="#top">one</a>
+<img name="pair" alt="" width="1" height="1">
+<span name="plain"></span>
+<b id="lone"></b></p>
+<script>
+"use strict";
+// The binding, in the shape such libraries give it: a value goes through
+// clean() only when it is truthy or is document.all itself.
+function clean(value) {
+    return value === undefined ? "placeholder" : String(value);
+}
+function bound(value) {
+    return (value || value === document.all) ? clean(value) : value;
+}
+function bindHidden(root, model) {
+    for (const element of root.querySelectorAll("[data-bind-hidden]")) {
+        const value = bound(model[element.getAttribute("data-bind-hidden")]);
+        if (value === undefined || value === false || value === null || value === "") element.removeAttribute("hidden");
+        else element.setAttribute("hidden", value);
+    }
+}
+
+const list = document.getElementById("results");
+const model = {};
+bindHidden(document, model);
+
+const lines = [];
+function check(name, test) {
+    let ok = false;
+    try { ok = test() === true; } catch (e) { ok = false; }
+    lines.push([name, ok]);
+}
+const all = document.all;
+check("typeof answers undefined", () => typeof document.all === "undefined");
+check("reads as false", () => !document.all && (document.all ? false : true));
+check("loosely equals undefined and null", () => document.all == undefined && document.all == null);
+check("strictly equals neither", () => document.all !== undefined && document.all !== null);
+check("an undefined value is not taken for it", () => bound(undefined) === undefined);
+check("the binding leaves the list shown", () => !list.hasAttribute("hidden"));
+check("the same object every read", () => document.all === all);
+check("as many as getElementsByTagName('*')", () => all.length === document.getElementsByTagName("*").length);
+check("tree order from the root", () => all[0] === document.documentElement && all[1] === document.head);
+check("an id names an element", () => all.lone === document.getElementById("lone"));
+check("a shared name answers a collection of both", () => all.pair.length === 2 && all.pair[1].tagName === "IMG");
+check("a span's name names nothing", () => all.plain === undefined);
+check("called as a function", () => all("lone") === all.lone && all(0) === document.documentElement);
+check("item and namedItem agree", () => all.item("lone") === all.namedItem("lone") && all.item() === null);
+check("it follows the tree", () => {
+    const before = all.length;
+    const extra = document.createElement("i");
+    document.body.appendChild(extra);
+    const grown = all.length === before + 1 && all[all.length - 1] === extra;
+    extra.remove();
+    return grown && all.length === before;
+});
+check("its tag", () => Object.prototype.toString.call(all) === "[object HTMLAllCollection]");
+
+let failed = 0;
+for (const [name, ok] of lines) {
+    const item = document.createElement("li");
+    item.className = ok ? "pass" : "fail";
+    item.textContent = (ok ? "PASS " : "FAIL ") + name;
+    list.appendChild(item);
+    if (!ok) failed++;
+}
+const verdict = document.getElementById("verdict");
+verdict.textContent = failed === 0 ? "ALL PASS" : failed + " FAIL";
+verdict.className = failed === 0 ? "pass" : "fail";
+document.documentElement.setAttribute("data-verdict", failed === 0 ? "pass" : "fail " + failed);
+</script>
+</html>

@@ -24,7 +24,8 @@ typedef struct {
     const char *agent;
     const way_identity_t *identity;
     // Who started the navigation, and from which page's origin
-    // (way_metadata_navigation): every hop's Fetch Metadata.
+    // (way_metadata_navigation): every hop's Fetch Metadata, and the
+    // `Origin` of one that is a POST.
     way_metadata_t metadata;
     int64_t window;                 // rung when there is mail
     uint32_t mail_bell;
@@ -35,7 +36,10 @@ typedef struct {
     // job's end.)
     os64_page_request_t request;
     bool has_request;
-    char referrer[OS64_FETCH_URL_MAX];      // the page it was asked for from, or ""
+    // The page it was asked for from, or "", and the referrer policy it was
+    // asked under, which say each hop's Referer (way_leg_t).
+    char referrer[OS64_FETCH_URL_MAX];
+    way_policy_t policy;
     // The page that arrives can play a sound (scripts and Modern Web on, as
     // its stream captures them), so a sound asked for by itself is a page
     // (way_leg_t.sounds); otherwise it is a file to save, as before.
@@ -46,6 +50,10 @@ typedef struct {
     // to the window. A frame's load asks nobody: its face confirms nothing
     // (a downgrade is declined without a question) and says no progress.
     way_frame_load_t *frame;
+    // What hears its requests and their answers for the record's messages
+    // (net_record.h), NULL for nothing: the job's own hold, let go by its
+    // release.
+    struct yonder_net_tap *tap;
 } yonder_trip_t;
 
 // 1 when a page's bytes all went down the mailbox, 0 when there was no page

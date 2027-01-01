@@ -13,10 +13,12 @@ tools/test_yonder_wpt_host.c reads with --pages, one page per line:
 
 `page` is the test's address relative to <dir> (its variant's query
 included), `source` the file it comes from relative to the checkout,
-`kind` html, any or window, and `timeout` long or normal. A page the runner
-cannot load in a window is a `skip <tab> page <tab> reason` line instead: a
-worker or shadow-realm variant (there are no workers), and an XML document
-(.xhtml, .xht, .svg, .xml: yonder parses HTML). An entry that cannot be
+`kind` html, any or window for a window's page, anyworker or worker for the
+page that runs an .any.js or a .worker.js in a dedicated worker, and
+`timeout` long or normal. A page the runner cannot load is a
+`skip <tab> page <tab> reason` line instead: a shared, service, module or
+shadow-realm variant (yonder has dedicated classic workers alone), and an
+XML document (.xhtml, .xht, .svg, .xml: yonder parses HTML). An entry that cannot be
 written as a line, or that names a file outside <dir> (a tab, a newline or
 a carriage return in it; absolute; a `..` in its path), stops it with
 nothing written and a nonzero exit, since the manifest is input it did not
@@ -80,10 +82,16 @@ def main():
             path = page.split('?', 1)[0]
             if path.endswith(XML):
                 lines.append(f'skip\t{page}\tan XML document')
-            elif source.endswith('.js') and not path.endswith(('.any.html', '.window.html')):
-                lines.append(f'skip\t{page}\ta worker or shadow-realm variant')
+            elif source.endswith('.js') and not path.endswith(('.any.html', '.window.html', '.any.worker.html')) \
+                    and not (source.endswith('.worker.js') and path.endswith('.worker.html')):
+                lines.append(f'skip\t{page}\ta shared, service, module or shadow-realm variant')
             else:
-                kind = 'any' if source.endswith('.any.js') else 'window' if source.endswith('.js') else 'html'
+                if path.endswith('.any.worker.html'):
+                    kind = 'anyworker'
+                elif source.endswith('.worker.js'):
+                    kind = 'worker'
+                else:
+                    kind = 'any' if source.endswith('.any.js') else 'window' if source.endswith('.js') else 'html'
                 timeout = 'long' if extras.get('timeout') == 'long' else 'normal'
                 lines.append(f'run\t{page}\t{source}\t{kind}\t{timeout}')
     for line in lines:

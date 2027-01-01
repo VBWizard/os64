@@ -1,0 +1,105 @@
+len.vis|50
+at.vis|0,0 6,8 15,20
+stroke.vis|true false true false
+ctm.vis|2,0,0,2,6,8
+sctm.vis|2,0,0,2,36,58
+len.gdn|50
+at.gdn|0,0 6,8 15,20
+stroke.gdn|true false true false
+ctm.gdn|2,0,0,2,6,8
+sctm.gdn|2,0,0,2,36,58
+len.dfp|50
+at.dfp|0,0 6,8 15,20
+stroke.dfp|true false true false
+ctm.dfp|2,0,0,2,14,16
+sctm.dfp|2,0,0,2,44,66
+len.syp|50
+at.syp|0,0 6,8 15,20
+stroke.syp|true false true false
+ctm.syp|1,0,0,1,1,1
+sctm.syp|2,0,0,2,32,52
+len.cpp|50
+at.cpp|0,0 6,8 15,20
+stroke.cpp|true false true false
+ctm.cpp|2,0,0,2,4,4
+sctm.cpp|2,0,0,2,34,54
+len.hp|50
+at.hp|0,0 6,8 15,20
+stroke.hp|false false false false
+ctm.hp|1,0,0,1,0,0
+sctm.hp|1,0,0,1,0,0
+len.pp|50
+at.pp|0,0 6,8 15,20
+stroke.pp|false false false false
+ctm.pp|1,0,0,1,0,0
+sctm.pp|1,0,0,1,0,0
+len.pdn|50
+at.pdn|0,0 6,8 15,20
+stroke.pdn|false false false false
+ctm.pdn|2,0,0,2,0,0
+sctm.pdn|2,0,0,2,30,50
+len.gdnr|140
+at.gdnr|0,0 10,0 25,0
+stroke.gdnr|false true true true
+ctm.gdnr|2,0,0,2,0,0
+sctm.gdnr|2,0,0,2,30,50
+len.dfr|140
+at.dfr|0,0 10,0 25,0
+stroke.dfr|false true true true
+ctm.dfr|2,0,0,2,0,0
+sctm.dfr|2,0,0,2,30,50
+len.syr|140
+at.syr|0,0 10,0 25,0
+stroke.syr|false true true true
+ctm.syr|1,0,0,1,0,0
+sctm.syr|2,0,0,2,30,50
+len.cpr2|140
+at.cpr2|0,0 10,0 25,0
+stroke.cpr2|false true true true
+ctm.cpr2|2,0,0,2,0,0
+sctm.cpr2|2,0,0,2,30,50
+len.hr|140
+at.hr|0,0 10,0 25,0
+stroke.hr|false false false false
+ctm.hr|1,0,0,1,0,0
+sctm.hr|1,0,0,1,0,0
+len.hpct|20
+at.hpct|0,0 0,10 0,0
+stroke.hpct|false false false false
+ctm.hpct|1,0,0,1,0,0
+sctm.hpct|1,0,0,1,0,0
+len.pr|0
+at.pr|T:InvalidStateError T:InvalidStateError T:InvalidStateError
+stroke.pr|false false false false
+ctm.pr|1,0,0,1,0,0
+sctm.pr|1,0,0,1,0,0
+len.pc|0
+at.pc|T:InvalidStateError T:InvalidStateError T:InvalidStateError
+stroke.pc|false false false false
+ctm.pc|1,0,0,1,0,0
+sctm.pc|1,0,0,1,0,0
+len.pr2|0
+at.pr2|T:InvalidStateError T:InvalidStateError T:InvalidStateError
+stroke.pr2|false false false false
+ctm.pr2|1,0,0,1,0,0
+sctm.pr2|1,0,0,1,0,0
+len.r0|80
+at.r0|0,0 0,10 0,25
+stroke.r0|false false true false
+ctm.r0|2,0,0,2,0,0
+sctm.r0|2,0,0,2,30,50
+len.pe|0
+at.pe|T:InvalidStateError T:InvalidStateError T:InvalidStateError
+stroke.pe|false false false false
+ctm.pe|2,0,0,2,0,0
+sctm.pe|2,0,0,2,30,50
+len.pm|0
+at.pm|5,5 5,5 5,5
+stroke.pm|false false false false
+ctm.pm|2,0,0,2,0,0
+sctm.pm|2,0,0,2,30,50
+det.rect.at|THROW InvalidStateError: Failed to execute 'getPointAtLength' on 'SVGGeometryElement': The element is in an inactive document.
+det.rect.stroke|false
+det.circle.len|THROW InvalidStateError: Failed to execute 'getTotalLength' on 'SVGGeometryElement': This element is non-rendered element.
+det.path.ctm|1,0,0,1,0,0 1,0,0,1,0,0
+END|104

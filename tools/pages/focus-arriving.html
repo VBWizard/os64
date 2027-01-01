@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Focus while a page arrives</title>
+<!--
+  What a page's own scripts hear of the focus as it arrives
+  (CHROME_LIKE.md § 5, CL.27): an inline script, a DOMContentLoaded
+  listener and a load listener each write document.hasFocus() and the tag
+  of document.activeElement into the table. Other browsers answer true at
+  all three, the active element the body after the head. The inline
+  script runs in the head, before the body exists: HTML answers the
+  document element there and Chrome null. Open it from another page, or
+  reload it: the answers are the same either way, which is the point.
+-->
+<style>
+body{margin:0;background:#efece6;color:#2f2b25;font:20px sans-serif}
+main{max-width:760px;margin:24px auto;padding:0 20px}
+table{border-collapse:collapse;margin-top:12px}
+td,th{border:2px solid #7a6f5c;padding:8px 16px;text-align:left}
+.yes{background:#cfe8c4}.no{background:#f0c4bc}
+</style>
+<script>
+var rows = [];
+function note(when) {
+    var e = document.activeElement;
+    rows.push([when, document.hasFocus(), e ? e.tagName : 'null']);
+    show();
+}
+function show() {
+    var t = document.getElementById('rows');
+    if (!t) return;
+    t.textContent = '';
+    rows.forEach(function (r) {
+        var tr = document.createElement('tr');
+        [r[0], String(r[1]), r[2]].forEach(function (v, i) {
+            var td = document.createElement('td');
+            td.textContent = v;
+            if (i === 1) td.className = r[1] ? 'yes' : 'no';
+            tr.appendChild(td);
+        });
+        t.appendChild(tr);
+    });
+}
+note('inline script');
+document.addEventListener('DOMContentLoaded', function () { note('DOMContentLoaded'); });
+addEventListener('load', function () { note('load'); });
+</script>
+<main>
+<h1>Focus while a page arrives</h1>
+<table>
+<thead><tr><th>when</th><th>hasFocus()</th><th>activeElement</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+<p>Other browsers: true at all three; BODY after the head.</p>
+</main>
+<script>show();</script>

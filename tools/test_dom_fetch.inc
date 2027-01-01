@@ -23,7 +23,9 @@ typedef struct {
     uint32_t token;
     uint64_t id;
     unsigned mores;             /* how often the binding asked for more of its body */
-    bool cancelled, preflight, has_body;
+    bool cancelled, left, preflight, has_body, outlives;
+    uint8_t initiator;
+    way_policy_t policy;
     char url[512], method[32], referrer[512];
     char headers[4096];
     size_t headers_length;
@@ -41,13 +43,18 @@ typedef struct {
 typedef struct {
     NetSeen seen[64];
     size_t count;
-    unsigned cancels, runs, releases;
+    unsigned cancels, leaves, runs, releases;
     bool refuse;
     /* What run answers: false is "could not be run". With run_stalls, the
      * run plays a server that never finishes: the clock moves a second at
-     * each wait until the binding's stop says yes (run_stopped). */
+     * each wait until the binding's stop says yes (run_stopped); with
+     * `run_ms` set, that millisecond clock moves instead (a fixture whose
+     * host clock is its own, and whose script's budget is not to be spent).
+     * `run_late_ms` moves that clock once more before an answer, without
+     * asking stop: an answer that arrives between two asks. */
     bool run_ok, run_stalls, run_stopped;
     os64_dom_response_t run_answer;
+    uint64_t *run_ms, run_late_ms;
 } FakeNet;
 
 static void net_record(NetSeen *s, const os64_dom_request_t *q)
@@ -67,6 +74,9 @@ static void net_record(NetSeen *s, const os64_dom_request_t *q)
     s->credentials = q->credentials;
     s->redirect = q->redirect;
     s->preflight = q->preflight;
+    s->outlives = q->outlives;
+    s->initiator = q->initiator;
+    s->policy = q->policy;
 }
 
 static uint64_t net_start(void *opaque, const os64_dom_request_t *q, uint32_t token)
@@ -88,6 +98,14 @@ static void net_cancel(void *opaque, uint64_t id)
         if (n->seen[i].id == id) n->seen[i].cancelled = true;
 }
 
+static void net_leave(void *opaque, uint64_t id)
+{
+    FakeNet *n = opaque;
+    n->leaves++;
+    for (size_t i = 0; i < n->count; i++)
+        if (n->seen[i].id == id) n->seen[i].left = true;
+}
+
 static bool net_run(void *opaque, const os64_dom_request_t *q, bool (*stop)(void *), void *stop_ctx,
                     os64_dom_response_t *out)
 {
@@ -95,13 +113,15 @@ static bool net_run(void *opaque, const os64_dom_request_t *q, bool (*stop)(void
     n->runs++;
     if (n->count < sizeof(n->seen) / sizeof(n->seen[0])) net_record(&n->seen[n->count++], q);
     for (int wait = 0; n->run_stalls && wait < 100000; wait++) {
-        dom_clock += 1000000;
+        if (n->run_ms != NULL) *n->run_ms += 1000;
+        else dom_clock += 1000000;
         if (stop(stop_ctx)) {
             n->run_stopped = true;
             return false;
         }
     }
     if (!n->run_ok) return false;
+    if (n->run_ms != NULL) *n->run_ms += n->run_late_ms;
     *out = n->run_answer;
     return true;
 }
@@ -133,7 +153,7 @@ static DomFixture net_fixture_bounded(const char *url, FakeNet *net, size_t engi
         f.binding = os64_dom_create(f.runtime, f.document, f.state, &options, &outcome);
     }
     if (f.binding != NULL && net != NULL) {
-        const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, net, net_more};
+        const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, net, net_more, net_leave};
         os64_dom_set_network(f.binding, &network);
     }
     return f;
@@ -705,6 +725,121 @@ static void dom_fetch_network_cases(void)
     if (!fixture_ready(&f)) return;
     dom_script(&f, "globalThis.log=[];fetch('/x').catch(e=>log.push(e.name));", "fetch: no network");
     dom_script(&f, FETCH_ASSERT "assert(log.join()==='TypeError');", "fetch: no network rejects");
+    fixture_free(&f);
+}
+
+/* ── navigator.sendBeacon, and what outlives its page ────────────────── */
+
+static void dom_beacon_cases(void)
+{
+    FakeNet net = {0};
+    DomFixture f = net_fixture("https://example.test/dir/page", &net);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, FETCH_ASSERT
+        "const d=Object.getOwnPropertyDescriptor(Navigator.prototype,'sendBeacon');"
+        "assert(d&&d.writable&&d.enumerable&&d.configurable&&d.value.length===1&&d.value.name==='sendBeacon');"
+        "assert(!Object.hasOwn(navigator,'sendBeacon'));"
+        "const no=f=>{try{return String(f())}catch(e){return e.constructor.name+': '+e.message}};"
+        "const send=(...a)=>no(()=>navigator.sendBeacon(...a));"
+        "const is=(got,want)=>assert(got===want,got+' for '+want);"
+        "is(send(),'TypeError: 1 argument required, but only 0 present.');"
+        "is(send('http://a b/'),'TypeError: The URL argument is ill-formed or unsupported.');"
+        "for(const u of ['data:,x','blob:https://example.test/x','file:///x','about:blank','httpx://a.test/','ws://a.test/'])"
+        "is(send(u),'TypeError: Beacons are only supported over HTTP(S).');"
+        "is(send('/s',new ReadableStream()),'TypeError: sendBeacon cannot have a ReadableStream body.');"
+        /* The address is judged before the stream, and both conversions come before either. */
+        "is(send('data:,x',new ReadableStream()),'TypeError: Beacons are only supported over HTTP(S).');"
+        "is(send('http://a b/',{toString(){throw new RangeError('b')}}),'RangeError: b');"
+        "const order=[];send({toString(){order.push('url');return 'data:,x'}},{toString(){order.push('body');return ''}});"
+        "is(order.join(),'url,body');"
+        "is(no(()=>d.value.call({},'/x')).split(':')[0],'TypeError');", "beacon: the member and its refusals");
+    check(net.count == 0, "beacon: a refusal asks the host for nothing");
+
+    dom_script(&f, FETCH_ASSERT
+        "const s=(...a)=>assert(navigator.sendBeacon(...a)===true,a[0]);"
+        "s('none?q#f');s('null',null);s('undef',undefined);s('empty','');s('text','h\\u00e9');s('object',{});"
+        "s('params',new URLSearchParams({a:'b c'}));s('form',new FormData());"
+        "s('typed',new Blob(['x'],{type:'text/plain'}));s('json',new Blob(['{}'],{type:'application/json'}));"
+        "s('untyped',new Blob(['x']));s('view',new Uint8Array([1,2]).subarray(1));s('buffer',new ArrayBuffer(3));",
+        "beacon: each kind of body is taken");
+    static const struct { const char *path, *headers, *body; bool has_body, cors; } kSent[] = {
+        {"none?q#f", "", "", false, false}, {"null", "", "", false, false}, {"undef", "", "", false, false},
+        {"empty", "Content-Type: text/plain;charset=UTF-8\r\n", "", true, false},
+        {"text", "Content-Type: text/plain;charset=UTF-8\r\n", "h\xc3\xa9", true, false},
+        {"object", "Content-Type: text/plain;charset=UTF-8\r\n", "[object Object]", true, false},
+        {"params", "Content-Type: application/x-www-form-urlencoded;charset=UTF-8\r\n", "a=b+c", true, false},
+        {"form", NULL, NULL, true, false},
+        {"typed", "Content-Type: text/plain\r\n", "x", true, false},
+        {"json", "Content-Type: application/json\r\n", "{}", true, true},
+        {"untyped", "", "x", true, false}, {"view", "", "\x02", true, false}, {"buffer", "", NULL, true, false},
+    };
+    enum { SENT = sizeof(kSent) / sizeof(kSent[0]) };
+    check(net.count == SENT, "beacon: one request each");
+    for (size_t i = 0; i < SENT && i < net.count; i++) {
+        const NetSeen *s = &net.seen[i];
+        char url[128];
+        snprintf(url, sizeof(url), "https://example.test/dir/%s", kSent[i].path);
+        bool same = strcmp(s->url, url) == 0 && strcmp(s->method, "POST") == 0 && s->token == 0 &&
+                    s->initiator == OS64_DOM_BY_BEACON && s->outlives && !s->preflight &&
+                    s->credentials == WAY_CREDENTIALS_INCLUDE && s->redirect == WAY_REDIRECT_FOLLOW &&
+                    s->mode == (kSent[i].cors ? WAY_MODE_CORS : WAY_MODE_NO_CORS) &&
+                    strcmp(s->referrer, "https://example.test/dir/page") == 0 && s->has_body == kSent[i].has_body &&
+                    (kSent[i].headers == NULL || strcmp(s->headers, kSent[i].headers) == 0) &&
+                    (kSent[i].body == NULL || (s->body_length == strlen(kSent[i].body) &&
+                                               memcmp(s->body, kSent[i].body, s->body_length) == 0));
+        if (!same) fprintf(stderr, "beacon %s: %s [%s] mode %d body %zu\n", kSent[i].path, s->url, s->headers, s->mode, s->body_length);
+        check(same, "beacon: the request is the call's");
+    }
+    check(net.count == SENT && strncmp(net.seen[7].headers, "Content-Type: multipart/form-data; boundary=", 44) == 0,
+          "beacon: a form's type names its boundary");
+    check(os64_dom_fetches_pending(f.binding) == 0, "beacon: nothing waits for its answer");
+
+    /* The bound on one body, and a host that will not take one. */
+    net.count = 0;
+    dom_script(&f, FETCH_ASSERT
+        "assert(navigator.sendBeacon('/fits','x'.repeat(65536))===true);"
+        "assert(navigator.sendBeacon('/over','x'.repeat(65537))===false);"
+        "assert(navigator.sendBeacon('/wide','\\u00e9'.repeat(32769))===false);", "beacon: 64 KiB of body");
+    check(net.count == 1 && net.seen[0].body_sent == 65536, "beacon: a body past the bound never reaches the host");
+    net.refuse = true;
+    dom_script(&f, FETCH_ASSERT "assert(navigator.sendBeacon('/r','x')===false);", "beacon: a host that refuses it");
+    net.refuse = false;
+
+    /* The document's policy, and its base. */
+    dom_script(&f, "document.head.innerHTML='<base href=\"https://base.test/b/\"><meta name=referrer content=no-referrer>';"
+               "navigator.sendBeacon('x');", "beacon: under a base and a policy");
+    check(net.count == 2 && strcmp(net.seen[1].url, "https://base.test/b/x") == 0 &&
+          net.seen[1].policy == WAY_POLICY_NO_REFERRER, "beacon: the base resolves it and the policy goes with it");
+
+    /* What the page's end does: a beacon hears nothing, a keepalive fetch is
+     * left with the host, any other is cancelled. An abort cancels both. */
+    net.count = 0;
+    net.cancels = net.leaves = 0;
+    dom_script(&f, "globalThis.c=new AbortController();const q=e=>{};"
+               "fetch('/keep',{method:'POST',keepalive:true,body:'k'}).catch(q);fetch('/plain').catch(q);"
+               "fetch('/aborted',{keepalive:true,signal:c.signal}).catch(q);navigator.sendBeacon('/b');c.abort();",
+               "outliving: four requests out");
+    check(net.count == 4 && net.seen[0].outlives && !net.seen[1].outlives && net.seen[2].outlives,
+          "outliving: the host is told which");
+    check(net.cancels == 1 && net.seen[2].cancelled && net.leaves == 0, "outliving: an abort cancels a keepalive fetch");
+    fixture_free(&f);
+    check(net.leaves == 1 && net.seen[0].left && !net.seen[0].cancelled,
+          "outliving: the page's end leaves a keepalive fetch with the host");
+    check(net.cancels == 2 && net.seen[1].cancelled && !net.seen[3].cancelled && !net.seen[3].left,
+          "outliving: it cancels an ordinary one, and says nothing of a beacon");
+
+    /* A host with no `leave`, and no host at all. */
+    net = (FakeNet){0};
+    f = net_fixture("https://example.test/", &net);
+    if (!fixture_ready(&f)) return;
+    const os64_dom_network_t network = {net_start, net_cancel, net_run, net_release, &net, net_more, NULL};
+    os64_dom_set_network(f.binding, &network);
+    dom_script(&f, "fetch('/keep',{keepalive:true}).catch(e=>{});", "outliving: a host that keeps nothing");
+    fixture_free(&f);
+    check(net.cancels == 1 && net.seen[0].cancelled, "outliving: it is asked to cancel");
+    f = net_fixture("https://example.test/", NULL);
+    if (!fixture_ready(&f)) return;
+    dom_script(&f, FETCH_ASSERT "assert(navigator.sendBeacon('/x')===false);", "beacon: no network sends nothing");
     fixture_free(&f);
 }
 
@@ -2016,6 +2151,7 @@ static void dom_fetch_cases(void)
     dom_fetch_headers_cases();
     dom_fetch_object_cases();
     dom_fetch_network_cases();
+    dom_beacon_cases();
     dom_fetch_abort_cases();
     dom_weak_set_cases();
     dom_signal_bound_cases();

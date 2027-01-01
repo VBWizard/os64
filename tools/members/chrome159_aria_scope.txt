@@ -1,0 +1,26 @@
+# The aria element reflections across trees as Chrome 159 answers them (MEMBERS.md § The aria element
+# reflections), from the kit's ariascope probe; test_dom_members_reflect.inc runs the same probe.
+one	light	->	other	other	attr=""
+list	light	->	other	[other]
+one	light	->	inner	null	attr=""
+list	light	->	inner	[other]
+one	inner	->	other	other	attr=""
+list	inner	->	other	[other]
+one	inner	->	inner2	inner2	attr=""
+list	inner	->	inner2	[inner2,other]
+one	inner	->	host	host	attr=""
+list	inner	->	host	[host,other]
+one	inner	->	deep	null	attr=""
+list	inner	->	deep	[other]
+one	deep	->	inner	inner	attr=""
+list	deep	->	inner	[inner,other]
+one	deep	->	other	other	attr=""
+list	deep	->	other	[other]
+one	light	->	host	host	attr=""
+list	light	->	host	[host,other]
+detached	same subtree	dc
+detached	list	[dc]
+attr	shadow id	inner2
+attr	light id from shadow	null
+identity	true	true	2
+identity after rename	false	0

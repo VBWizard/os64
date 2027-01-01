@@ -101,7 +101,7 @@ static text_file *file_take(os64_text_context_t *c, const uint8_t *bytes, size_t
         if (f->length==length && !os64_memcmp(f->bytes,bytes,length)) {f->refs++;return f;}
     text_file *f=text_alloc(c,sizeof(*f)+length);
     if (!f) return NULL;
-    f->refs=1;f->length=length;os64_memcpy(f->bytes,bytes,length);
+    *f=(text_file){.refs=1,.length=length};os64_memcpy(f->bytes,bytes,length);
     f->next=c->files;c->files=f;return f;
 }
 static void file_release(os64_text_context_t *c, text_file *f)
@@ -109,7 +109,14 @@ static void file_release(os64_text_context_t *c, text_file *f)
     if (!f || --f->refs) return;
     text_file **at=&c->files;
     while (*at!=f) at=&(*at)->next;
-    *at=f->next;text_free(c,f);
+    *at=f->next;
+    for (size_t i=0;i<3;i++) text_free(c,f->plans[i]);
+    if (f->variable_plans) {
+        for (size_t i=0;i<f->variable_plans->count;i++)
+            text_free(c,f->variable_plans->entries[i].plan);
+        text_free(c,f->variable_plans);
+    }
+    text_free(c,f);
 }
 /* The ranges sorted by first scalar and merged where they touch, so a
  * layout asks with one binary search; the count of what is left. */
@@ -132,15 +139,20 @@ static size_t ranges_merge(os64_text_range_t *r, size_t n)
  * when that is not NULL. */
 static os64_font_status_t font_open(os64_text_context_t *c, text_file *shared, const uint8_t *bytes,
     size_t length, const os64_font_face_options_t *o, const os64_text_range_t *ranges,
-    size_t range_count, os64_text_font_t **out)
+    size_t range_count, bool instances, const os64_font_setting_t *settings, size_t count,
+    os64_text_font_t **out)
 {
     if (out) *out=NULL;
     if (!c || !out || !bytes || !length || !o || !o->pixel_height ||
         o->pixel_height>OS64_FONT_PIXEL_MAX || (o->hint!=OS64_FONT_HINT_NORMAL && o->hint!=OS64_FONT_HINT_NONE) ||
-        (range_count && !ranges))
+        (range_count && !ranges) || (count && !settings))
         return OS64_FONT_BAD_ARGUMENT;
     /* Too many is LIMIT whatever they hold; then each is read. */
-    if (range_count>OS64_TEXT_RANGES_MAX) return OS64_FONT_LIMIT;
+    if (range_count>OS64_TEXT_RANGES_MAX || count>OS64_FONT_AXES_MAX) return OS64_FONT_LIMIT;
+    bool enabled=instances &&
+        c->backend->struct_size>=offsetof(os64_font_backend_t,face_open_instance)+sizeof(c->backend->face_open_instance) &&
+        c->backend->face_open_instance;
+    if (!enabled && count) return OS64_FONT_UNSUPPORTED;
     for (size_t i=0;i<range_count;i++)
         if (ranges[i].first>ranges[i].last || ranges[i].last>0x10FFFF) return OS64_FONT_BAD_ARGUMENT;
     if (length>OS64_FONT_FILE_MAX) return OS64_FONT_LIMIT;
@@ -157,13 +169,22 @@ static os64_font_status_t font_open(os64_text_context_t *c, text_file *shared, c
     if (shared) {f->file=shared;shared->refs++;}
     else f->file=file_take(c,bytes,length);
     if (!f->file) {status=c->refusal;goto fail;}
+    os64_font_instance_t axes;
     for (unsigned attempt=0;;attempt++) {
         c->refusal=OS64_FONT_OK;
-        status=c->backend->face_open(c->engine,f->file->bytes,length,o,&f->face);
+        status=enabled?c->backend->face_open_instance(c->engine,f->file->bytes,length,o,
+                         settings,count,&axes,&f->face)
+                      :c->backend->face_open(c->engine,f->file->bytes,length,o,&f->face);
         if (!attempt && status!=OS64_FONT_OK && text_retry(c,status)) continue;
         status=text_status(c,status);break;
     }
     if (status!=OS64_FONT_OK) goto fail;
+    if (enabled && axes.count) {
+        if (axes.count>OS64_FONT_AXES_MAX) {status=OS64_FONT_ENGINE_ERROR;goto fail;}
+        f->instance=text_alloc(c,sizeof(*f->instance));
+        if (!f->instance) {status=c->refusal;goto fail;}
+        *f->instance=axes;
+    }
     status=c->backend->face_info(f->face,&f->info);
     if (status!=OS64_FONT_OK) goto fail;
     if (f->info.ascent<0 || f->info.descent<0 ||
@@ -172,19 +193,19 @@ static os64_font_status_t font_open(os64_text_context_t *c, text_file *shared, c
     }
     f->next=c->fonts;c->fonts=f;*out=f;return OS64_FONT_OK;
 fail:
-    c->backend->face_close(f->face);file_release(c,f->file);text_free(c,f->ranges);text_free(c,f);
+    c->backend->face_close(f->face);file_release(c,f->file);text_free(c,f->instance);text_free(c,f->ranges);text_free(c,f);
     return status;
 }
 os64_font_status_t os64_text_font_open_ranged(os64_text_context_t *c, const uint8_t *bytes,
     size_t length, const os64_font_face_options_t *o, const os64_text_range_t *ranges,
     size_t range_count, os64_text_font_t **out)
 {
-    return font_open(c,NULL,bytes,length,o,ranges,range_count,out);
+    return font_open(c,NULL,bytes,length,o,ranges,range_count,false,NULL,0,out);
 }
 os64_font_status_t os64_text_font_open(os64_text_context_t *c, const uint8_t *bytes,
     size_t length, const os64_font_face_options_t *o, os64_text_font_t **out)
 {
-    return font_open(c,NULL,bytes,length,o,NULL,0,out);
+    return font_open(c,NULL,bytes,length,o,NULL,0,false,NULL,0,out);
 }
 os64_font_status_t os64_text_font_open_like(const os64_text_font_t *like,
     const os64_font_face_options_t *o, const os64_text_range_t *ranges, size_t range_count,
@@ -192,8 +213,36 @@ os64_font_status_t os64_text_font_open_like(const os64_text_font_t *like,
 {
     if (out) *out=NULL;
     if (!like || !like->file) return OS64_FONT_BAD_ARGUMENT;
-    return font_open(like->context,like->file,like->file->bytes,like->file->length,o,
-        ranges,range_count,out);
+    if (!like->instance)
+        return font_open(like->context,like->file,like->file->bytes,like->file->length,o,
+                         ranges,range_count,false,NULL,0,out);
+    os64_font_setting_t settings[OS64_FONT_AXES_MAX];
+    for (unsigned i=0;i<like->instance->count;i++) {
+        const os64_font_axis_t *axis=&like->instance->axes[i];
+        settings[i]=(os64_font_setting_t){axis->tag,axis->value};
+    }
+    return os64_text_font_open_instance(like,o,ranges,range_count,settings,like->instance->count,out);
+}
+os64_font_status_t os64_text_font_open_base(os64_text_context_t *c, const uint8_t *bytes,
+    size_t length, const os64_font_face_options_t *o, os64_text_font_t **out)
+{
+    return font_open(c,NULL,bytes,length,o,NULL,0,true,NULL,0,out);
+}
+os64_font_status_t os64_text_font_open_instance(const os64_text_font_t *base,
+    const os64_font_face_options_t *o, const os64_text_range_t *ranges, size_t range_count,
+    const os64_font_setting_t *settings, size_t count, os64_text_font_t **out)
+{
+    if (out) *out=NULL;
+    if (!base || !base->file) return OS64_FONT_BAD_ARGUMENT;
+    return font_open(base->context,base->file,base->file->bytes,base->file->length,o,
+                     ranges,range_count,true,settings,count,out);
+}
+os64_font_status_t os64_text_font_instance(const os64_text_font_t *f, os64_font_instance_t *out)
+{
+    if (out) *out=(os64_font_instance_t){0};
+    if (!f || !out) return OS64_FONT_BAD_ARGUMENT;
+    if (f->instance) *out=*f->instance;
+    return OS64_FONT_OK;
 }
 os64_font_status_t os64_text_font_bitmap(os64_text_context_t *c, os64_text_font_t **out)
 {
@@ -204,7 +253,8 @@ os64_font_status_t os64_text_font_bitmap(os64_text_context_t *c, os64_text_font_
     if (status!=OS64_FONT_OK) return status;
     f->options.pixel_height=16;
     f->info=(os64_font_face_info_t){.glyph_count=256,.flags=OS64_FONT_FACE_FIXED_WIDTH,
-        .family="Builtin",.style="8x16",.ascent=768,.descent=256,.line_height=1024};
+        .family="Builtin",.style="8x16",.ascent=768,.descent=256,.line_height=1024,
+        .avg_advance=512,.max_extent=512};
     f->next=c->fonts;c->fonts=f;*out=f;return OS64_FONT_OK;
 }
 os64_font_status_t os64_text_font_info(const os64_text_font_t *f, os64_font_face_info_t *out)
@@ -221,7 +271,7 @@ void os64_text_font_release(os64_text_font_t *f)
     os64_text_font_t **at=&c->fonts;
     while (*at!=f) at=&(*at)->next;
     *at=f->next;c->backend->face_close(f->face);
-    file_release(c,f->file);text_free(c,f->ranges);text_free(c,f);
+    file_release(c,f->file);text_free(c,f->instance);text_free(c,f->ranges);text_free(c,f);
 }
 static size_t bucket(uint64_t identity, uint32_t index)
 {

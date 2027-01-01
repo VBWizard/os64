@@ -581,8 +581,7 @@ static bool barred(const os64_page_control_t *c)
            (c->element == OS64_PAGE_EL_BUTTON && !c->submits);
 }
 
-static void read_overrides(os64_page_t *page, const os64_html_node_t *n,
-                           os64_page_overrides_t *out)
+void p_overrides(os64_page_t *page, const os64_html_node_t *n, os64_page_overrides_t *out)
 {
     p_resolve_action(page, p_attr(n, "formaction"), &out->action);
     const char *method = p_attr(n, "formmethod");
@@ -989,7 +988,7 @@ static void add_control(os64_page_t *page, const os64_html_node_t *n, os64_page_
     pressing(n, element, c->input, &c->submits, &c->resets);
     c->barred_from_validation = barred(c);
     if (c->submits)
-        read_overrides(page, n, &c->overrides);
+        p_overrides(page, n, &c->overrides);
     if (element == OS64_PAGE_EL_SELECT) {
         os64_page_option_t *items = NULL;
         int32_t count = 0, cap = 0;
@@ -1288,7 +1287,7 @@ os64_page_t *os64_page_build(const os64_html_document_t *doc, const char *docume
     }
     page->references = 1;
     page->doc = doc;
-    page->version = os64_html_version(doc);
+    page->version = p_version(doc);
     if (doc != NULL) {
         page->pin = os64_html_pin(doc);
         if (page->pin == 0) {
@@ -1357,7 +1356,7 @@ os64_page_t *os64_page_rebuild(const os64_page_t *old)
 
 bool p_stale(const os64_page_t *page)
 {
-    return page != NULL && page->version != os64_html_version(page->doc);
+    return page != NULL && page->version != p_version(page->doc);
 }
 
 os64_page_state_t *os64_page_shared_state(const os64_page_t *page)
@@ -1458,6 +1457,22 @@ int32_t os64_page_link_for(const os64_page_t *page, const os64_html_node_t *node
     return page != NULL ? p_ptrmap_get(&page->link_map, node) : -1;
 }
 
+const char *os64_page_base_target(const os64_page_t *page)
+{
+    return page != NULL ? page->base_target : NULL;
+}
+
+const char *os64_page_target(const char *own, const char *base)
+{
+    const char *target = own != NULL && (own[0] != '\0' || base == NULL) ? own : base;
+    bool broken = false, open = false;
+    for (const char *p = target; p != NULL && *p != '\0'; p++) {
+        broken = broken || *p == '\t' || *p == '\n' || *p == '\r';
+        open = open || *p == '<';
+    }
+    return broken && open ? "_blank" : target;
+}
+
 int32_t os64_page_nforms(const os64_page_t *page)
 {
     return page != NULL ? page->nforms : 0;
@@ -1538,34 +1553,49 @@ const os64_page_sheet_t *os64_page_sheet(const os64_page_t *page, int32_t i)
     return &page->sheets[i];
 }
 
-const os64_html_node_t *os64_page_anchor(const os64_page_t *page, const char *decoded_fragment)
+const os64_html_node_t *os64_page_anchor(const os64_page_t *page, const char *name)
 {
-    if (page == NULL || page->incomplete || decoded_fragment == NULL)
+    if (page == NULL || page->incomplete || name == NULL)
         return NULL;
     // An id anywhere beats an `<a name>` anywhere: the standard asks the
     // two questions in that order and not in tree order.
-    const void *node = p_strmap_get(&page->id_map, decoded_fragment);
+    const void *node = p_strmap_get(&page->id_map, name);
     if (node == NULL)
-        node = p_strmap_get(&page->aname_map, decoded_fragment);
+        node = p_strmap_get(&page->aname_map, name);
     return node;
 }
 
 os64_page_reason_t os64_page_resolve_fragment(const os64_page_t *page,
-                                             const char *name,
+                                             const char *fragment,
                                              const os64_html_node_t **node)
 {
-    if (node == NULL || name == NULL)
+    if (node == NULL || fragment == NULL)
         return OS64_PAGE_REASON_BAD_ACTION;
     *node = NULL;
     // Empty fragments are unconditionally the top. Every other answer,
     // including a positive match, needs the complete precedence index.
-    if (name[0] == '\0')
+    if (fragment[0] == '\0')
         return OS64_PAGE_REASON_OK;
     if (page == NULL || page->incomplete)
         return OS64_PAGE_REASON_NO_MEMORY;
-    *node = os64_page_anchor(page, name);
-    return *node != NULL || os64_streq_nocase(name, "top")
-        ? OS64_PAGE_REASON_OK : OS64_PAGE_REASON_NO_ANCHOR;
+    // HTML's two tries: the fragment as the address spells it, then its
+    // percent-decoding, which is the one `top` is compared with. A decoded
+    // U+0000 names nothing, since no name holds one.
+    *node = os64_page_anchor(page, fragment);
+    if (*node != NULL)
+        return OS64_PAGE_REASON_OK;
+    size_t length = os64_strlen(fragment);
+    char *decoded = os64_malloc(length + 1);
+    if (decoded == NULL)
+        return OS64_PAGE_REASON_NO_MEMORY;
+    os64_memcpy(decoded, fragment, length + 1);
+    size_t written = p_percent_decode(decoded, length);
+    bool whole = written == os64_strlen(decoded);
+    if (whole)
+        *node = os64_page_anchor(page, decoded);
+    bool top = whole && *node == NULL && os64_streq_nocase(decoded, "top");
+    os64_free(decoded);
+    return *node != NULL || top ? OS64_PAGE_REASON_OK : OS64_PAGE_REASON_NO_ANCHOR;
 }
 
 // ── A person's edits ────────────────────────────────────────────────────
@@ -1595,7 +1625,7 @@ void p_publish(os64_page_t *page, int32_t control)
         c->value = edit->text;
         c->value_len = edit->text_len;
     } else if (edit != NULL && edit->cache != NULL &&
-               edit->cache_version == os64_html_version(os64_html_node_owner(c->node))) {
+               edit->cache_version == p_version(os64_html_node_owner(c->node))) {
         c->value = edit->cache;
         c->value_len = edit->cache_len;
     }

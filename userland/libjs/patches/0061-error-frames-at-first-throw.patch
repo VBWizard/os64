@@ -1,0 +1,144 @@
+# An Error that holds no frames where script throws it takes that throw's
+# (CHROME_LIKE.md § 5, CL.30): a host that makes an Error with a `stack`
+# of its own (a structured clone's reader) leaves it with no frames, and
+# nothing laid out it needs, so without this the host has no place for it.
+# The frames alone are taken, under either dialect; `stack` is untouched.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -8710,6 +8710,11 @@
+ /* os64: Error.captureStackTrace's: a `stack` that cannot be defined
+    throws, whatever the limit and constructorOpt */
+ #define JS_BACKTRACE_FLAG_CAPTURE (1 << 1)
++/* os64: the frames alone, for an Error that holds none where it is thrown:
++   nothing laid out, `stack` and the other properties as they were, and a
++   refused allocation leaves the error and the pending exception as they
++   were. No filename is given with it. */
++#define JS_BACKTRACE_FLAG_FRAMES_ONLY (1 << 2)
+ 
+ /* os64: what build_backtrace took, one block on the error's u.opaque,
+    freed with it (js_error_finalizer). The host reads it with
+@@ -9180,7 +9185,9 @@
+    (Error.captureStackTrace's constructorOpt), none if it is not on the
+    stack. -1 only when `stack` could not be defined (an exception is
+    pending), which with JS_BACKTRACE_FLAG_CAPTURE includes a define the
+-   object refuses; every other failure leaves the error as it was. */
++   object refuses; every other failure leaves the error as it was. With
++   JS_BACKTRACE_FLAG_FRAMES_ONLY the block alone is taken: no `stack` is
++   laid out, no property is touched and nothing is thrown. */
+ static int build_backtrace_until(JSContext *ctx, JSValueConst error_obj,
+                                  const char *filename, int line_num, int col_num,
+                                  int backtrace_flags, JSValueConst until)
+@@ -9238,15 +9245,24 @@
+         if (js_class_has_bytecode(f->class_id) && f->u.func.function_bytecode->has_debug)
+             placed = TRUE;
+     }
+-    capture = js_malloc(ctx, sizeof(*capture) + count * sizeof(capture->frames[0]));
+-    if (!capture)
+-        goto fail;
+-    capture->count = 0;
+-    /* A frame's line is written in pieces; room for a few dozen typical
+-       lines up front keeps the buffer from being regrown for each. */
+-    if (v8)
+-        lines = min_int(lines, max_int(limit, 0));
+-    dbuf_claim(&dbuf, min_int(lines, 64) * 64 + 64);
++    if (backtrace_flags & JS_BACKTRACE_FLAG_FRAMES_ONLY) {
++        /* refused, it throws nothing: the error being thrown stays the one
++           thrown */
++        capture = js_malloc_rt(ctx->rt, sizeof(*capture) + count * sizeof(capture->frames[0]));
++        if (!capture)
++            goto fail;
++        capture->count = 0;
++    } else {
++        capture = js_malloc(ctx, sizeof(*capture) + count * sizeof(capture->frames[0]));
++        if (!capture)
++            goto fail;
++        capture->count = 0;
++        /* A frame's line is written in pieces; room for a few dozen typical
++           lines up front keeps the buffer from being regrown for each. */
++        if (v8)
++            lines = min_int(lines, max_int(limit, 0));
++        dbuf_claim(&dbuf, min_int(lines, 64) * 64 + 64);
++    }
+     if (filename) {
+         const char *address;
+         n = capture->count;
+@@ -9318,6 +9334,8 @@
+         } else {
+             capture->frames[n].kind = JS_ERROR_FRAME_NATIVE;
+         }
++        if (backtrace_flags & JS_BACKTRACE_FLAG_FRAMES_ONLY)
++            continue;
+         if (v8) {
+             if (shown < limit) {
+                 js_backtrace_put_v8(ctx, &dbuf, name, p, b, line_num1, col_num1);
+@@ -9346,6 +9364,18 @@
+         }
+         dbuf_putc(&dbuf, '\n');
+     }
++    if (backtrace_flags & JS_BACKTRACE_FLAG_FRAMES_ONLY) {
++        p = JS_VALUE_GET_OBJ(error_obj);
++        if (p->class_id == JS_CLASS_ERROR) {
++            js_error_capture_free(ctx->rt, p->u.opaque);
++            p->u.opaque = capture;
++        } else {
++            js_error_capture_free(ctx->rt, capture);
++        }
++        dbuf_free(&dbuf);
++        JS_FreeValue(ctx, held_error);
++        return 0;
++    }
+     dbuf_putc(&dbuf, '\0');
+     if (v8 && limit >= 0 && !dbuf_error(&dbuf)) {
+         /* the buffer becomes the property's, which lays it out at its
+@@ -9530,6 +9560,17 @@
+     return TRUE;
+ }
+ 
++/* os64: an Error that holds no frames (a host made it with a `stack` of
++   its own, as a structured clone's reader does) and needs no backtrace
++   takes the frames of its first throw for the host (JS_GetErrorFrames);
++   a later throw finds them held. */
++static BOOL is_capture_needed(JSValueConst obj)
++{
++    return JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT &&
++           JS_VALUE_GET_OBJ(obj)->class_id == JS_CLASS_ERROR &&
++           !JS_VALUE_GET_OBJ(obj)->u.opaque;
++}
++
+ JSValue JS_NewError(JSContext *ctx)
+ {
+     return JS_NewObjectClass(ctx, JS_CLASS_ERROR);
+@@ -23230,6 +23271,10 @@
+            operation */
+         sf->cur_pc = pc;
+         build_backtrace(ctx, rt->current_exception, NULL, 0, 0, 0);
++    } else if (is_capture_needed(rt->current_exception)) {
++        sf->cur_pc = pc;
++        build_backtrace(ctx, rt->current_exception, NULL, 0, 0,
++                        JS_BACKTRACE_FLAG_FRAMES_ONLY);
+     }
+     if (!rt->current_exception_is_uncatchable) {
+         while (sp > stack_buf) {
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1101,7 +1101,9 @@
+                                 const char *(*handler)(void *opaque, const char *name),
+                                 void *opaque);
+ /* os64: the frames an error's stack was laid out from, kept on the error
+-   where no script can reach them, innermost first. Under the v8 dialect
++   where no script can reach them, innermost first. An Error made with no
++   frames (a host's, with a `stack` of its own) takes those of its first
++   throw from script, and its `stack` stays as it was. Under the v8 dialect
+    they are Error.stackTraceLimit's, as V8 takes them, and on past the
+    limit to the first frame of a script with debug data, so a host still
+    has where the error was made. */
+@@ -1120,7 +1122,8 @@
+ } JSErrorFrame;
+ /* Copies up to `cap` of an error's frames, from the `first`, into `out`
+    and returns how many it holds in all; -1 for a value holding none (no
+-   Error, or one whose stack the engine never laid out). The atoms and
++   Error, one whose stack the engine never laid out and that script never
++   threw, or one whose capture was refused). The atoms and
+    strings are the error's, borrowed while it lives and no stack is laid
+    out for it again. Allocates nothing, throws nothing, runs no script. */
+ int JS_GetErrorFrames(JSContext *ctx, JSValueConst error, int first,

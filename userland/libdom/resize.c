@@ -628,7 +628,10 @@ static JSValue observer_constructor(JSContext *ctx, JSValueConst new_target, int
         JS_FreeValue(ctx, prototype);
         prototype = JS_GetClassProto(ctx, s->observer_class);
     }
-    if (!d_require_active(dom, ctx) || !d_scheduled_live(ctx, &callback)) {
+    /* A callback that can never run (d_capture_retired) is kept, and its
+     * delivery refused; a retired window's observer is made as a live
+     * one's is, and never delivers. */
+    if (d_owner_look(dom, ctx).is == D_OWNER_THROWN) {
         JS_FreeValue(ctx, prototype);
         goto failed;
     }
@@ -666,7 +669,7 @@ static int read_box(JSContext *ctx, int argc, JSValueConst *argv, uint8_t *box)
     *box = BOX_CONTENT;
     int present = d_dictionary(ctx, argc, argv, 1);
     if (present <= 0) return present;
-    JSValue v = JS_GetPropertyStr(ctx, argv[1], "box");
+    JSValue v = d_dictionary_get(ctx, argv[1], "box");
     if (JS_IsException(v)) return -1;
     if (JS_IsUndefined(v)) return 0;
     const char *word = JS_ToCString(ctx, v);
@@ -796,9 +799,9 @@ int d_resizes_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global)
     JS_SetClassProto(ctx, s->observer_class, JS_DupValue(ctx, observer->value));
     JS_SetClassProto(ctx, s->entry_class, JS_DupValue(ctx, s->entry_prototype->value));
     JS_SetClassProto(ctx, s->size_class, JS_DupValue(ctx, s->size_prototype->value));
-    if (d_method_named(dom, ctx, observer->value, "observe", observer_member, 1, M_OBSERVE) < 0 ||
-        d_method_named(dom, ctx, observer->value, "unobserve", observer_member, 1, M_UNOBSERVE) < 0 ||
-        d_method_named(dom, ctx, observer->value, "disconnect", observer_member, 0, M_DISCONNECT) < 0)
+    if (d_method(dom, ctx, observer->value, "observe", observer_member, 1, M_OBSERVE) < 0 ||
+        d_method(dom, ctx, observer->value, "unobserve", observer_member, 1, M_UNOBSERVE) < 0 ||
+        d_method(dom, ctx, observer->value, "disconnect", observer_member, 0, M_DISCONNECT) < 0)
         return -1;
     for (int i = 0; i < RE_FIELDS; i++)
         if (d_accessor(dom, ctx, s->entry_prototype->value, kEntryFields[i], entry_member, i, false) < 0) return -1;

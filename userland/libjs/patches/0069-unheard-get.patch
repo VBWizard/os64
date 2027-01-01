@@ -1,0 +1,109 @@
+# A get whose own miss no census handler hears, for a host reading the
+# members of an object a caller handed it (a WebIDL dictionary): the census
+# (patches 0008, 0052, 0063, 0064) counts the members a page reached for
+# and did not find, and a host reading `w` off an SVGPoint handed as a
+# DOMPointInit is no page reaching for SVGPoint's `w`. JS_GetPropertyInternal's
+# last argument becomes flags: JS_GET_PROPERTY_THROW_REF_ERROR is upstream's
+# throw_ref_error, and JS_GET_PROPERTY_UNHEARD skips the hearing at the end
+# of this one lookup's walk. A getter, a proxy's trap or an exotic object's
+# get_property the lookup runs makes lookups of its own, heard as any are.
+# JS_GetPropertyUnheard and JS_GetPropertyStrUnheard are JS_GetProperty and
+# JS_GetPropertyStr with the flag. No answer changes.
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -10831,9 +10831,15 @@
+                                                         JS_AtomGetStr(ctx, buf, sizeof(buf), prop)));
+ }
+ 
++/* os64: `flags` is JS_GET_PROPERTY_THROW_REF_ERROR, upstream's
++   throw_ref_error (a miss throws a ReferenceError, for a global variable),
++   and JS_GET_PROPERTY_UNHEARD (quickjs.h): this lookup's own miss is told
++   to no census handler. Only this lookup's: a getter, a proxy's trap or an
++   exotic object's get_property it runs makes lookups of its own, heard as
++   any are. */
+ JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
+                                JSAtom prop, JSValueConst this_obj,
+-                               BOOL throw_ref_error)
++                               int flags)
+ {
+     JSObject *p;
+     JSProperty *pr;
+@@ -10948,7 +10954,7 @@
+                 if (em) {
+                     if (em->get_property) {
+                         JSValue obj1, retval;
+-                        /* XXX: should pass throw_ref_error */
++                        /* XXX: should pass JS_GET_PROPERTY_THROW_REF_ERROR */
+                         /* Note: if 'p' is a prototype, it can be
+                            freed in the called function */
+                         obj1 = JS_DupValue(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
+@@ -10984,9 +10990,10 @@
+         if (!p)
+             break;
+     }
+-    if (unlikely(ctx->global_miss != NULL) && tag == JS_TAG_OBJECT)
++    if (unlikely(ctx->global_miss != NULL) && tag == JS_TAG_OBJECT &&
++        !(flags & JS_GET_PROPERTY_UNHEARD))
+         js_hear_global_miss(ctx, obj, this_obj, prop);
+-    if (unlikely(throw_ref_error)) {
++    if (unlikely(flags & JS_GET_PROPERTY_THROW_REF_ERROR)) {
+         return JS_ThrowReferenceErrorNotDefined(ctx, prop);
+     } else {
+         return JS_UNDEFINED;
+@@ -12047,6 +12054,21 @@
+     JS_FreeAtom(ctx, atom);
+     return ret;
+ }
++
++/* os64: JS_GetPropertyStr whose own miss no census handler hears
++   (JS_GET_PROPERTY_UNHEARD). */
++JSValue JS_GetPropertyStrUnheard(JSContext *ctx, JSValueConst this_obj,
++                                 const char *prop)
++{
++    JSAtom atom;
++    JSValue ret;
++    atom = JS_NewAtom(ctx, prop);
++    if (atom == JS_ATOM_NULL)
++        return JS_EXCEPTION;
++    ret = JS_GetPropertyUnheard(ctx, this_obj, atom);
++    JS_FreeAtom(ctx, atom);
++    return ret;
++}
+ 
+ /* Note: the property value is not initialized. Return NULL if memory
+    error. */
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1019,16 +1019,31 @@
+ 
+ JSValue JS_NewDate(JSContext *ctx, double epoch_ms);
+ 
++/* os64: JS_GetPropertyInternal's flags. */
++#define JS_GET_PROPERTY_THROW_REF_ERROR (1 << 0) /* a miss throws a ReferenceError */
++/* This lookup's own miss is told to no census handler (JS_SetGlobalMissHandler,
++   JS_SetMemberMissHandler): a host reading members a caller handed it, a
++   WebIDL dictionary, reads what the page gave and is no page's reach for a
++   member. A getter, a proxy's trap or an exotic object's get_property the
++   lookup runs makes lookups of its own, heard as ever. */
++#define JS_GET_PROPERTY_UNHEARD (1 << 1)
+ JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
+                                JSAtom prop, JSValueConst receiver,
+-                               JS_BOOL throw_ref_error);
++                               int flags);
+ static js_force_inline JSValue JS_GetProperty(JSContext *ctx, JSValueConst this_obj,
+                                               JSAtom prop)
+ {
+     return JS_GetPropertyInternal(ctx, this_obj, prop, this_obj, 0);
+ }
++static js_force_inline JSValue JS_GetPropertyUnheard(JSContext *ctx, JSValueConst this_obj,
++                                                     JSAtom prop)
++{
++    return JS_GetPropertyInternal(ctx, this_obj, prop, this_obj, JS_GET_PROPERTY_UNHEARD);
++}
+ JSValue JS_GetPropertyStr(JSContext *ctx, JSValueConst this_obj,
+                           const char *prop);
++JSValue JS_GetPropertyStrUnheard(JSContext *ctx, JSValueConst this_obj,
++                                 const char *prop);
+ JSValue JS_GetPropertyUint32(JSContext *ctx, JSValueConst this_obj,
+                              uint32_t idx);
+ 

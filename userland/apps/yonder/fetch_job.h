@@ -51,6 +51,12 @@ typedef struct {
     uint32_t kind;                  // YONDER_JOB_FETCH
     uint64_t page;                  // the page it belongs to (the script host's serial)
     uint32_t token;                 // which of that page's requests
+    // A dedicated worker's request (worker.h): the worker's token, 0 for
+    // the page's own, and which of its requests. Its answer goes to the
+    // window's workers, and its request says a worker asks, which leaves
+    // the client hints off it (way_metadata_t.from_worker).
+    uint64_t worker;
+    uint64_t relay;
     const char *agent;              // the browser's, read-only for the run
     const way_identity_t *identity; // the agent's preset lines, NULL for none
     // Borrowed for the run: the consumer's Accept fallback when neither
@@ -78,9 +84,29 @@ typedef struct {
     // The page's mode, which the run makes what the request's own lines
     // say (a precondition, or Cache-Control no-store/no-cache).
     way_cache_mode_t cache_mode;
-    // A module script's fetch: its compiled form is read beside the entry
-    // that holds its body (BYTECODE_CACHE.md § 9).
+    // A module script's fetch for a graph: its compiled form is read beside
+    // the entry that holds its body (BYTECODE_CACHE.md § 9).
     bool module;
+    // Any module's, a dynamic import()'s among them, and a classic
+    // script's: yonder_fetch_run's request is for a script, not a page's
+    // fetch().
+    bool script;
+    // A classic script's CORS request (script_job.h): its answer says where
+    // a compiled form of it is kept, for the script's job to read.
+    bool classic;
+    // navigator.sendBeacon's: nobody takes its answer, whose body is read,
+    // to `max_body`, only so that its connection may serve another request.
+    bool beacon;
+    // A media element's (yonder_fetch_media_run): a <video>'s, whatever its
+    // resource turns out to hold; and one whose Range line asks for all of
+    // it, `bytes=0-`, as browsers begin a media resource. The cache answers
+    // that and keeps its answer as it does a request with no Range.
+    bool video;
+    bool range_whole;
+    // The document that asked for a request that outlives its page
+    // (outlive.h), and 0 for any other: `page` may name a window that has
+    // gone on to its next document by the time this one is answered.
+    uint64_t outlives;
     // When the window handed it to the pool, on os64_micros' clock; 0
     // when it was not (a synchronous request runs where it is made).
     int64_t submitted_us;
@@ -96,6 +122,11 @@ typedef struct {
     // release. NULL for any other address, and for a blob: URL
     // that named nothing, which is a network error.
     struct os64_dom_blob *blob;
+    // What hears each request the run sends, a preflight among them, and
+    // its answer, for the record's messages (net_record.h); NULL for
+    // nothing. The job's own hold, which yonder_fetch_release lets go; a job
+    // built to borrow another's fields borrows this too.
+    struct yonder_net_tap *tap;
 } yonder_fetch_job_t;
 
 typedef struct {
@@ -120,6 +151,9 @@ typedef struct {
     bool streamed;
     uint8_t *body;                  // os64_malloc'd
     size_t body_len;
+    // An answered beacon's body that was past max_body or broke off, and is
+    // not here: nobody reads one, and the page record says so.
+    bool body_lost;
     way_cookies_short_t cookies_short;  // what its hops left out for want of room (way/jar.h)
     // How long the fetch took, from the job's start to its answer, in
     // microseconds; -1 when the clock could not say. The page record's
@@ -133,9 +167,9 @@ typedef struct {
     // Where the answer came from: the network, or the cache, fresh or
     // after a 304 (way_served_t; the page record says which).
     way_served_t served;
-    // A module's compiled form, when the cache holds the body it answered
-    // with: the blob kept for that body (NULL for none) and where a compile
-    // of it is kept. NULL for any other answer.
+    // A script's compiled form, when the cache holds the body it answered
+    // with: where a compile of it is kept, and for a module the blob kept
+    // for that body (NULL for none). NULL for any other answer.
     yonder_bytecode_t *bytecode;
 } yonder_fetched_t;
 
@@ -143,6 +177,9 @@ typedef struct {
  * opaque body's bytes and MIME headers for decoding. Its product must not enter script-response
  * delivery. type still carries the origin-clean verdict (opaque taints). */
 int64_t yonder_fetch_image_run(void *job,bool (*cancelled)(void *),void *ctx,void **out);
+// A page's fetch() or XMLHttpRequest, filtered for script-response delivery,
+// or a script's source (the job's `script`), a module's delivered to its map
+// alone and a classic one's to its job (script_job.c).
 int64_t yonder_fetch_run(void *job, bool (*cancelled)(void *ctx), void *ctx, void **out);
 // Native stylesheet consumer: retains bytes, MIME headers and final URL for
 // parsing while preserving the response type and enforcing hop/CORS checks.
@@ -160,7 +197,7 @@ void yonder_fetch_release(void *job, void *product);
 // Frees a product alone.
 void yonder_fetched_free(yonder_fetched_t *got);
 
-// Fetch § 6's data: URL processor, pure for the host's tests: the body
+// Fetch § 6's data: URL processor (data_url.c), pure: the body
 // (os64_malloc'd) and its Content-Type. False when the URL is not one, its
 // base64 is not, or the body would pass `max_body`.
 bool yonder_fetch_data_url(const char *url, uint64_t max_body, uint8_t **body, size_t *len,

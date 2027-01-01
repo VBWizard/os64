@@ -1,0 +1,32 @@
+From 5178bdc2af099c38d1ca6588904ed7d9ba3f849f Mon Sep 17 00:00:00 2001
+From: Werner Lemberg <wl@gnu.org>
+Date: Wed, 19 Aug 2026 20:37:39 +0200
+Subject: [PATCH] [sfnt] Correctly handle HVAR/VVAR advance values for named
+ instances.
+
+This bug was introduced with commit 5987a9f51d.
+
+Fixes issue #1452, which comes with a detailed analysis and a patch provided
+by an LLM.
+
+* src/sfnt/ttmtx.c (tt_face_get_metrics) [TT_CONFIG_OPTION_GX_VAR_SUPPORT]:
+  Also check `FT_IS_NAMED_INSTANCE`.
+---
+ src/sfnt/ttmtx.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/sfnt/ttmtx.c b/src/sfnt/ttmtx.c
+index 60dce87..be8bd4c 100644
+--- a/src/sfnt/ttmtx.c
++++ b/src/sfnt/ttmtx.c
+@@ -306,7 +306,9 @@
+     }
+ 
+ #ifdef TT_CONFIG_OPTION_GX_VAR_SUPPORT
+-    if ( var && FT_IS_VARIATION( &face->root ) )
++    if ( var                                     &&
++         ( FT_IS_VARIATION( &face->root )      ||
++           FT_IS_NAMED_INSTANCE( &face->root ) ) )
+     {
+       FT_Face  f = FT_FACE( face );
+       FT_Int   a = (FT_Int)*aadvance;

@@ -268,8 +268,19 @@ static char *mail_plain(const char *s, size_t len, size_t *out_len)
     return out;
 }
 
-static os64_page_verdict_t submit(const os64_page_t *page, os64_page_what_t what, bool validated,
-                                  os64_page_request_t *out)
+// A submission decided: the form (-1 for none), the submitter whose entry
+// goes in the list (-1 for none), and the submitter's element and what it
+// overrules, NULL for a form submitting itself. A submitter the page took
+// from its form as it was sent has the last two and no entry.
+typedef struct {
+    int32_t form, entry;
+    const os64_html_node_t *submitter;
+    const os64_page_overrides_t *by;
+} PSent;
+
+// Whether `what` submits, and what: NAVIGATE with `*sent` filled, else why not.
+static os64_page_verdict_t submission(const os64_page_t *page, os64_page_what_t what, PSent *sent,
+                                      os64_page_request_t *out)
 {
     int32_t form = -1, submitter = -1;
     os64_page_reason_t reason = OS64_PAGE_REASON_OK;
@@ -285,10 +296,22 @@ static os64_page_verdict_t submit(const os64_page_t *page, os64_page_what_t what
         if (!p_submitter(page, form, what, &submitter, &reason))
             return nothing(out, reason);
     }
+    const os64_page_control_t *by = os64_page_control(page, submitter);
+    *sent = (PSent){form, submitter, by != NULL ? by->node : NULL, by != NULL ? &by->overrides : NULL};
+    return OS64_PAGE_NAVIGATE;
+}
 
+// The request a decided submission makes. `own` is the address of the
+// document the form is in, which the model's own is not for one that
+// inherits its base (os64_page_form_read).
+static os64_page_verdict_t submit(const os64_page_t *page, os64_page_what_t what, const PSent *sent,
+                                  bool validated, const char *own, os64_page_request_t *out)
+{
+    int32_t form = sent->form;
+    os64_page_reason_t reason = OS64_PAGE_REASON_OK;
     const os64_page_ref_t *action = NULL;
     bool novalidate = false;
-    p_effective(page, form, submitter, &action, &out->method, &out->enctype, &novalidate);
+    p_effective(page, form, sent->by, &action, &out->method, &out->enctype, &novalidate);
     // A form a script sends itself (form.submit()) is not validated: the
     // script chose to. requestSubmit() with no submitter arrives the same
     // way; the binding validated it, with the Modern Web switch on, and
@@ -310,8 +333,9 @@ static os64_page_verdict_t submit(const os64_page_t *page, os64_page_what_t what
     if (action->spelled && action->url == NULL)
         return refuse(out, action->refused != OS64_PAGE_REASON_OK ? action->refused
                                                                  : OS64_PAGE_REASON_BAD_ACTION);
-    // An absent or empty action means the page the form is on.
-    const char *target = action->url != NULL ? action->url : page->document_url;
+    // An absent or empty action (p_resolve_action gives the empty one the
+    // model's own address) means the document the form is in.
+    const char *target = action->url != NULL && action->url != page->document_url ? action->url : own;
 
     char scheme[OS64_URL_SCHEME_MAX];
     if (!os64_url_scheme_of(target, scheme, sizeof(scheme)))
@@ -340,7 +364,7 @@ static os64_page_verdict_t submit(const os64_page_t *page, os64_page_what_t what
     }
 
     PEntries entries;
-    if (!p_entry_list(page, form, submitter, what, &entries)) {
+    if (!p_entry_list(page, form, sent->entry, what, &entries)) {
         p_entries_free(&entries);
         return refuse(out, OS64_PAGE_REASON_NO_MEMORY);
     }
@@ -466,8 +490,10 @@ static os64_page_verdict_t submit(const os64_page_t *page, os64_page_what_t what
     return OS64_PAGE_NAVIGATE;
 }
 
+// `own` NULL is the model's own address (submit). `sent` is filled for a
+// submission `what` makes, and NULL when the caller has no use for it.
 static os64_page_verdict_t activate(const os64_page_t *page, os64_page_what_t what, bool validated,
-                                    os64_page_request_t *out)
+                                    const char *own, PSent *sent, os64_page_request_t *out)
 {
     if (out == NULL)
         return OS64_PAGE_REFUSED;
@@ -483,17 +509,134 @@ static os64_page_verdict_t activate(const os64_page_t *page, os64_page_what_t wh
     // A partial model cannot establish a complete entry list or submitter.
     if (page->incomplete)
         return refuse(out, OS64_PAGE_REASON_NO_MEMORY);
-    return submit(page, what, validated, out);
+    PSent decided;
+    if (sent == NULL)
+        sent = &decided;
+    os64_page_verdict_t verdict = submission(page, what, sent, out);
+    return verdict != OS64_PAGE_NAVIGATE
+        ? verdict : submit(page, what, sent, validated, own != NULL ? own : page->document_url, out);
 }
 
 os64_page_verdict_t os64_page_activate(const os64_page_t *page, os64_page_what_t what,
                                        os64_page_request_t *out)
 {
-    return activate(page, what, false, out);
+    return activate(page, what, false, NULL, NULL, out);
 }
 
 os64_page_verdict_t os64_page_activate_validated(const os64_page_t *page, os64_page_what_t what,
                                                  os64_page_request_t *out)
 {
-    return activate(page, what, true, out);
+    return activate(page, what, true, NULL, NULL, out);
+}
+
+// ── F. A form as it was sent ────────────────────────────────────────────
+
+// The record of `what`, or of the submission `decided` when it is given.
+static os64_page_form_ask_t *form_ask(const os64_page_t *page, os64_page_what_t what, const PSent *decided,
+                                      bool validated, const char *address)
+{
+    // Spelled as the model's own address is (p_document_url), in a scratch
+    // page.
+    os64_page_t *own = os64_calloc(1, sizeof(*own));
+    if (own == NULL)
+        return NULL;
+    os64_page_form_ask_t read = {0};
+    PSent sent = {.form = -1, .entry = -1};
+    request_start(&read.request);
+    if (!p_document_url(own, address) || (decided != NULL && page->incomplete)) {
+        read.verdict = refuse(&read.request, OS64_PAGE_REASON_NO_MEMORY);
+    } else if (decided != NULL) {
+        sent = *decided;
+        read.verdict = submit(page, what, &sent, validated, own->document_url, &read.request);
+    } else {
+        read.verdict = activate(page, what, validated, own->document_url, &sent, &read.request);
+    }
+    p_arena_free(&own->arena);
+    os64_free(own);
+    const os64_page_control_t *invalid = os64_page_control(page, read.request.control);
+    read.invalid = invalid != NULL ? invalid->node : NULL;
+    read.request.control = -1;
+    const os64_page_form_t *form = os64_page_form(page, sent.form);
+    if (sent.submitter != NULL)
+        read.target = p_attr(sent.submitter, "formtarget");
+    if (read.target == NULL && form != NULL)
+        read.target = p_attr(form->node, "target");
+    read.target = os64_page_target(read.target, os64_page_base_target(page));
+    if (form != NULL)
+        read.rel = p_attr(form->node, "rel");
+    // The two texts are the tree's: copied behind the record.
+    size_t target = read.target != NULL ? os64_strlen(read.target) + 1 : 0;
+    size_t rel = read.rel != NULL ? os64_strlen(read.rel) + 1 : 0;
+    os64_page_form_ask_t *ask = os64_malloc(sizeof(*ask) + target + rel);
+    if (ask == NULL) {
+        os64_page_request_free(&read.request);
+        return NULL;
+    }
+    char *at = (char *)(ask + 1);
+    if (target != 0)
+        read.target = os64_memcpy(at, read.target, target);
+    if (rel != 0)
+        read.rel = os64_memcpy(at + target, read.rel, rel);
+    *ask = read;
+    return ask;
+}
+
+os64_page_form_ask_t *os64_page_form_read(const os64_page_t *page, os64_page_what_t what, bool validated,
+                                          const char *address)
+{
+    return form_ask(page, what, NULL, validated, address);
+}
+
+os64_page_form_ask_t *os64_page_form_ask(const os64_html_document_t *doc, const char *fallback, const char *address,
+                                         os64_page_state_t *state, const os64_html_node_t *form,
+                                         const os64_html_node_t *submitter, bool validated)
+{
+    os64_page_t *page = os64_page_build(doc, fallback, NULL, state);
+    if (page == NULL)
+        return NULL;
+    os64_page_what_t what = {OS64_PAGE_ACTIVATE_FORM, os64_page_form_for(page, form), 0, 0};
+    PSent sent = {.form = what.index, .entry = -1};
+    os64_page_overrides_t by;
+    if (what.index >= 0 && submitter != NULL) {
+        // Its attributes say how the form goes whatever the page has made of
+        // the button since; its entry goes only while it still submits this
+        // form.
+        what.how = OS64_PAGE_ACTIVATE_CONTROL;
+        what.index = os64_page_control_for(page, submitter);
+        const os64_page_control_t *c = os64_page_control(page, what.index);
+        if (c != NULL && c->submits && c->form == sent.form)
+            sent.entry = what.index;
+        p_overrides(page, submitter, &by);
+        sent.submitter = submitter;
+        sent.by = &by;
+    }
+    // A node that is no form of the document's is refused by name.
+    os64_page_form_ask_t *ask = form_ask(page, what, sent.form >= 0 ? &sent : NULL, validated, address);
+    os64_page_free(page);
+    return ask;
+}
+
+void os64_page_form_ask_free(os64_page_form_ask_t *ask)
+{
+    if (ask == NULL)
+        return;
+    os64_page_request_free(&ask->request);
+    os64_free(ask);
+}
+
+os64_page_verdict_t os64_page_activate_link_ask(const os64_page_t *page, const os64_page_link_ask_t *ask,
+                                                os64_page_request_t *out)
+{
+    if (out == NULL)
+        return OS64_PAGE_REFUSED;
+    request_start(out);
+    if (page == NULL)
+        return refuse(out, OS64_PAGE_REASON_NO_CONTROL);
+    if (p_stale(page))
+        return refuse(out, OS64_PAGE_REASON_STALE);
+    if (ask == NULL)
+        return refuse(out, OS64_PAGE_REASON_NO_MEMORY);
+    // As the click had it, whatever address history.pushState has given the
+    // page since: a place in this document is never a fetch of its old one.
+    return navigate_ref(page, &ask->href, ask->same_document, out);
 }
