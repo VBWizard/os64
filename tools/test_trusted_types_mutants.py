@@ -3,7 +3,7 @@
 enforced (docs/design/pending/TRUSTED_TYPES.md § 3): the policies, the
 values and the type lookups (userland/libdom/trusted_types.c), the sinks
 that read a trusted value's kept text, the engine's question for eval and
-Function (libjs patch 0071), SecurityPolicyViolationEvent's constructor
+Function (libjs patches 0071 and 0072), SecurityPolicyViolationEvent's constructor
 (event.c) and which of the family's names a worker has (families.c). The
 judge is the DOM host's `tt` part, or for document.write the replay's page
 `said`, which hold each to Chrome 159's rows. A mutant is CAUGHT when its
@@ -14,7 +14,7 @@ The shape is test_dom_receivers_mutants.py's: each mutant is applied to the
 tree's copy of its file, its suites are run, and the file is put back from
 the bytes read before the change, checked byte for byte, whatever happens.
 A patch of libjs is pinned by its hash in libjs/manifest.json, so a mutant
-of 0071 writes the manifest's hash for it, and both files are put back.
+of one writes the manifest's hash for it, and both files are put back.
 Run it through tools/mutants_parallel.py with `--with kernel --with
 DEBTS.md` (the replay's needs), never beside another harness that edits the
 same tree; the per-mutant logs are in --logs.
@@ -52,6 +52,7 @@ EVENT_C = 'userland/libdom/event.c'
 REPORT_C = 'userland/libdom/report.c'
 FAMILIES_C = 'userland/libdom/families.c'
 EVAL_PATCH = 'userland/libjs/patches/0071-host-code-for-eval.patch'
+COMPILE_PATCH = 'userland/libjs/patches/0072-host-can-compile.patch'
 MANIFEST = 'userland/libjs/manifest.json'
 
 mutants = [
@@ -302,20 +303,24 @@ mutants = [
     ('family-every-member-in-a-worker', FAMILIES_C,
      '        if (!worker || member->workers)\n',
      '        if (worker || member->workers || true)\n', (TT,)),
-    ('eval-not-mine-converted', EVAL_PATCH,
-     '+        if (!JS_IsString(code)) {\n',
-     '+        if (JS_IsNull(code)) {\n', (TT,)),
+    # 0072 rewrites the line that asks the host, and has 0071's test of the
+    # answer as its context, so the break is there and on that one line.
+    ('eval-not-mine-converted', COMPILE_PATCH,
+     '+        code = rt->host_code_for_eval(ctx, val, rt->host_code_for_eval_opaque);\n',
+     '+        code = rt->host_code_for_eval(ctx, val, rt->host_code_for_eval_opaque); '
+     'if (JS_IsUndefined(code)) { code = JS_ToString(ctx, val); }\n', (TT,)),
     ('function-host-not-asked', EVAL_PATCH,
      '+    if (JS_IsObject(v) && ctx->rt->host_code_for_eval) {\n',
      '+    if (0 && ctx->rt->host_code_for_eval) {\n', (TT,)),
 ]
 
 
-def pin(manifest_text, patch_bytes):
-    """The manifest with 0071's hash made the given patch's, as written."""
+def pin(manifest_text, rel, patch_bytes):
+    """The manifest with the hash of the patch at `rel` made these bytes', as
+    written."""
     manifest = json.loads(manifest_text)
     for entry in manifest['patches']:
-        if entry['path'] == 'patches/0071-host-code-for-eval.patch':
+        if rel.endswith(entry['path']):
             entry['sha256'] = hashlib.sha256(patch_bytes).hexdigest()
     return json.dumps(manifest, indent=2, ensure_ascii=False) + ('\n' if manifest_text.endswith('\n') else '')
 
@@ -338,8 +343,8 @@ for name, rel, old, new, suites in mutants:
     try:
         broken = text.replace(old, new)
         path.write_text(broken)
-        if rel == EVAL_PATCH:
-            manifest_path.write_text(pin(manifest_original.decode(), broken.encode()))
+        if rel.endswith('.patch'):
+            manifest_path.write_text(pin(manifest_original.decode(), rel, broken.encode()))
         with log.open('w') as out:
             for suite in suites:
                 script, *flags = suite.split()
