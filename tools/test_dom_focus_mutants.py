@@ -308,7 +308,7 @@ mutants = [
     ('focus-options-unread', WINDOW,
      '    if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {\n'
      '        if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");\n',
-     '    if (0) {\n        if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");\n',
+     '    if (argc < 0) {\n        if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");\n',
      CASES),
     ('focus-options-any-value', WINDOW,
      '        if (!JS_IsObject(argv[0])) return JS_ThrowTypeError(ctx, "FocusOptions must be an object");\n',
@@ -392,8 +392,9 @@ mutants = [
      '    (void)own;\n}', CASES),
     # focus() and blur() (window.c) and activeElement (document.c).
     ('focus-method-does-nothing', WINDOW,
-     '    case A_FOCUS: result = d_focus_element(dom, ctx, node, D_FOCUS_SCRIPT) < 0 ? -1 : 1; break;\n',
-     '    case A_FOCUS: break;\n', CASES),
+     '    return d_focus_element(dom, ctx, node, visible) < 0 ? JS_EXCEPTION : JS_UNDEFINED;\n}\n\ntypedef struct { const char *name;',
+     '    (void)dom;\n    (void)node;\n    (void)visible;\n    return JS_UNDEFINED;\n}\n\ntypedef struct { const char *name;',
+     CASES),
     ('blur-method-does-nothing', WINDOW,
      '    case A_BLUR: result = d_blur_element(dom, ctx, node) < 0 ? -1 : 1; break;\n',
      '    case A_BLUR: break;\n', CASES),
