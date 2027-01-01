@@ -1,6 +1,7 @@
 // diag.c — one page load's record, and the file it renders (diag.h).
 
 #include "diag.h"
+#include "page_keeper.h"
 #include "os64/fmt.h"
 #include "os64/io.h"
 #include "os64/mem.h"
@@ -122,26 +123,26 @@ struct yonder_diag {
     // Why the record says it cannot be judged, besides lost lines (a
     // setting changed during the load: yonder_diag_unjudged); NULL for none.
     const char *unjudged;
-    // THE PAGE KEPT (diag.h): the folder its name claimed (yonder_diag_
-    // claim; NULL when none was), the temporary file the page's bytes are
-    // appended to while its parser is fed them (`open`, its `handle` and
-    // path), whether they were renamed into place (`ended`), how many
-    // sub-resources are kept and the index's lines, and whether a step
-    // failed, which ends the keeping of this page.
+    // THE PAGE KEPT (diag.h): the folder its name claimed and the page the
+    // lane writes into it (page_keeper.h), both NULL when none is kept; the
+    // page's bytes gathered while its parser is fed them, handed to the
+    // lane whole (`ended`); how many sub-resources the lane was given; and
+    // whether the record's last write came before the lane was done with
+    // them all (`owed`).
     struct {
         char *folder;
-        bool open, ended, failed;
-        int32_t handle;
-        char *temp;
+        yonder_kept_page_t *page;
+        char *bytes;
+        size_t n, cap;
+        bool ended, owed;
         uint32_t resources;
-        char *index;
-        size_t index_len;
     } keep;
     // THE NETWORK RECORD'S FOLDER (yonder_diag_keep_net): made, or a step
     // that failed, which ends it; and the messages it is for, the setter's
     // (yonder_diag_net_set).
     bool net_made, net_failed;
     struct yonder_net *net;
+    yonder_diag_t *link;        // the holder's (yonder_diag_link)
 };
 
 static char *copy(const char *s)
@@ -415,19 +416,21 @@ yonder_diag_t *yonder_diag_new(const char *url, uint32_t seq, int64_t began_us)
     return d;
 }
 
-static void keep_abandon(yonder_diag_t *d);
-
 void yonder_diag_free(yonder_diag_t *d)
 {
     if (d == NULL)
         return;
-    keep_abandon(d);
-    // A folder that kept nothing goes; its name stays the record's, whose
-    // file holds it.
-    if (d->keep.folder != NULL && d->keep.resources == 0)
-        (void)os64_unlink(d->keep.folder);
+    os64_free(d->keep.bytes);
+    // A folder nothing was kept in goes, unless the lane may still write in
+    // it; its name stays the record's, whose file holds it.
+    if (d->keep.page != NULL) {
+        yonder_kept_state_t kept;
+        yonder_kept_page_state(d->keep.page, &kept);
+        if (kept.lines == 0 && kept.out == 0)
+            (void)os64_unlink(d->keep.folder);
+        yonder_kept_page_drop(d->keep.page);
+    }
     os64_free(d->keep.folder);
-    os64_free(d->keep.index);
     os64_free(d->claim.dir);
     table_free(&d->missing);
     table_free(&d->failed);
@@ -1182,13 +1185,11 @@ static bool temp_beside(const char *path, char *out, size_t cap)
     return t > 0 && (size_t)t < cap;
 }
 
-// `n` bytes written whole as `path`: into the temporary file beside it,
-// renamed over it, so a reader never meets half a file. The temporary is
-// removed when a step fails.
-static bool write_whole(const char *path, const void *bytes, size_t n)
+bool yonder_diag_write_whole(const char *path, const void *bytes, size_t n, bool fresh)
 {
     char temp[OS64_PATH_MAX];
-    if (!temp_beside(path, temp, sizeof(temp)))
+    os64_dirent_t e;
+    if (!temp_beside(path, temp, sizeof(temp)) || (fresh && os64_stat(path, &e) == 0))
         return false;
     int64_t h = os64_open(temp, "w");
     bool ok = h >= 0 && write_all((int32_t)h, bytes, n);
@@ -1203,6 +1204,8 @@ static bool write_whole(const char *path, const void *bytes, size_t n)
 static bool kept_path(const yonder_diag_t *d, const char *dir, const char *suffix, char *out, size_t cap);
 
 static bool diag_contains(const char *text, const char *needle);
+
+static bool keep_follow(yonder_diag_t *d);
 
 // Whether the file at `path` is still this record's: its placeholder, or a
 // record it wrote, carrying its nonce. A file that is gone, or one that
@@ -1249,6 +1252,8 @@ static bool claim_ours(const yonder_diag_t *d, const char *path)
 int64_t yonder_diag_write(const yonder_diag_claim_t *c)
 {
     char path[OS64_PATH_MAX];
+    if (c != NULL)
+        c->record->keep.owed = keep_follow(c->record);
     // The name is proved again before it is written over: the file there
     // must still be this record's own, by its nonce. One that is gone, or
     // that another yonder claimed after it went, is not written over.
@@ -1261,7 +1266,7 @@ int64_t yonder_diag_write(const yonder_diag_claim_t *c)
     if (text == NULL)
         return -1;
     yonder_diag_render(d, text, need + 1);
-    bool ok = write_whole(path, text, need);
+    bool ok = yonder_diag_write_whole(path, text, need, false);
     os64_free(text);
     return ok ? 0 : -1;
 }
@@ -1269,9 +1274,9 @@ int64_t yonder_diag_write(const yonder_diag_claim_t *c)
 // ── The page kept ───────────────────────────────────────────────────────
 //
 // NOTHING IS WRITTEN UNDER A NAME THIS RECORD DID NOT CLAIM: the record's
-// file, its page's bytes and its folder are written only through the
-// yonder_diag_claim_t a successful exclusive claim makes, which nothing
-// else can.
+// file is written, and its page's bytes and its folder's files are handed
+// to the lane (page_keeper.h), only through the yonder_diag_claim_t a
+// successful exclusive claim makes, which nothing else can.
 
 const yonder_diag_claim_t *yonder_diag_claimed(const yonder_diag_t *d)
 {
@@ -1290,7 +1295,19 @@ static bool kept_path(const yonder_diag_t *d, const char *dir, const char *suffi
     return n > 0 && (size_t)n < cap;
 }
 
-static int64_t keep_failed(yonder_diag_t *d);
+static int64_t keep_none(yonder_diag_t *d, const char *why);
+
+// What begins a kept page's index.
+#define DIAG_STRING(x) #x
+#define DIAG_VERSION(x) DIAG_STRING(x)
+static const char kIndexHeader[] =
+    "# yonder kept index " DIAG_VERSION(YONDER_DIAG_INDEX_VERSION) "\n"
+    "# what this page fetched, as yonder received it: <n>\t<kind>\tthen what the kind carries\n"
+    "# script, sheet, module: <address asked for>\tcame|failed\t<address after redirects>\t<charset label>\t"
+    "<the job's own identity>; the file <n>.js or <n>.css when it came\n"
+    "# fonts and pictures are not kept; a replay does not serve modules\n";
+#undef DIAG_VERSION
+#undef DIAG_STRING
 
 // A claim's nonce: eight bytes of /dev/random, or, where it cannot be
 // read, the microsecond clock, the sequence and the record's own address
@@ -1373,7 +1390,7 @@ static bool claim_take(yonder_diag_t *d, const char *dir, const char *path)
     return true;
 }
 
-int64_t yonder_diag_claim(yonder_diag_t *d, const char *dir, bool keep)
+int64_t yonder_diag_claim(yonder_diag_t *d, const char *dir, bool keep, struct yonder_page_keeper *lane)
 {
     if (d == NULL || dir == NULL)
         return YONDER_DIAG_UNCLAIMED;
@@ -1402,20 +1419,24 @@ int64_t yonder_diag_claim(yonder_diag_t *d, const char *dir, bool keep)
                 break;
             }
             d->keep.folder = copy(folder);
-            if (d->keep.folder != NULL) {
+            if (d->keep.folder != NULL)
+                d->keep.page = yonder_kept_page_new(lane, folder, html, kIndexHeader);
+            if (d->keep.page != NULL) {
                 // Its index holds no line yet, said so a replay need not
                 // assume it.
                 yonder_diag_head_fact(d, "kept lines", "0");
                 return 0;
             }
+            os64_free(d->keep.folder);
+            d->keep.folder = NULL;
             (void)os64_unlink(folder);
-            return keep_failed(d);
+            return keep_none(d, YONDER_KEPT_NO_MEMORY);
         }
         // A fresh name whose folder cannot be made is the record's, and
         // nothing of its page is kept: its record says `kept: not whole`,
         // which no replay judges.
         if (fresh)
-            return !claim_take(d, dir, path) ? YONDER_DIAG_UNCLAIMED : keep_failed(d);
+            return !claim_take(d, dir, path) ? YONDER_DIAG_UNCLAIMED : keep_none(d, YONDER_KEPT_FAILED_STEP);
         (void)os64_unlink(path);
     }
     // No fresh name has a claim, and nothing of the record is written:
@@ -1424,48 +1445,71 @@ int64_t yonder_diag_claim(yonder_diag_t *d, const char *dir, bool keep)
     return YONDER_DIAG_UNCLAIMED;
 }
 
-// The page's bytes are let go unkept: their temporary file is closed and
-// removed.
-static void keep_abandon(yonder_diag_t *d)
+// The record of a page nothing is kept of says so, so a replay does not
+// take what is there for the page.
+static int64_t keep_none(yonder_diag_t *d, const char *why)
 {
-    if (d->keep.open) {
-        (void)os64_close(d->keep.handle);
-        (void)os64_unlink(d->keep.temp);
-        d->keep.open = false;
-    }
-    os64_free(d->keep.temp);
-    d->keep.temp = NULL;
-}
-
-// A step of keeping the page failed: nothing more of it is kept, and its
-// record says so, so a replay of what was kept is not taken for the page.
-static int64_t keep_failed(yonder_diag_t *d)
-{
-    keep_abandon(d);
-    d->keep.failed = true;
-    yonder_diag_head_fact(d, "kept", "not whole: a step of keeping the page failed");
+    char line[96];
+    os64_snprintf(line, sizeof(line), "not whole: %s", why);
+    yonder_diag_head_fact(d, "kept", line);
     return -1;
 }
 
-// The temporary file the page's bytes go to, begun: only for a record whose
-// name claimed its kept files' names (yonder_diag_claim).
-static bool keep_begin(yonder_diag_t *d)
+// A keeper's answer for a record with no page to keep, whose record says
+// why already when it asked for one.
+static int64_t keep_absent(yonder_diag_t *d)
 {
-    char path[OS64_PATH_MAX], temp[OS64_PATH_MAX];
-    if (d->keep.folder == NULL || !kept_path(d, d->claim.dir, ".html", path, sizeof(path)) ||
-        !temp_beside(path, temp, sizeof(temp)))
+    return yonder_diag_fact_value(d, "kept") != NULL ? -1 : keep_none(d, YONDER_KEPT_FAILED_STEP);
+}
+
+// The record's facts brought up to what the lane has put on the disk.
+// Answers whether the lane has more of the page to do.
+static bool keep_follow(yonder_diag_t *d)
+{
+    if (d->keep.page == NULL)
         return false;
-    size_t n = os64_strlen(temp) + 1;
-    d->keep.temp = os64_malloc(n);
-    if (d->keep.temp == NULL)
+    yonder_kept_state_t now;
+    yonder_kept_page_state(d->keep.page, &now);
+    // How many lines the index holds, so a replay can tell its own index
+    // from one that is not.
+    char count[16];
+    os64_snprintf(count, sizeof(count), "%lu", (unsigned long)now.lines);
+    yonder_diag_head_fact(d, "kept lines", count);
+    // Said positively, so a replay replays only a page whose record says
+    // it was kept whole; a later step that fails says otherwise.
+    if (now.failed != NULL)
+        (void)keep_none(d, now.failed);
+    else if (now.bytes)
+        yonder_diag_head_fact(d, "kept", "whole");
+    return now.out != 0;
+}
+
+bool yonder_diag_keep_owed(const yonder_diag_t *d)
+{
+    return d != NULL && d->keep.owed;
+}
+
+yonder_diag_t **yonder_diag_link(yonder_diag_t *d)
+{
+    return &d->link;
+}
+
+bool yonder_diag_keep_due(const yonder_diag_t *d)
+{
+    if (!yonder_diag_keep_owed(d))
         return false;
-    os64_memcpy(d->keep.temp, temp, n);
-    int64_t h = os64_open(temp, "w");
-    if (h < 0)
-        return false;
-    d->keep.handle = (int32_t)h;
-    d->keep.open = true;
-    return true;
+    yonder_kept_state_t now;
+    yonder_kept_page_state(d->keep.page, &now);
+    return now.out == 0;
+}
+
+int64_t yonder_diag_keep_state(const yonder_diag_t *d)
+{
+    if (d == NULL || d->keep.page == NULL)
+        return 0;
+    yonder_kept_state_t now;
+    yonder_kept_page_state(d->keep.page, &now);
+    return now.failed != NULL ? -1 : 0;
 }
 
 int64_t yonder_diag_keep_bytes(const yonder_diag_claim_t *c, const void *bytes, size_t n)
@@ -1473,11 +1517,37 @@ int64_t yonder_diag_keep_bytes(const yonder_diag_claim_t *c, const void *bytes, 
     if (c == NULL)
         return 0;
     yonder_diag_t *d = c->record;
-    if (d->keep.failed || d->keep.ended)
-        return d->keep.failed ? -1 : 0;
-    if (!d->keep.open && !keep_begin(d))
-        return keep_failed(d);
-    return write_all(d->keep.handle, bytes, n) ? 0 : keep_failed(d);
+    if (d->keep.page == NULL)
+        return keep_absent(d);
+    if (d->keep.ended)
+        return yonder_diag_keep_state(d);
+    const char *why = n > YONDER_PAGE_KEEPER_BYTES - d->keep.n ? YONDER_KEPT_TOO_LARGE : NULL;
+    if (why == NULL && d->keep.cap - d->keep.n < n) {
+        size_t cap = d->keep.cap != 0 ? d->keep.cap : (size_t)64 << 10;
+        while (cap - d->keep.n < n)
+            cap *= 2;
+        char *more = os64_realloc(d->keep.bytes, cap);
+        if (more != NULL) {
+            d->keep.bytes = more;
+            d->keep.cap = cap;
+        } else {
+            why = YONDER_KEPT_NO_MEMORY;
+        }
+    }
+    if (why != NULL)
+        yonder_kept_page_fail(d->keep.page, why);
+    if (yonder_diag_keep_state(d) != 0) {
+        // Nothing more of the page is kept, so nothing is gathered.
+        os64_free(d->keep.bytes);
+        d->keep.bytes = NULL;
+        d->keep.n = d->keep.cap = 0;
+        d->keep.ended = true;
+        return -1;
+    }
+    if (n != 0)
+        os64_memcpy(d->keep.bytes + d->keep.n, bytes, n);
+    d->keep.n += n;
+    return 0;
 }
 
 int64_t yonder_diag_keep_bytes_end(const yonder_diag_claim_t *c)
@@ -1485,29 +1555,14 @@ int64_t yonder_diag_keep_bytes_end(const yonder_diag_claim_t *c)
     if (c == NULL)
         return 0;
     yonder_diag_t *d = c->record;
-    if (d->keep.failed || d->keep.ended)
-        return d->keep.failed ? -1 : 0;
-    // Never over a page's bytes already there: the name was claimed fresh
-    // (yonder_diag_claim), so one there now is another's.
-    char path[OS64_PATH_MAX];
-    os64_dirent_t e;
-    if ((!d->keep.open && !keep_begin(d)) || !kept_path(d, c->dir, ".html", path, sizeof(path)) ||
-        os64_stat(path, &e) == 0)
-        return keep_failed(d);
-    d->keep.open = false;
-    bool ok = os64_close(d->keep.handle) == 0;
-    ok = ok && os64_rename(d->keep.temp, path) == 0;
-    if (!ok) {
-        (void)os64_unlink(d->keep.temp);
-        return keep_failed(d);
-    }
-    os64_free(d->keep.temp);
-    d->keep.temp = NULL;
+    if (d->keep.page == NULL)
+        return keep_absent(d);
+    if (d->keep.ended)
+        return yonder_diag_keep_state(d);
+    char *bytes = d->keep.bytes;
+    d->keep.bytes = NULL;
     d->keep.ended = true;
-    // Said positively, so a replay replays only a page whose record says
-    // it was kept whole; a later step that fails says otherwise.
-    yonder_diag_head_fact(d, "kept", "whole");
-    return 0;
+    return yonder_kept_page_bytes(d->keep.page, bytes, d->keep.n) ? 0 : -1;
 }
 
 int64_t yonder_diag_keep_resource(const yonder_diag_claim_t *c, yonder_diag_kept_t kind, uint32_t job,
@@ -1517,35 +1572,15 @@ int64_t yonder_diag_keep_resource(const yonder_diag_claim_t *c, yonder_diag_kept
     if (c == NULL)
         return 0;
     yonder_diag_t *d = c->record;
-    if (d->keep.failed)
-        return -1;
     // The folder is the one the record's name claimed, made then and so
     // this record's alone: nothing in it is anyone else's to replace.
-    const char *folder = d->keep.folder;
-    char path[OS64_PATH_MAX], index[OS64_PATH_MAX];
-    if (folder == NULL)
-        return keep_failed(d);
+    if (d->keep.page == NULL)
+        return keep_absent(d);
     uint32_t number = d->keep.resources + 1;
     const char *word = kind == YONDER_DIAG_KEPT_SCRIPT ? "script" : kind == YONDER_DIAG_KEPT_MODULE ? "module" : "sheet";
-    int p = os64_snprintf(path, sizeof(path), "%s/%lu.%s", folder, (unsigned long)number,
-                          kind == YONDER_DIAG_KEPT_SHEET ? "css" : "js");
-    int i = os64_snprintf(index, sizeof(index), "%s/index", folder);
-    if (p <= 0 || (size_t)p >= sizeof(path) || i <= 0 || (size_t)i >= sizeof(index) ||
-        (bytes != NULL && !write_whole(path, bytes, n)))
-        return keep_failed(d);
-    // The index's new line, measured and then written onto the lines it
-    // has, and the index written again whole under its header.
-#define DIAG_STRING(x) #x
-#define DIAG_VERSION(x) DIAG_STRING(x)
-    static const char kHeader[] =
-        "# yonder kept index " DIAG_VERSION(YONDER_DIAG_INDEX_VERSION) "\n"
-        "# what this page fetched, as yonder received it: <n>\t<kind>\tthen what the kind carries\n"
-        "# script, sheet, module: <address asked for>\tcame|failed\t<address after redirects>\t<charset label>\t"
-        "<the job's own identity>; the file <n>.js or <n>.css when it came\n"
-        "# fonts and pictures are not kept; a replay does not serve modules\n";
-#undef DIAG_VERSION
-#undef DIAG_STRING
-    char lead[32], tail[16];
+    char file[20], lead[32], tail[16];
+    os64_snprintf(file, sizeof(file), "%lu.%s", (unsigned long)number, kind == YONDER_DIAG_KEPT_SHEET ? "css" : "js");
+    // The index's new line, measured and then written into its job.
     os64_snprintf(lead, sizeof(lead), "%lu\t%s\t", (unsigned long)number, word);
     os64_snprintf(tail, sizeof(tail), "%lu\n", (unsigned long)job);
     const char *fields[4] = {url, bytes != NULL ? "came" : "failed", final, label};
@@ -1555,37 +1590,21 @@ int64_t yonder_diag_keep_resource(const yonder_diag_claim_t *c, yonder_diag_kept
         put(&m, "\t", 1);
     }
     size_t line = os64_strlen(lead) + m.at + os64_strlen(tail);
-    size_t total = sizeof(kHeader) - 1 + d->keep.index_len + line;
-    char *text = os64_malloc(total + 1);
-    if (text == NULL)
-        return keep_failed(d);
-    os64_memcpy(text, kHeader, sizeof(kHeader) - 1);
-    if (d->keep.index_len != 0)
-        os64_memcpy(text + sizeof(kHeader) - 1, d->keep.index, d->keep.index_len);
-    Out o = {text + sizeof(kHeader) - 1 + d->keep.index_len, line + 1, 0};
+    yonder_kept_job_t *kept = yonder_kept_job_new(d->keep.page, file, line, bytes, n);
+    if (kept == NULL)
+        return -1;
+    Out o = {yonder_kept_job_line(kept), line + 1, 0};
     puts_(&o, lead);
     for (int f = 0; f < 4; f++) {
         put_field(&o, fields[f] != NULL ? fields[f] : "", false);
         put(&o, "\t", 1);
     }
     puts_(&o, tail);
-    bool ok = write_whole(index, text, total);
-    if (ok) {
-        // The lines without the header: the next index begins from them.
-        os64_memmove(text, text + sizeof(kHeader) - 1, total - (sizeof(kHeader) - 1));
-        os64_free(d->keep.index);
-        d->keep.index = text;
-        d->keep.index_len = total - (sizeof(kHeader) - 1);
-        d->keep.resources = number;
-        // The record says how many lines its index holds, so a replay can
-        // tell its own index from one that is not.
-        char count[16];
-        os64_snprintf(count, sizeof(count), "%lu", (unsigned long)number);
-        yonder_diag_head_fact(d, "kept lines", count);
-        return 0;
-    }
-    os64_free(text);
-    return keep_failed(d);
+    yonder_kept_job_line(kept)[line] = '\0';
+    if (!yonder_kept_job_submit(kept))
+        return -1;
+    d->keep.resources = number;
+    return 0;
 }
 
 void yonder_diag_net_set(yonder_diag_t *d, struct yonder_net *net)
@@ -1632,7 +1651,7 @@ int64_t yonder_diag_keep_net(const yonder_diag_claim_t *c, const char *file, con
         }
         d->net_made = true;
     }
-    if (!write_whole(path, bytes, n)) {
+    if (!yonder_diag_write_whole(path, bytes, n, false)) {
         d->net_failed = true;
         return -1;
     }

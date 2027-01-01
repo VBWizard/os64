@@ -82,6 +82,7 @@
 #include "fetch_job.h"
 #include "fetch_pipe.h"
 #include "outlive.h"
+#include "page_keeper.h"
 #include "modules.h"
 #include "geometry.h"
 #include "events.h"
@@ -271,6 +272,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_LINKS (1u << 12)     // a link to another window has news: windows_turn takes it (links.h)
 #define BELL_WORKERS (1u << 13)   // a dedicated worker has news: workers_turn and the task order take it (worker.h)
 #define BELL_OUTLIVING (1u << 14) // a request that outlives its page has ended (outlive.h)
+#define BELL_KEPT (1u << 15)      // the lane has written some of a kept page: kept_turn (page_keeper.h)
 
 // Whether this window was started by a script's window.open in another
 // (`--opened`, WINDOW_OPEN.md § 6): its slots 0 to 2 are its link's ends.
@@ -858,7 +860,8 @@ static uint64_t s_exit_started, s_exit_quiet_from;
 // record could claim no name, have been said, each said once a run.
 // `keep`: yonder.conf's `keep_pages`, which keeps each page beside its file
 // (diag.h), read with the directory; a page that could not be kept is said
-// once a run too. `on`: the setting names a directory, usable or not, read
+// once a run too, and so is a wait for room in the lane (`wait_said`).
+// `on`: the setting names a directory, usable or not, read
 // once at the start; the status row's diagnostic texts are said only then
 // (status_set). `net`: yonder.conf's `diagnostics_network`, which keeps each
 // page's messages beside its file (net_record.h), read with the directory.
@@ -866,7 +869,7 @@ static struct {
     char dir[OS64_PATH_MAX];
     uint32_t next;
     bool write_said, claim_said;
-    bool keep, keep_said;
+    bool keep, keep_said, wait_said;
     bool net;
     bool on;
 } s_diag = {.next = 1};
@@ -11608,6 +11611,18 @@ static const char *diag_dir_open(void)
 
 static void diag_kept(int64_t answer);
 
+// The lane that writes what keep_pages keeps (page_keeper.h), made with the
+// first record that keeps its page, so a yonder that keeps none has none.
+// NULL besides when there was no memory for it: that page is not kept, and
+// the next tries again.
+static yonder_page_keeper_t *s_keeper;
+// On the lane's thread: some of what it was given is done with.
+static void kept_bell(void)
+{
+    (void)os64_gui_event_ring(g.win, BELL_KEPT);
+}
+static const yonder_page_keeper_ops_t kKeeping = {yonder_diag_write_whole, kept_bell};
+
 // A load's record, numbered in browse order, its name claimed in the
 // directory before anything is written under it (yonder_diag_claim): a
 // number another yonder took meanwhile is passed over. A record that can
@@ -11919,7 +11934,9 @@ static yonder_diag_t *diag_begin(const char *url)
             yonder_diag_head_fact(d, "frames", "on");
     }
     if (d != NULL && s_diag.dir[0] != '\0') {
-        int64_t claimed = yonder_diag_claim(d, s_diag.dir, s_diag.keep);
+        if (s_diag.keep && s_keeper == NULL)
+            s_keeper = yonder_page_keeper_new(&kKeeping);
+        int64_t claimed = yonder_diag_claim(d, s_diag.dir, s_diag.keep, s_keeper);
         if (claimed != YONDER_DIAG_UNCLAIMED)
             diag_kept(claimed);
         // Its messages, measured from where the record begins, for a record
@@ -11990,13 +12007,22 @@ static void net_turn(void)
         diag_net(g.stream.diag, false);
 }
 
+// The records of pages let go that are owed a write, for what the lane is
+// still keeping of them (kept_turn), linked through yonder_diag_link.
+static yonder_diag_t *s_parked;
+
 // The record let go, its messages' hold with it: a request still out keeps
-// nothing more.
+// nothing more. One owed a write stands parked until it is made.
 static void diag_release(yonder_diag_t *d)
 {
     yonder_net_drop(yonder_diag_net(d));
     yonder_diag_net_set(d, NULL);
-    yonder_diag_free(d);
+    if (!yonder_diag_keep_owed(d)) {
+        yonder_diag_free(d);
+        return;
+    }
+    *yonder_diag_link(d) = s_parked;
+    s_parked = d;
 }
 
 // A request's tap for the messages of the record `d` (net_record.h), from
@@ -12027,10 +12053,28 @@ static const char *net_body_in_d(yonder_diag_t *d, const char *what, char *out, 
     return out;
 }
 
+// The record's file written as the record stands, with what the lane has
+// kept of its page by now; true when it was. A failure is said once a run,
+// in the log and on the status line.
+static bool diag_put(yonder_diag_t *d)
+{
+    if (yonder_diag_write(yonder_diag_claimed(d)) == 0)
+        return true;
+    if (s_diag.write_said)
+        return false;
+    s_diag.write_said = true;
+    char line[OS64_PATH_MAX + 96];
+    os64_snprintf(line, sizeof(line), "A page file could not be written in %s; the rest are tried.",
+                  s_diag.dir);
+    os64_debug_log(line);
+    status_rest(line);
+    return false;
+}
+
 // The record as it stands, written under the name its load claimed when
 // yonder.conf asks for files; true when the file was written. A record
-// that could claim no name is never written, and a failure is not either:
-// each is said once a run, in the log and on the status line, when the
+// that could claim no name is never written, which is said once a run, in
+// the log and on the status line, when the
 // record would have been written, after its load's own words.
 static bool diag_write(yonder_diag_t *d)
 {
@@ -12049,8 +12093,7 @@ static bool diag_write(yonder_diag_t *d)
         if (then != NULL && !os64_streq(then, diag_setting(kDiagSettings[i], now, sizeof(now))))
             yonder_diag_unjudged(d, "settings changed during the load");
     }
-    const yonder_diag_claim_t *c = yonder_diag_claimed(d);
-    if (c == NULL) {
+    if (yonder_diag_claimed(d) == NULL) {
         if (!s_diag.claim_said) {
             s_diag.claim_said = true;
             char line[OS64_PATH_MAX + 128];
@@ -12062,26 +12105,21 @@ static bool diag_write(yonder_diag_t *d)
         }
         return false;
     }
-    if (yonder_diag_write(c) == 0)
-        return true;
-    if (s_diag.write_said)
-        return false;
-    s_diag.write_said = true;
-    char line[OS64_PATH_MAX + 96];
-    os64_snprintf(line, sizeof(line), "A page file could not be written in %s; the rest are tried.",
-                  s_diag.dir);
-    os64_debug_log(line);
-    status_rest(line);
-    return false;
+    return diag_put(d);
 }
 
 // What a keeper answered (diag.h): a page that could not be kept is said
 // once a run, in the log and on the status line, and the next page is
 // tried. The scripts and sheets kept of it before the failure stay, and so
-// do its bytes if they were already whole; bytes still in their temporary
-// file go with it. Its record says it is not whole.
+// do its bytes if they were already on the disk. Its record says it is not
+// whole. A keeper that had to wait for room in the lane is said once a run
+// too, in the log alone.
 static void diag_kept(int64_t answer)
 {
+    if (!s_diag.wait_said && yonder_page_keeper_waits(s_keeper) != 0) {
+        s_diag.wait_said = true;
+        os64_debug_log("yonder: keep_pages filled the memory it may hold, so the window waited for the disk");
+    }
     if (answer == 0 || s_diag.keep_said)
         return;
     s_diag.keep_said = true;
@@ -12098,6 +12136,56 @@ static void diag_keep(yonder_diag_t *d, yonder_diag_kept_t kind, uint32_t job, c
 {
     if (s_diag.keep)
         diag_kept(yonder_diag_keep_resource(yonder_diag_claimed(d), kind, job, url, final, label, bytes, n));
+}
+
+// A record after the lane did some of its page: a failure of the lane's
+// said, and the one write it is owed made once the lane is done with the
+// page (yonder_diag_keep_due). THE OWED WRITE IS THE FILE AND WHAT IT SAYS
+// OF THE PAGE KEPT: no observation, no timeline and no messages, which are
+// the milestone's whose write came too early.
+static void kept_record(yonder_diag_t *d)
+{
+    diag_kept(yonder_diag_keep_state(d));
+    if (yonder_diag_keep_due(d))
+        (void)diag_put(d);
+}
+
+// The lane's bell: each record owed a write that can have it now, the
+// parked ones let go after theirs.
+static void kept_turn(void)
+{
+    yonder_page_keeper_reap(s_keeper);
+    kept_record(g.page.diag);
+    kept_record(g.stream.diag);
+    kept_record(g.coming.page.diag);
+    for (yonder_diag_t **at = &s_parked; *at != NULL;) {
+        yonder_diag_t *d = *at;
+        kept_record(d);
+        if (yonder_diag_keep_owed(d)) {
+            at = yonder_diag_link(d);
+        } else {
+            *at = *yonder_diag_link(d);
+            yonder_diag_free(d);
+        }
+    }
+}
+
+// Whether everything kept is on the disk and every record says so.
+static bool kept_settled(void)
+{
+    return yonder_page_keeper_out(s_keeper) == 0 && s_parked == NULL && !yonder_diag_keep_owed(g.page.diag) &&
+           !yonder_diag_keep_owed(g.stream.diag) && !yonder_diag_keep_owed(g.coming.page.diag);
+}
+
+// yonder is leaving and every page has gone: what the lane still holds is
+// written, however long that takes, then the records it was owed to, and
+// the lane is let go.
+static void kept_leave(void)
+{
+    yonder_page_keeper_wait(s_keeper);
+    kept_turn();
+    yonder_page_keeper_free(s_keeper);
+    s_keeper = NULL;
 }
 
 // A module's fetch as a root's module map received it (scripts.h), kept
@@ -22255,7 +22343,8 @@ static uint64_t step_hold_due(void);
 // The shown page has nothing more coming of its own accord: it has
 // streamed and arrived, its pictures and fonts are in — kept at the size
 // they are drawn too, no resample out or owed (with none waiting, every
-// job in flight is a resample) — and its record is not owed, and no
+// job in flight is a resample) — and its record is not owed, what is kept
+// of every page is on the disk with the records that say so, and no
 // script of its is waiting to run or still being fetched (a `src` script,
 // or a module script's graph: one slower than the quiet would otherwise
 // be cut off). What a running script fetches for itself is not waited
@@ -22265,8 +22354,8 @@ static bool exit_settled(void)
 {
     return g.page.tree != NULL && !g.stream.active && !g.coming.active && g.page.waiting == 0 &&
            g.page.in_flight == 0 && g.page.resample_owed == 0 && !g.pictures_judge_owed &&
-           !g.page.record_owed && s_web.waiting == 0 && !yonder_scripts_pending(g.page.scripts) &&
-           !yonder_scripts_fetching(g.page.scripts);
+           !g.page.record_owed && kept_settled() && s_web.waiting == 0 &&
+           !yonder_scripts_pending(g.page.scripts) && !yonder_scripts_fetching(g.page.scripts);
 }
 
 // When an `--exit-when-loaded` run next looks at whether to leave.
@@ -37771,6 +37860,8 @@ static void on_doorbell(os64_ui_t *ui, const os64_gui_event_t *ev)
         while (yonder_outlive_reap(s_outlive, &id, &job, &product))
             reaped(id, job, product);
     }
+    if (mask & BELL_KEPT)
+        kept_turn();
     if ((mask & BELL_WORK) && g.pool != NULL) {
         os64_work_id_t id;
         int64_t verdict;
@@ -45288,7 +45379,7 @@ static bool loop_refused(int64_t rc)
 
 // Leaving's steps, timed for `--leave-times`: micros() as each ends.
 enum { LEAVE_BEGUN, LEAVE_TOLD, LEAVE_WORKERS, LEAVE_WEB_WORKERS, LEAVE_PAGES, LEAVE_HIDES, LEAVE_WINDOW, LEAVE_MEDIA,
-       LEAVE_OUTLIVING, LEAVE_DONE, LEAVE_STEPS };
+       LEAVE_OUTLIVING, LEAVE_KEPT, LEAVE_DONE, LEAVE_STEPS };
 static int64_t s_leave_at[LEAVE_STEPS];
 
 static void leave_mark(int step)
@@ -45303,8 +45394,8 @@ static void leave_times_said(bool window_early)
     static const char *const kStep[LEAVE_STEPS] = {"", "the pages' last events", "the workers",
                                                    "the web workers", "the pages",
                                                    "the planes' hides", "the window", "the media",
-                                                   "the outliving requests", "the rest"};
-    char said[320];
+                                                   "the outliving requests", "the kept pages", "the rest"};
+    char said[352];
     size_t at = (size_t)os64_snprintf(said, sizeof(said), "yonder: leaving took %ld ms (the window gone %s):",
                                       (long)((s_leave_at[LEAVE_DONE] - s_leave_at[LEAVE_BEGUN]) / 1000),
                                       window_early ? "early" : "last");
@@ -46541,6 +46632,10 @@ int main(int argc, char **argv)
                                                  : 0);
     s_outlive = NULL;
     leave_mark(LEAVE_OUTLIVING);
+    // The lane has been writing beside all of this; what it still holds is
+    // waited for, with the window gone.
+    kept_leave();
+    leave_mark(LEAVE_KEPT);
     // After the departure write (page_clear), which reads its counts.
     yonder_paint_cache_free(g.paint_cache);
     g.paint_cache = NULL;
