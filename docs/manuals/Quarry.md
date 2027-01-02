@@ -33,6 +33,14 @@ The connection strip identifies the current connection. **Schema** and **History
 are on the left. On the right, type SQL above the results grid. The bottom
 line reports errors, row and change counts, and elapsed time.
 
+In **Appearance Workshop**, choose **Interface** for buttons, labels, Schema
+and History. Choose **Document** for the SQL editor and the results grid,
+including column headings. Apply changes with Quarry open to see them
+without rerunning the query. Quarry adjusts its minimum window size and
+wraps the toolbar onto two rows when needed. If a large font leaves too
+little room for the lists or results, enlarge the window or reduce the size
+of that font.
+
 **By default Quarry stores both the SQL you run and unfinished scratchpad
 text** in `$HOME/.quarry.db`. This includes literal values in failed or
 canceled queries. [Turn off recording](#inspect-the-workspace) before

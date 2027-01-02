@@ -7,12 +7,7 @@
 #include "os64/ui_window.h"
 #include "os64/ui_action.h"
 
-enum action {
-    NONE, OPEN_DB, RECENT_DBS, NEW_DB, OPEN_SQL, SAVE_SQL, EXPORT, BEGIN, COMMIT, ROLLBACK,
-    DESCRIBE, RECALL, RUN, STOP, DISCONNECT, PAD, DISCARD, KEEP,
-    HISTORY_MENU, FIND, CLEAR, PIN, REMOVE, NEWER, OLDER, QUIT, REOPEN, CREATE,
-    FILTER_PINS, SWITCH_HISTORY, RETENTION
-};
+#include "layout.h"
 static const char *const commands[QUIT] = {
     NULL, "Open DB", "", "New DB", "Open SQL", "Save SQL", "CSV", "Begin", "Commit",
     "Rollback", "Inspect", "Recall", "Run  F5", "Stop", "Close DB", "Scratchpad", "Discard", "Keep",
@@ -26,6 +21,8 @@ static const char *const periods[Q_PERIODS] = {
 static struct {
     os64_ui_t ui;
     os64_draw_ctx_t draw;
+    q_metrics metrics, candidate;
+    bool font_changed;
     int64_t window;
     os64_ui_dispatcher_t dispatcher;
     os64_ui_file_dialog_t dialog;
@@ -79,8 +76,8 @@ static void captions(void)
     os64_snprintf(app.heading, sizeof(app.heading), "%s   /   %s%s",
         app.provider->name, app.transaction ? "[ Transaction open ]   " : "",
         app.db ? app.path : "Choose Open DB or New DB");
-    os64_snprintf(app.query_name, sizeof(app.query_name), "SQL%s    %s",
-                  app.buffer.dirty ? " *" : "",
+    os64_snprintf(app.query_name, sizeof(app.query_name), "SQL%s %s",
+                  app.buffer.dirty ? "*" : "",
                   *app.script ? app.script :
                   app.workspace_mode == ACTIVE_WORKSPACE ? "Session" : "Scratchpad");
     os64_ui_mark_dirty(&app.ui, &app.connection);
@@ -110,6 +107,11 @@ static history_entry *selected_run(void)
     return i >= 0 && (size_t)i < app.count ? app.entries[i] : NULL;
 }
 
+static bool show_pad(void)
+{
+    return *app.script || (!app.pad.ready && app.workspace_mode != ACTIVE_WORKSPACE);
+}
+
 static bool enabled(enum action a)
 {
     if (app.picking || app.decision) return false;
@@ -118,7 +120,7 @@ static bool enabled(enum action a)
     switch (a) {
     case RECENT_DBS: return !app.transaction && app.menus && *app.workspace;
     case OPEN_DB: case NEW_DB: case REOPEN: case CREATE: return !app.transaction;
-    case PAD: return *app.script || (!app.pad.ready && app.workspace_mode != ACTIVE_WORKSPACE);
+    case PAD: return show_pad();
     case DISCONNECT: case BEGIN: return app.db && !app.transaction;
     case COMMIT: case ROLLBACK: return app.transaction;
     case DESCRIBE: return app.db && app.objects.selected >= 0;
@@ -149,8 +151,7 @@ static void controls(void)
     os64_ui_set_enabled(&app.ui, &app.editor.w, edit);
     os64_ui_set_enabled(&app.ui, &app.objects.w, edit);
     os64_ui_set_enabled(&app.ui, &app.recent.w, edit);
-    os64_ui_set_hidden(&app.ui, &app.buttons[PAD], !*app.script &&
-                       (app.pad.ready || app.workspace_mode == ACTIVE_WORKSPACE));
+    os64_ui_set_hidden(&app.ui, &app.buttons[PAD], !show_pad());
     os64_ui_set_hidden(&app.ui, &app.buttons[DISCARD], !app.confirm);
     os64_ui_set_hidden(&app.ui, &app.buttons[KEEP], !app.confirm);
 }
@@ -179,74 +180,107 @@ static void scroll(os64_ui_scrollbar_t *s, void *user)
     else os64_ui_textview_scroll_to(&app.ui, &app.editor, s->pos);
 }
 
-static void place(os64_ui_widget_t *w, int x, int y, int width, int height)
+static os64_font_status_t measure(os64_ui_t *ui, q_metrics *m)
 {
-    w->bounds = (os64_gui_rect_t){x, y, width > 0 ? width : 1, height > 0 ? height : 1};
+    m->control = os64_ui_control_min_height(ui);
+    m->line = os64_ui_font_row_height(ui, OS64_FONT_ROLE_UI);
+    m->document = os64_ui_font_row_height(ui, OS64_FONT_ROLE_DOCUMENT);
+    m->bar = ui->theme.scroll_w;
+    for (int i = 1; i < QUIT; ++i) {
+        const char *text = i == PIN ? "Unpin" : commands[i];
+        int32_t width = 0;
+        os64_font_status_t rc = os64_ui_button_width(ui, OS64_FONT_ROLE_UI,
+                                                     text, os64_strlen(text), &width);
+        if (rc) return rc;
+        m->button[i] = width > m->control ? width : m->control;
+    }
+    os64_font_status_t rc = os64_ui_text_measure(ui, OS64_FONT_ROLE_UI, "SQL*", 4, &m->sql);
+    if (rc) return rc;
+    return os64_ui_button_width(ui, OS64_FONT_ROLE_UI, "History 99", 10, &m->history);
+}
+
+static void position(os64_ui_widget_t *w, os64_gui_rect_t bounds, bool stage)
+{
+    if (stage) os64_ui_widget_stage_bounds(w, bounds);
+    else w->bounds = bounds;
+}
+
+static void arrange(const q_metrics *m, bool stage)
+{
+    int w = app.draw.surf.width, h = app.draw.surf.height;
+    os64_gui_rect_t b[PANE_COUNT];
+    q_arrange(m, w, h, show_pad(), app.confirm, b);
+    position(&app.root, (os64_gui_rect_t){0,0,w,h}, stage);
+    for (int i = 1; i < QUIT; ++i) position(&app.buttons[i], b[i], stage);
+    os64_ui_widget_t *panes[PANE_COUNT] = {
+        [CONNECTION] = &app.connection, [SCHEMA] = &app.schema, [OBJECTS] = &app.objects.w,
+        [HISTORY] = &app.history, [SEARCH] = &app.search.w, [RECENT] = &app.recent.w,
+        [QUERY] = &app.query, [EDITOR] = &app.editor.w, [VERTICAL] = &app.vertical.w,
+        [HORIZONTAL] = &app.horizontal.w, [RESULTS] = &app.results, [TABLE] = &app.table.view.w,
+        [STATUS] = &app.status
+    };
+    for (int i = CONNECTION; i < PANE_COUNT; ++i) position(panes[i], b[i], stage);
 }
 
 static void layout(os64_ui_t *ui)
 {
-    int w = app.draw.surf.width, h = app.draw.surf.height;
-    int bh = os64_ui_control_min_height(ui);
-    int bar = ui->theme.scroll_w;
-    int inset = 8, gap = 6;
-    int side = w / 4 < 244 ? 244 : w / 4, right = side + gap, rw = w - right - inset;
-    int top = bh + inset * 2, head = top + bh + gap;
-    int body = head + bh + gap, bottom = h - bh - inset;
-    int split = body + (bottom - body) * 43 / 100;
-    int lower = body + (bottom - body) * 42 / 100;
-    int limit = bottom - 5 * (bh + gap);
-    if (lower > limit) lower = limit;
-    if (lower < body + bh + gap) lower = body + bh + gap;
-    place(&app.root, 0, 0, w, h);
-    int toolbar[] = {OPEN_DB, NEW_DB, DISCONNECT, OPEN_SQL, SAVE_SQL, BEGIN, COMMIT, ROLLBACK};
-    int drop = bh + 2;
-    int bw = (w - 2 * inset - 7 * gap - 16 - drop) / 8;
-    int x = inset;
-    for (unsigned i = 0; i < 8; i++) {
-        if (i == 3 || i == 5) x += 8;
-        place(&app.buttons[toolbar[i]], x, inset, bw, bh);
-        x += bw;
-        if (toolbar[i] == OPEN_DB) {
-            place(&app.buttons[RECENT_DBS], x+1, inset, drop-1, bh);
-            x += drop;
-        }
-        x += gap;
-    }
-    place(&app.connection, 0, top, w, bh);
-    place(&app.schema, inset, head, side - inset - 84, bh);
-    place(&app.buttons[DESCRIBE], side-78, head, 78, bh);
-    place(&app.objects.w, inset, body, side-inset, lower-body-gap);
-    place(&app.history, inset, lower, side-inset-88-drop, bh);
-    place(&app.buttons[HISTORY_MENU], side-84-drop, lower, drop, bh);
-    place(&app.buttons[RECALL], side-78, lower, 78, bh);
-    int search_y = lower + bh + gap, actions_y = bottom - bh - gap;
-    place(&app.search.w, inset, search_y, side-inset-72-drop, bh);
-    place(&app.buttons[FIND], side-66-drop, search_y, 60, bh);
-    place(&app.buttons[CLEAR], side-drop, search_y, drop, bh);
-    int list_y = search_y + bh + gap;
-    place(&app.recent.w, inset, list_y, side-inset, actions_y-list_y-gap);
-    int page_width = (side-inset-152-gap*3) / 2;
-    place(&app.buttons[PIN], inset, actions_y, 64, bh);
-    place(&app.buttons[REMOVE], inset+64+gap, actions_y, 88, bh);
-    place(&app.buttons[NEWER], side-2*page_width-gap, actions_y, page_width, bh);
-    place(&app.buttons[OLDER], side-page_width, actions_y, page_width, bh);
-    place(&app.query, right, head, rw-(*app.script || !app.pad.ready ? 302 : 184), bh);
-    place(&app.buttons[PAD], w-inset-292, head, 112, bh);
-    place(&app.buttons[RUN], w-inset-174, head, 100, bh);
-    place(&app.buttons[STOP], w-inset-68, head, 68, bh);
-    place(&app.editor.w, right, body, rw-bar, split-body-gap-bar);
-    place(&app.vertical.w, right+rw-bar, body, bar, split-body-gap-bar);
-    place(&app.horizontal.w, right, split-gap-bar, rw-bar, bar);
-    place(&app.results, right, split, rw-84, bh);
-    place(&app.buttons[EXPORT], w-inset-78, split, 78, bh);
-    place(&app.table.view.w, right, split+bh+gap, rw, bottom-split-bh-gap*2);
-    place(&app.status, inset, bottom, w-inset*2-(app.confirm ? 180 : 0), bh);
-    place(&app.buttons[DISCARD], w-inset-174, bottom, 90, bh);
-    place(&app.buttons[KEEP], w-inset-78, bottom, 78, bh);
+    arrange(&app.metrics, false);
     sync_scroll(&app.editor, NULL);
     if (app.table.view.state) (void)os64_ui_dataview_layout(&app.table.view);
     os64_ui_mark_dirty(ui, &app.root);
+}
+
+static os64_font_status_t plan_font(os64_ui_t *ui, void *user, void **out)
+{
+    (void)user;
+    *out = NULL;
+    os64_font_status_t rc = measure(ui, &app.candidate);
+    if (!rc) arrange(&app.candidate, true);
+    return rc;
+}
+
+static void discard_font(os64_ui_t *ui, void *user, void *plan)
+{
+    (void)ui; (void)user; (void)plan;
+}
+
+static void commit_font(os64_ui_t *ui, void *user, void *plan)
+{
+    (void)ui; (void)user; (void)plan;
+    app.metrics = app.candidate;
+    app.font_changed = true;
+}
+
+static void minimum_size(void)
+{
+    os64_gui_window_state_t state;
+    os64_gui_rect_t content;
+    uint32_t sw, sh;
+    if (os64_gui_screen_info(&sw, &sh) || os64_gui_window_get_state(app.window, &state) ||
+        os64_gui_window_get_content_rect(app.window, &content)) return;
+    int w, h;
+    q_minimum(&app.metrics, &w, &h);
+    int available_w = (int)sw - (int)state.width + content.w;
+    int available_h = (int)sh - (int)state.height + content.h;
+    if (available_w < 760 || available_h < 430) return;
+    os64_gui_window_set_min_size(app.window, w < available_w ? w : available_w,
+                                 h < available_h ? h : available_h);
+}
+
+// The text view uses Document directly. DataView uses the window's lent face.
+// Rebuild its runs after adoption, outside the allocation-free commit callback.
+static void finish_font(void)
+{
+    if (!app.font_changed) return;
+    app.font_changed = false;
+    os64_ui_t *ui = &app.ui;
+    if (os64_ui_font_app(ui, os64_ui_font_set(ui), OS64_FONT_ROLE_DOCUMENT) == OS64_FONT_OK)
+        os64_ui_widget_app_face(ui, &app.table.view.w, true);
+    sync_scroll(&app.editor, NULL);
+    os64_ui_listbox_set(ui, &app.recent, app.recent.count, app.recent.selected);
+    os64_ui_listbox_set(ui, &app.objects, app.objects.count, app.objects.selected);
+    if (app.table.view.state) grid_refit(&app.table);
+    minimum_size();
 }
 
 static void reset_editor(const char *path)
@@ -994,6 +1028,7 @@ static void event(void *user, const os64_gui_event_t *e)
         }
     }
     os64_ui_dispatch(&app.ui, e);
+    finish_font();
 }
 
 static void label(os64_ui_widget_t *w, const char *title)
@@ -1052,6 +1087,10 @@ static bool build(void)
     os64_ui_add_child(&app.root, &app.recent.w);
     os64_ui_add_child(&app.root, &app.table.view.w);
     os64_ui_set_root(&app.ui, &app.root);
+    if (measure(&app.ui, &app.metrics) ||
+        os64_ui_font_planner(&app.ui, plan_font, commit_font, discard_font, NULL)) return false;
+    (void)os64_ui_font_follow(&app.ui);
+    finish_font();
     layout(&app.ui);
     controls();
     captions();
@@ -1082,7 +1121,6 @@ int main(int argc, char **argv)
     int rc = 1;
     if (registered && build()) {
         rc = 0;
-        (void)os64_ui_font_follow(&app.ui);
         char error[Q_ERROR];
         if (startup.script && !load_sql(&app.buffer, startup.script, error)) {
             // A failed explicit load must not silently substitute another query.

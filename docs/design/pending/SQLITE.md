@@ -77,10 +77,12 @@ then traces recovery after a writer dies.
 | S.4.5.3 | Configure retention and expire inactive unpinned queries using the last run or recall. Preserve existing workspaces and respect disabled recording. | done | #1115 |
 | S.4.5.4 | Integrate history controls, paging and settings with the desktop UI. Keep temporary SQL private. | done | #1115 |
 | S.4.5.5 | Exercise storage and UI behavior on the host and in QEMU and update the user manual. | done | #1115 |
-| S.4.5.6 | Verify the integrated build on hardware. | pending | #1115 |
+| S.4.5.6 | Verify on hardware. Search, pins, removal and retention passed. Check paging and the font fix. | in progress | #1115 |
 | S.4.5.7 | ADDED 2027-01-01. Deep paging can compare each older entry to the newer rows. Index a bounded SQL prefix, keep the exact comparison and test collisions. | done | #1115 |
+| S.4.5.8 | ADDED 2027-01-01. Hardware testing exposed a fixed-height font refusal in S.4.4 and S.4.5. Bring the font work forward from S.4.7. Reflow the controls and lists with Interface and use Document for SQL and the results grid. | done | #1115 |
+| S.4.5.9 | ADDED 2027-01-01. Check startup and live font changes, page controls, grid sizing and the previous release in QEMU. Exercise layout bounds on the host. | done | #1115 |
 | S.4.6 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
-| S.4.7 | Follow interface and document font sizes, support editor clipboard commands and start Open DB with a removable database filter. | pending | — |
+| S.4.7 | Support editor clipboard commands and start Open DB with a removable database filter. | pending | — |
 | S.4.8 | ADDED 2026-12-31. Separate modal document and transaction decisions, exercise the desktop workflow and update the manual. | pending | — |
 | S.4.8.1 | ADDED 2026-12-31. Review of #1102 highlighted repeated caller cleanup. Provide a helper to collect a reply once and retry a busy close across nonblocking turns. | pending | — |
 | S.4.8.2 | ADDED 2026-12-31. The gate in #1102 covers one parent. Test that sibling windows and background commands cannot bypass a pending decision on shared state. Recheck the target before applying the reply. | pending | — |
@@ -158,6 +160,12 @@ more than 20 queries for one database and a different query for another.
 3. Search and remove temporary SQL while inspecting the workspace itself.
    Check the stopped guest for database integrity, the other target's
    history and the absence of private SQL.
+4. With 32 px Interface and 45 px Document, open a database from a small
+   saved window and check the toolbar wraps. Run a query, page back and
+   forward, then change each role independently in Appearance Workshop.
+   Check buttons and lists against Interface and the editor, headers and
+   result rows against Document. Keep the query and rows visible without
+   rerunning SQL. Check the guest log for font refusals.
 
 ## S.3 desktop client
 

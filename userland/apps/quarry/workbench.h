@@ -12,6 +12,7 @@ typedef struct {
     os64_ui_selection_t selection;
     uint64_t revision;
 } grid;
+void grid_refit(grid *);
 bool grid_show(grid *, const q_result *, const char *message);
 char *editor_sql(const sbuf_t *, const os64_ui_textview_t *);
 bool recall_sql(sbuf_t *, const char *);
