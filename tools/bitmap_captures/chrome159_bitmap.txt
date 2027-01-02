@@ -1,0 +1,153 @@
+window|the function|function,true,true,true,createImageBitmap,1
+window|new createImageBitmap|throws TypeError: C is not a constructor
+window|the interface|function,true,false,true,ImageBitmap,0
+window|new ImageBitmap|throws TypeError: Failed to construct 'ImageBitmap': Illegal constructor
+window|ImageBitmap()|throws TypeError: Illegal constructor
+window|its members|width get enumerable, height get enumerable, close enumerable 0, constructor 0
+window|its name|string [object ImageBitmap]
+window|width of the prototype|throws TypeError: Illegal invocation
+window|close of an object|throws TypeError: Illegal invocation
+window|a canvas|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|a canvas with no context|20x10 #0 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|a canvas 0 wide|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The image source's width is 0.
+window|a canvas 0 high|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The image source's height is 0.
+window|a canvas with alpha|4x4 #8a7b68b0 [199,100,50,128 199,100,50,128 199,100,50,128 199,100,50,128]
+window|an ImageData|2x2 #6a231743 [255,0,0,255 0,255,0,128 0,0,255,3 0,0,0,0]
+window|an ImageData, premultiplyAlpha none|2x2 #6a231743 [255,0,0,255 0,255,0,128 0,0,255,3 0,0,0,0]
+window|an ImageData, its buffer sent away|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The source data has been detached.
+window|an ImageBitmap|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|an ImageBitmap, closed|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+window|undefined|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|null|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|an object|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|a string|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|a context|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|a typed array|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|an ArrayBuffer|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|a div|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|an input of type image|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|an audio element|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|an img with no src|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+window|no arguments|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': 1 argument required, but only 0 present.
+window|2 arguments, the second a number|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type 'ImageBitmapOptions'.
+window|3 arguments|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Overload resolution failed.
+window|3 arguments, the third an object|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Overload resolution failed.
+window|4 arguments|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Overload resolution failed.
+window|7 arguments|5x5 #8b9642a0 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
+window|the canvas cut to 5 5 10 10|10x10 #95f57775 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas cut to -5 -5 10 10|10x10 #d4ff22a0 [0,0,0,0 0,0,0,0 0,0,0,0 255,0,0,255]
+window|the canvas cut to 15 15 10 10|10x10 #56a02367 [0,0,0,255 0,0,0,0 0,0,0,0 0,0,0,0]
+window|the canvas cut to 30 30 4 4|4x4 #0 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|the canvas cut to -30 0 4 4|4x4 #0 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|the canvas cut to 0 0 40 40|40x40 #6c7fb4d4 [0,0,0,255 0,0,0,0 0,0,0,0 0,0,0,0]
+window|the canvas cut to -10 -10 40 40|40x40 #ff93b8d4 [255,0,0,255 0,0,0,0 0,0,0,0 0,0,0,0]
+window|the canvas cut to 15 15 -10 -10|10x10 #95f57775 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas cut to 5 5 -10 10|10x10 #82c6ff80 [0,0,0,0 255,0,0,255 0,0,0,0 0,0,255,255]
+window|the canvas cut to 0 0 0 10|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0.
+window|the canvas cut to 0 0 10 0|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect height is 0.
+window|the canvas cut to 0 0 0.5 10|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0.
+window|the canvas cut to 0 0 -0.5 10|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0.
+window|the canvas cut to 1.9 1.9 10.9 10.9|10x10 #bcc51fad [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
+window|the canvas cut to -1.9 0 10 10|10x10 #80ddb640 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
+window|the canvas cut to NaN 0 10 10|10x10 #d81e2a80 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
+window|the canvas cut to 0 0 NaN 10|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0.
+window|the canvas cut to Infinity 0 10 10|10x10 #d81e2a80 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
+window|the canvas cut to '5' '5' '10' '10'|10x10 #95f57775 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas cut to undefined 0 10 10|10x10 #d81e2a80 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
+window|the canvas cut to null 0 10 10|10x10 #d81e2a80 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
+window|the canvas cut to 0 0 100000 100000|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The ImageBitmap could not be allocated.
+window|the canvas cut to 0 0 100000000 100000000|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The ImageBitmap could not be allocated.
+window|the canvas cut to 2147483647 0 10 10|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0.
+window|the canvas cut to 0 2147483647 10 10|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect height is 0.
+window|the canvas cut to -2147483648 0 10 10|10x10 #0 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|the canvas cut to 0 0 -2147483648 10|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The ImageBitmap could not be allocated.
+window|the canvas cut to -2147483648 0 -1 10|1x10 #0 [0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0]
+window|the canvas cut to 4294967301 5 10 10|10x10 #95f57775 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas cut to 0 0 4294967297 10|1x10 #a6dca440 [255,0,0,255 255,0,0,255 255,0,0,255 255,0,0,255]
+window|an ImageData cut to 1 0 2 2|2x2 #c312173f [0,255,0,128 0,0,0,0 0,0,0,0 0,0,0,0]
+window|an ImageBitmap cut to 15 15 10 10|10x10 #56a02367 [0,0,0,255 0,0,0,0 0,0,0,0 0,0,0,0]
+window|undefined cut to no width|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|an img with no src cut to no width|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0.
+window|a closed one cut to no width|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0.
+window|sx throws|rejects EvalError: sx
+window|sx a symbol|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Cannot convert a Symbol value to a number
+window|sx a bigint|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Cannot convert a BigInt value to a number
+window|undefined, and sx throws|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+window|no width, and a bad option|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'resizeQuality' property from 'ImageBitmapOptions': The provided value 'best' is not a valid enum value of type ResizeQuality.
+window|options {}|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|options null|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|options undefined|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|options 5|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type 'ImageBitmapOptions'.
+window|options a string|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type 'ImageBitmapOptions'.
+window|options a function|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|options 5 after a rectangle|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type 'ImageBitmapOptions'.
+window|the canvas with resizeWidth 10|10x10 #95f57775 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with resizeHeight 10|10x10 #95f57775 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with resizeWidth 10, resizeHeight 5|10x5 #626e7a58 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with resizeWidth 0, resizeHeight 10|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The options's resizeWidth or resizeHeight is 0.
+window|the canvas with resizeWidth 10, resizeHeight 0|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The options's resizeWidth or resizeHeight is 0.
+window|the canvas with resizeWidth 0.5|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The options's resizeWidth or resizeHeight is 0.
+window|the canvas with resizeWidth -1|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'resizeWidth' property from 'ImageBitmapOptions': Value is outside the 'unsigned long' value range.
+window|the canvas with resizeWidth 'x'|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'resizeWidth' property from 'ImageBitmapOptions': Value is not of type 'unsigned long'.
+window|the canvas with resizeWidth 1e+300|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'resizeWidth' property from 'ImageBitmapOptions': Value is outside the 'unsigned long' value range.
+window|the canvas with resizeWidth Infinity|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'resizeWidth' property from 'ImageBitmapOptions': Value is infinite and not of type 'unsigned long'.
+window|the canvas with resizeWidth 4294967296|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'resizeWidth' property from 'ImageBitmapOptions': Value is outside the 'unsigned long' value range.
+window|the canvas with resizeWidth 4294967295|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The ImageBitmap could not be allocated.
+window|the canvas with resizeHeight 4294967295|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The ImageBitmap could not be allocated.
+window|the canvas with resizeHeight -1|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'resizeHeight' property from 'ImageBitmapOptions': Value is outside the 'unsigned long' value range.
+window|the canvas with resizeWidth '10'|10x10 #95f57775 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with resizeWidth null|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'Window': The options's resizeWidth or resizeHeight is 0.
+window|the canvas with resizeWidth undefined|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with resizeQuality 'pixelated', resizeWidth 10|10x10 #95f57775 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with resizeQuality 'pixelated', resizeWidth 40|40x40 #edb7eb50 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with resizeQuality 'pixelated', resizeWidth 40, resizeHeight 10|40x10 #197b52d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with resizeQuality 'best'|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'resizeQuality' property from 'ImageBitmapOptions': The provided value 'best' is not a valid enum value of type ResizeQuality.
+window|the canvas with resizeQuality null|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'resizeQuality' property from 'ImageBitmapOptions': The provided value 'null' is not a valid enum value of type ResizeQuality.
+window|the canvas with resizeQuality undefined|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with imageOrientation 'from-image'|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with imageOrientation 'none'|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with imageOrientation 'flipY'|20x20 #bbdf10d4 [0,0,255,255 0,0,0,255 255,0,0,255 0,255,0,255]
+window|the canvas with imageOrientation 'flipX'|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'imageOrientation' property from 'ImageBitmapOptions': The provided value 'flipX' is not a valid enum value of type ImageOrientation.
+window|the canvas with imageOrientation 'FLIPY'|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'imageOrientation' property from 'ImageBitmapOptions': The provided value 'FLIPY' is not a valid enum value of type ImageOrientation.
+window|the canvas with premultiplyAlpha 'none'|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with premultiplyAlpha 'premultiply'|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with premultiplyAlpha 'default'|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with premultiplyAlpha true|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'premultiplyAlpha' property from 'ImageBitmapOptions': The provided value 'true' is not a valid enum value of type PremultiplyAlpha.
+window|the canvas with colorSpaceConversion 'none'|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with colorSpaceConversion 'default'|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the canvas with colorSpaceConversion 'srgb'|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': Failed to read the 'colorSpaceConversion' property from 'ImageBitmapOptions': The provided value 'srgb' is not a valid enum value of type ColorSpaceConversion.
+window|the canvas with other 1|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|the size with resizeQuality:low,resizeWidth:40|40x40
+window|the size with resizeQuality:medium,resizeWidth:40|40x40
+window|the size with resizeQuality:high,resizeWidth:40|40x40
+window|the size with resizeWidth:40|40x40
+window|the size with resizeWidth:true|1x1
+window|the size with resizeWidth:7,resizeHeight:33|7x33
+window|the size with resizeWidth:3|3x3
+window|10 by 3 with resizeWidth:4|4x2
+window|10 by 3 with resizeHeight:1|4x1
+window|10 by 3 with resizeHeight:2|7x2
+window|10 by 3 with resizeWidth:1|1x1
+window|10 by 3 with resizeWidth:5|5x2
+window|10 by 3 with resizeWidth:20|20x6
+window|cut 5 5 10 10 to 20 wide, pixelated|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|cut 0 0 20 10 turned over|20x10 #971184b8 [255,0,0,255 0,255,0,255 255,0,0,255 0,255,0,255]
+window|cut -5 -5 20 20 turned over|20x20 #14ebf843 [255,0,0,255 0,255,0,255 0,0,0,0 0,0,0,0]
+window|cut -5 -5 20 20 to 40 wide turned over, pixelated|40x40 #83adb20c [255,0,0,255 0,255,0,255 0,0,0,0 0,0,0,0]
+window|an ImageData turned over|2x2 #4ecdc243 [0,0,255,3 0,0,0,0 255,0,0,255 0,255,0,128]
+window|an ImageBitmap turned over twice|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|what the options are read in|colorSpaceConversion imageOrientation premultiplyAlpha resizeHeight resizeQuality resizeWidth
+window|what the arguments are read in|sx sy sw sh resizeWidth
+window|closed|undefined 0x0 undefined
+window|its string|[object ImageBitmap]
+window|its own names|0 true
+window|width set|20x20
+window|a closed one drawn|rejects InvalidStateError(11): Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The image source is detached
+window|a closed one drawn at NaN|rejects InvalidStateError(11): Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The image source is detached
+window|a closed one drawn, x throws|rejects EvalError: x
+window|closed as x is read|rejects InvalidStateError(11): Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The image source is detached
+window|drawn with 5 and with 9 arguments|40x20 #9e94db4 [0,255,0,255 0,255,0,255 0,0,0,255 0,255,0,255]
+window|drawn with 4 arguments|rejects TypeError: Failed to execute 'drawImage' on 'CanvasRenderingContext2D': Overload resolution failed.
+window|a canvas cleared after the call|20x20 #4e5320d4 [255,0,0,255 0,255,0,255 0,0,255,255 0,0,0,255]
+window|an ImageData emptied after the call|2x2 #6a231743 [255,0,0,255 0,255,0,128 0,0,255,3 0,0,0,0]
+window|when each settles|undefined rejected, no width rejected, canvas resolved, data resolved, 20 turns

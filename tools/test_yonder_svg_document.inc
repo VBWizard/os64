@@ -551,7 +551,24 @@ static void image_route_contracts(const char *directory)
     assert(yonder_svg_document_parse(xml,strlen(xml),NULL,NULL,&d,NULL)==SVG_OK);
     uint32_t w,h;
     assert(yonder_svg_document_size(d,false,false,NULL,NULL,&w,&h)==SVG_OK && w==150 && h==150);
+    assert(!yonder_svg_document_sized(d));
     assert(yonder_svg_document_size(d,true,false,NULL,NULL,&w,&h)==SVG_OK && w==80 && h==40);
+    assert(yonder_svg_document_sized(d));
+    /* Both sides said make a size of its own; one, a part of the room or a
+     * view box do not. */
+    static const struct { const char *said; bool sized; } own[]={
+        {"width='4' height='4'",true},{"width='4' height='4' viewBox='0 0 8 8'",true},{"width='0' height='4'",true},
+        {"",false},{"viewBox='0 0 4 4'",false},{"width='4'",false},{"height='4' viewBox='0 0 4 4'",false},
+        {"width='100%' height='100%'",false},{"width='4' height='50%'",false}};
+    for(size_t i=0;i<sizeof(own)/sizeof(own[0]);i++) {
+        char text[256];
+        yonder_svg_document_t *one;
+        snprintf(text,sizeof(text),"<svg xmlns='http://www.w3.org/2000/svg' %s/>",own[i].said);
+        assert(yonder_svg_document_parse(text,strlen(text),NULL,NULL,&one,NULL)==SVG_OK);
+        assert(yonder_svg_document_size(one,false,false,NULL,NULL,&w,&h)==SVG_OK);
+        assert(yonder_svg_document_sized(one)==own[i].sized);
+        yonder_svg_document_free(one);
+    }
     SvgLedger ledger={.cap=64<<20};
     os64_geometry_memory_t memory={&ledger,svg_alloc_test,svg_free_test};
     for(uint32_t extent=32;extent<=512;extent*=4) {

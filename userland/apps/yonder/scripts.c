@@ -1714,6 +1714,7 @@ static void binding_presenters(yonder_scripts_t *s)
     if (s->options.audio_render_observer)
         os64_dom_set_audio_render_observer(s->dom, s->options.audio_render_observer);
     os64_dom_set_audio_decode(s->dom, s->options.audio_decode);
+    os64_dom_set_bitmap_decode(s->dom, s->options.bitmap_decode);
     if (root) {
         os64_dom_set_audio_source_duration(s->dom, s->options.audio_source_duration);
     }

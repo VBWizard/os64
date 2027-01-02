@@ -29,6 +29,8 @@ typedef enum {
 // output_limit is the most uncompressed bytes the stream may make;
 // UINT64_MAX means unlimited, zero accepts only a stream that makes none.
 os64_zlib_t *os64_zlib_create(uint64_t output_limit);
+// The bytes one stream's own storage takes, whatever its limit.
+size_t os64_zlib_memory(void);
 void os64_zlib_reset(os64_zlib_t *stream, uint64_t output_limit);
 
 // Consume and produce as much as possible, the four cursors updated by

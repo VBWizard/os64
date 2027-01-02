@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>bitmap pictures</title>
+<script src="bitmap_pictures.js"></script>
+<body><script>
+// The window's rows, POSTed to `rows` beside this page.
+bitmap_pictures('window', function (rows) {
+    fetch('rows', {method: 'POST', body: rows.join('\n') + '\n'}).then(function () { document.title = 'done'; });
+});
+</script>

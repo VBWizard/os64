@@ -596,13 +596,14 @@ static bool natural_dimension(const garb_val_t *v, double *out)
     return isfinite(*out);
 }
 bool yonder_svg_natural_size(const os64_html_node_t *n, const garb_cascade_t *c,
-                              int32_t *w, int32_t *h)
+                              int32_t *w, int32_t *h, bool *sized)
 {
     if (!flow_svg_root(n) || !c || garb_cascade_incomplete(c))
         return false;
     double width = 300, height = 150;
     bool wb = natural_dimension(winner(c, n, GARB_WIDTH), &width);
     bool hb = natural_dimension(winner(c, n, GARB_HEIGHT), &height);
+    *sized = wb && hb;
     return natural_size(n, width, height, wb, hb, w, h);
 }
 static uint32_t color(garb_color_t c, uint32_t current)

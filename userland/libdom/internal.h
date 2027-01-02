@@ -1020,6 +1020,9 @@ struct os64_dom {
     const os64_dom_audio_decode_t *audio_decode;
     struct DAudioDecode *audio_jobs;
     uint64_t audio_decode_owner;
+    const os64_dom_bitmap_decode_t *bitmap_decode;
+    struct DBitmapJob *bitmap_jobs;     /* Blobs' bitmaps still owed, in the order asked */
+    uint64_t bitmap_decode_owner;
     struct DAudioContext *audio_contexts;
     uint32_t audio_handle_id;
     uint64_t audio_collect_after;
@@ -3233,6 +3236,29 @@ JSValue d_image_data_from_array(JSContext *, JSValueConst, uint32_t width, uint3
 JSValue d_image_data_new(JSContext *, uint32_t width, uint32_t height);
 /* Borrowed bytes expire on the next call into page code. */
 int d_image_data_view(os64_dom_t *, JSContext *, JSValueConst, canvas_rgba8_t *);
+/* A loan of an img's picture, with its pixels when `pixels`, from `dom`,
+ * which shows the img: the picture as it is, or, with a width and a height,
+ * an SVG drawn at that size (os64_dom_image_provider_t.acquire_sized), which
+ * lends the pixels too. d_image_return takes every answer back, and one
+ * already taken back. */
+typedef struct {
+    os64_dom_t *owner;
+    os64_dom_image_provider_t provider;
+} DImageLoan;
+os64_dom_image_status_t d_image_borrow(os64_dom_t *dom, const os64_html_node_t *node, bool pixels, uint32_t width,
+                                       uint32_t height, os64_dom_image_view_t *view, DImageLoan *loan);
+void d_image_return(DImageLoan *loan, os64_dom_image_view_t *view);
+/* IMAGE BITMAPS (image_bitmap.c). Whether `value` is an ImageBitmap, with
+ * its pixels lent until script next runs (none once closed) and whether
+ * they may be read back. */
+bool d_image_bitmap_view(JSValueConst value, draw2d_surface_t *surface, bool *origin_clean);
+/* A Blob's bitmap ready to settle; settled, as a task; and every one still
+ * owed dropped, its promise never settled. */
+bool d_bitmap_jobs_poll(const os64_dom_t *);
+bool d_bitmap_jobs_fire(os64_dom_t *, os64_js_outcome_t *);
+void d_bitmap_jobs_close(os64_dom_t *);
+/* The Modern Web's row: the class and createImageBitmap. */
+int d_image_bitmap_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
 /* The frames row (frames.c; IFRAME.md § The cluster and the window proxy):
  * the HTMLIFrameElement interface over D_PROTO_IFRAME, and its members. */
 int d_frames_install(os64_dom_t *dom, JSContext *ctx, JSValueConst global);
@@ -3928,14 +3954,17 @@ JSValue d_blob_new(os64_dom_t *dom, JSContext *ctx, DBytes *bytes);
  * one line. */
 bool d_blob_type_holdable(const char *type, size_t length);
 /* BYTES A PAGE KEEPS OUTSIDE THE ENGINE (kept.c; XHR_BYTES.md): a
- * response's body, or a Blob the page made; process memory charged to the
- * page's body bound, refcounted. d_kept_new answers NULL when the process
+ * response's body, a Blob the page made, or an ImageBitmap's pixels;
+ * process memory charged to the page's body bound, refcounted. d_kept_new
+ * answers NULL when the process
  * has no memory for the record (which is not charged); append and join
  * answer false when the bound or the process refuses. `declared`, when not
  * 0, is the length a response announced: one block from the start when the
  * bound has room, else none and the pieces decide. d_kept_new_whole is a
  * Blob's: its record charged too, and NULL when the bound or the process
- * refuses the record or the whole block.
+ * refuses the record or the whole block; d_kept_room makes a new one's
+ * whole block its bytes and lends it to be written, before anything else
+ * holds a reference.
  * The bytes are read only once joined (d_kept_join; bytes that only ever
  * filled their block are joined already). An ArrayBuffer made over joined
  * bytes takes a reference and writes them, so their maker reads them no
@@ -3944,6 +3973,7 @@ bool d_blob_type_holdable(const char *type, size_t length);
 typedef struct DKept DKept;
 DKept *d_kept_new(os64_dom_t *dom, size_t declared);
 DKept *d_kept_new_whole(os64_dom_t *dom, size_t length);
+uint8_t *d_kept_room(DKept *body);
 bool d_kept_append(DKept *body, const uint8_t *bytes, size_t length);
 bool d_kept_join(DKept *body);
 const uint8_t *d_kept_bytes(const DKept *body);

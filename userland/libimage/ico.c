@@ -27,6 +27,7 @@
 // PNG's from what its header says, before it has read the rows.
 #include "os64/os64.h"
 #include "os64/mem.h"
+#include "png/png.h"
 #include "png_door.h"
 #include "ico.h"
 
@@ -203,6 +204,14 @@ static os64_image_status_t decode_entry(const uint8_t *d, size_t len, const Entr
     if (left < 8 || le32(p) != 0x474e5089u || le32(p + 4) != 0x0a1a0a0du)
         return decode_dib(p, left, out);
     return image_decode_png(p, left, ICO_PIXELS, out, told);
+}
+
+// Which picture is the answer, and so its size, is known when one decodes.
+// Each is one picture's memory in its turn, and a BMP's, its pixels alone,
+// is less than a PNG's may be.
+size_t image_ico_memory(void)
+{
+    return os64_png_told_memory_most(ICO_PIXELS);
 }
 
 // The pictures are tried from the best on, and the first refusal is the

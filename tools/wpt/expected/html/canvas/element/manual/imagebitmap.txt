@@ -1,0 +1,54 @@
+# WPT's html/canvas/element/manual/imagebitmap in yonder, at WPT a699fb16767be39ba3e61a8e8b6bef60383f08ee.
+# tools/test_yonder_wpt_host.c says what each section means. [required] and
+# [excluded] are written by hand; tools/test_yonder_wpt_host.sh html/canvas/element/manual/imagebitmap --update
+# rewrites [passing].
+[required]
+createImageBitmap-blob-invalidtype.html	createImageBitmap: blob with wrong mime type
+createImageBitmap-bounds.html	clip outside negative
+createImageBitmap-drawImage-closed.html	attempt to draw a closed ImageBitmap to a 2d canvas throws INVALID_STATE_ERR
+createImageBitmap-sizeOverflow.html	createImageBitmap does not crash or reject the promise when passing very large sx, sy, sw and sh
+[excluded]
+canvas-createImageBitmap-video-resize.html	a video to play, which this host has none of: the page times out (IMAGE_BITMAP.md)
+createImageBitmap-colorSpaceConversion.html	a video to play, which this host has none of: the page times out (IMAGE_BITMAP.md)
+createImageBitmap-drawImage.html	a video to play, which this host has none of: the page times out (IMAGE_BITMAP.md)
+createImageBitmap-exif-orientation.html	a JPEG to decode, which this host does not: the page times out (IMAGE_BITMAP.md)
+createImageBitmap-exif-orientation_none.html	a JPEG to decode, which this host does not: the page times out (IMAGE_BITMAP.md)
+createImageBitmap-flipY.html	a video to play, which this host has none of: the page times out (IMAGE_BITMAP.md)
+createImageBitmap-in-worker-transfer.html	createImageBitmap in a worker (IMAGE_BITMAP.md, slice 2)
+createImageBitmap-invalid-args.html	a video to play, which this host has none of: the page times out (IMAGE_BITMAP.md)
+createImageBitmap-origin.sub.html	a video to play, which this host has none of: the page times out (IMAGE_BITMAP.md)
+createImageBitmap-resolves-in-task.any.html	a video to play, which this host has none of: the page times out (IMAGE_BITMAP.md)
+createImageBitmap-serializable.html	a video to play, which this host has none of: the page times out (IMAGE_BITMAP.md)
+createImageBitmap-transfer.html	a video to play, which this host has none of: the page times out (IMAGE_BITMAP.md)
+imagebitmap-replication-exif-orientation.html	a JPEG to decode, which this host does not: the page times out (IMAGE_BITMAP.md)
+[passing]
+canvas-createImageBitmap-resize.html	createImageBitmap from a Blob with resize option.
+canvas-createImageBitmap-resize.html	createImageBitmap from a HTMLCanvasElement with resize option.
+canvas-createImageBitmap-resize.html	createImageBitmap from a HTMLImageElement with resize option.
+canvas-createImageBitmap-resize.html	createImageBitmap from an ImageBitmap with resize option.
+canvas-createImageBitmap-resize.html	createImageBitmap from an ImageData with resize option.
+createImageBitmap-blob-invalidtype.html	createImageBitmap: blob with wrong mime type
+createImageBitmap-bounds.html	clip inside using negative width and height
+createImageBitmap-bounds.html	clip outside negative
+createImageBitmap-bounds.html	clip outside positive
+createImageBitmap-bounds.html	simple clip inside
+createImageBitmap-drawImage-closed.html	attempt to draw a closed ImageBitmap to a 2d canvas throws INVALID_STATE_ERR
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from Canvas2D willReadFrequently:false, default, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from Canvas2D willReadFrequently:false, premultiplied, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from Canvas2D willReadFrequently:false, unpremultiplied, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from Canvas2D willReadFrequently:true, default, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from Canvas2D willReadFrequently:true, premultiplied, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from Canvas2D willReadFrequently:true, unpremultiplied, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from Canvas2D, default, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from Canvas2D, premultiplied, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from Canvas2D, unpremultiplied, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from ImageData, default, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from ImageData, premultiplied, drawn to canvas
+createImageBitmap-premultiplyAlpha.html	createImageBitmap: from ImageData, unpremultiplied, drawn to canvas
+createImageBitmap-sizeOverflow.html	createImageBitmap does not crash or reject the promise when passing very large sh
+createImageBitmap-sizeOverflow.html	createImageBitmap does not crash or reject the promise when passing very large sw
+createImageBitmap-sizeOverflow.html	createImageBitmap does not crash or reject the promise when passing very large sx
+createImageBitmap-sizeOverflow.html	createImageBitmap does not crash or reject the promise when passing very large sx, sy, sw and sh
+createImageBitmap-sizeOverflow.html	createImageBitmap does not crash or reject the promise when passing very large sy
+createImageBitmap-sizeOverflow.html	createImageBitmap throws an InvalidStateError error with big imageBitmap scaled up in big height
+createImageBitmap-sizeOverflow.html	createImageBitmap throws an InvalidStateError error with big imageBitmap scaled up in big width

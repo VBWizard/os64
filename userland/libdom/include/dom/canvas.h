@@ -8,7 +8,8 @@ typedef enum { OS64_DOM_IMAGE_PENDING, OS64_DOM_IMAGE_READY, OS64_DOM_IMAGE_BROK
                OS64_DOM_IMAGE_REFUSED } os64_dom_image_status_t;
 /* A synchronous read-only image loan. acquire does not enter script. READY
  * supplies source raster dimensions and origin-clean status; pixels=true also
- * asks for sRGB pixels. density (zero-initialized providers default to 1 unless
+ * asks for sRGB pixels, which are NULL, whatever the dimensions, for a
+ * picture that draws nothing. density (zero-initialized providers default to 1 unless
  * density_set) converts source pixels to natural CSS dimensions. release is
  * called for every acquire, including status-only queries and refusal. Providers
  * must keep the view stable until release and may not lend decoder-private
@@ -26,6 +27,9 @@ typedef struct {
      * several documents gives no number twice. */
     uint64_t generation;
     bool pending, empty;            // pending replacement, or no selected source
+    bool rows_missing;              // shown, with part of its file damaged or absent
+    bool vector;                    // an SVG, which acquire_sized draws at any size
+    bool no_size;                   // an SVG without both a width and a height in absolute lengths
 } os64_dom_image_view_t;
 typedef struct {
     os64_dom_image_status_t (*acquire)(void *,const os64_html_node_t *,bool pixels,os64_dom_image_view_t *);
@@ -40,7 +44,27 @@ typedef struct {
      * made; moved by a pass or the update after it, it has the same call
      * make one more. NULL, or 0 returned, makes one pass a call. */
     uint64_t (*answers)(void *);
+    /* acquire with pixels, of an SVG drawn `width` by `height`; what is no
+     * SVG is lent as acquire lends it. NULL refuses. */
+    os64_dom_image_status_t (*acquire_sized)(void *,const os64_html_node_t *,uint32_t width,uint32_t height,
+        os64_dom_image_view_t *);
+    /* An image bitmap the page asked for and did not get for this
+     * browser's own reason, `why`, in English; its size, or zeros where
+     * none was reached. For the host's record, without script reentry.
+     * NULL hears none. */
+    void (*bitmap_refused)(void *,uint32_t width,uint32_t height,const char *why);
 } os64_dom_image_provider_t;
+/* Pictures decoded from a Blob's bytes, on the owner's thread. submit copies
+ * the bytes and answers a handle, or NULL when it takes no more; `owner` is
+ * the binding's, zero until submit names it. poll answers 0 while it is
+ * decoded, 1 with a whole raster picture's pixels, which stay until
+ * release, and -1 for bytes that are none. release ends a handle in any
+ * state. */
+typedef struct {
+    void *(*submit)(uint64_t *owner,const uint8_t *bytes,size_t length);
+    int (*poll)(void *job,draw2d_surface_t *pixels);
+    void (*release)(void *job);
+} os64_dom_bitmap_decode_t;
 /* The host resolves its existing font families and lays out a retained run.
  * No script reentry. Inputs are borrowed for the call; success transfers run
  * ownership to the caller. No drawing state or markup crosses this boundary. */
@@ -50,6 +74,10 @@ typedef struct {
     void *opaque;
 } os64_dom_text_provider_t;
 #pragma GCC visibility push(default)
+/* Installs the decoder createImageBitmap(blob) uses, NULL or a table with a
+ * member missing for none, with which every Blob is refused as no picture.
+ * Not while one is being decoded. */
+void os64_dom_set_bitmap_decode(os64_dom_t *,const os64_dom_bitmap_decode_t *);
 void os64_dom_set_text(os64_dom_t *,const os64_dom_text_provider_t *);
 /* A draw with valid arguments, timed after their conversion to avoid charging
  * reentrant script. A source that could not be borrowed has ready=false and

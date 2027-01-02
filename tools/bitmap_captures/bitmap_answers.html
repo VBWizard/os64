@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>bitmap answers</title>
+<script src="bitmap_answers.js"></script>
+<body><script>
+// The window's rows, POSTed to `rows` beside this page.
+bitmap_answers('window', function (rows) {
+    fetch('rows', {method: 'POST', body: rows.join('\n') + '\n'}).then(function () { document.title = 'done'; });
+});
+</script>

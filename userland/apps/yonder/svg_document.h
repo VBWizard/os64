@@ -28,6 +28,9 @@ svg_status_t yonder_svg_document_parse(const void *, size_t, bool (*cancelled)(v
  * with a 300x150 fallback. Measurement media use that default viewport. */
 svg_status_t yonder_svg_document_size(yonder_svg_document_t *, bool dark, bool reduced_motion,
                                        bool (*cancelled)(void *), void *, uint32_t *, uint32_t *);
+/* Whether the last size measured was the root's own, both its dimensions
+ * absolute lengths, and not one made from a view box or the fallback. */
+bool yonder_svg_document_sized(const yonder_svg_document_t *);
 void yonder_svg_document_free(yonder_svg_document_t *);
 /* Retained tree + stylesheet arenas + document state; excludes temporary
  * cascade/render allocations and allocator implementation overhead. */

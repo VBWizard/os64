@@ -56,6 +56,7 @@
 #include "os64/media_track.h"     // OS64_MEDIA_QUOTA_PICTURE and _SOUND, for --mse-quota
 #include "os64/mediakeys.h"
 #include "media.h"
+#include "bitmap_decode.h"
 #include "plane_place.h"
 #include "paint.h"
 #include "player.h"
@@ -273,6 +274,7 @@ static yonder_cookies_mode_t s_cookies_asked;
 #define BELL_WORKERS (1u << 13)   // a dedicated worker has news: workers_turn and the task order take it (worker.h)
 #define BELL_OUTLIVING (1u << 14) // a request that outlives its page has ended (outlive.h)
 #define BELL_KEPT (1u << 15)      // the lane has written some of a kept page: kept_turn (page_keeper.h)
+#define BELL_BITMAP_DECODE (1u << 16) // a picture for createImageBitmap is decoded, or refused (bitmap_decode.h)
 
 // Whether this window was started by a script's window.open in another
 // (`--opened`, WINDOW_OPEN.md § 6): its slots 0 to 2 are its link's ends.
@@ -895,6 +897,7 @@ typedef struct {
     way_policy_t policy;
     bool metadata_seen, pixels_seen; // metadata probes and successful pixel loans
     bool origin_clean;
+    bool rows_missing;              // its decode shows it with part of its file damaged or absent
     yonder_svg_document_t *svg;
     // Source dimensions, any kind, once it has arrived (also when NOT_KEPT).
     // An element's selected density converts these to natural CSS dimensions.
@@ -18498,6 +18501,7 @@ static void picture_arrived(yonder_picture_job_t *job, yonder_picture_t *product
     if (p == &g.page)
         layout_revision(&s_layout_resources.pictures);
     pic->origin_clean = product->origin_clean;
+    pic->rows_missing = product->not_whole[0] != '\0';
     pic->kind = product->kind;
     pic->width = product->width;
     pic->height = product->height;
@@ -29134,6 +29138,8 @@ static void stream_request_facts(char *referrer, size_t cap, int64_t *modified)
 }
 
 static os64_dom_image_status_t canvas_source(void *,const os64_html_node_t *,bool,os64_dom_image_view_t *);
+static os64_dom_image_status_t canvas_source_sized(void *,const os64_html_node_t *,uint32_t,uint32_t,os64_dom_image_view_t *);
+static void canvas_bitmap_refused(void *,uint32_t,uint32_t,const char *);
 static void canvas_source_release(void *,os64_dom_image_view_t *);
 static uint64_t canvas_source_answers(void *);
 static Page *page_of_doc(const os64_html_document_t *);
@@ -29570,7 +29576,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .view = {view_read, view_scroll, doc, view_scroll_element, false, view_position, view_reveal, view_step_owed, view_scroll_current}, .computed = script_computed, .text_style = script_text_style,
         .style_generation = script_style_generation,
         .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
-        .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers},
+        .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers,canvas_source_sized,canvas_bitmap_refused},
         .media = {(void *)(uintptr_t)serial, media_open, media_close, media_play, media_pause, media_seek,
                   media_settings, media_facts, media_activated, media_can_play, media_failed_told},
         .fullscreen = {(void *)(uintptr_t)serial, fs_consume, fs_enter_asked, fs_leave_asked},
@@ -29585,6 +29591,7 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .audio_render_observer = yonder_slow_marker() ? yonder_audio_graph_selected : NULL,
         .audio_graph = (s_web_audio || s_live_audio) ? &yonder_audio_graph_ops : NULL,
         .audio_decode = (s_web_audio || s_live_audio) ? &yonder_audio_decode_ops : NULL,
+        .bitmap_decode = &yonder_bitmap_decode_ops,
         .web_audio = (s_web_audio || s_live_audio) ? &s_audio_provider : NULL,
         .fed = {(void *)(uintptr_t)serial, fed_open, fed_close, fed_add, fed_remove_buffer, fed_evict, fed_take,
                 fed_parse, fed_poll, fed_reset, fed_remove, fed_set, fed_ranges, fed_duration, fed_end,
@@ -38211,8 +38218,9 @@ refused:
     return false;
 }
 
-static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t *node,
-    bool pixels,os64_dom_image_view_t *out)
+// `sized_w` x `sized_h` is what an SVG's pixels are drawn at; 0 for its own.
+static os64_dom_image_status_t canvas_source_at(void *opaque,const os64_html_node_t *node,
+    bool pixels,uint32_t sized_w,uint32_t sized_h,os64_dom_image_view_t *out)
 {
     *out=(os64_dom_image_view_t){0};
     Page *p=page_of_doc(opaque);
@@ -38240,6 +38248,10 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     if(pic->state!=PIC_SHOWN && pic->state!=PIC_NOT_KEPT)return OS64_DOM_IMAGE_BROKEN;
     uint32_t w=pic->width,h=pic->height;
     out->origin_clean=pic->origin_clean;
+    out->rows_missing=pic->rows_missing;
+    out->vector=pic->kind==YONDER_PICTURE_SVG;
+    out->no_size=out->vector && !yonder_svg_document_sized(pic->svg);
+    if(out->vector && sized_w && sized_h){w=sized_w;h=sized_h;}
     out->surface=(draw2d_surface_t){NULL,w,h,(size_t)w*4,(size_t)w*h*4,DRAW2D_ARGB8_STRAIGHT};
     if(!pixels)return OS64_DOM_IMAGE_READY;
     ImageLoan *loan=os64_calloc(1,sizeof(*loan));
@@ -38252,8 +38264,10 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
         if(!pic->svg){os64_free(loan);return OS64_DOM_IMAGE_REFUSED;}
         loan->page=p;loan->document=page_doc(p);loan->serial=p->serial;
         yonder_svg_text_t text=svg_window_text(p,false);
-        yonder_svg_image_view_t view={.width=w,.height=h,.pixel_width=w,.pixel_height=h,
-            .dark=s_dark,.reduced_motion=s_reduce_motion,.text=&text};
+        // One with a size is scaled from it; one with none is laid out in
+        // what it is drawn at.
+        yonder_svg_image_view_t view={.width=out->no_size?w:pic->width,.height=out->no_size?h:pic->height,
+            .pixel_width=w,.pixel_height=h,.dark=s_dark,.reduced_motion=s_reduce_motion,.text=&text};
         os64_geometry_memory_t memory={p,svg_allocate,svg_free};
         svg_status_t status=yonder_svg_document_render(pic->svg,&view,&memory,os64_freetype_geometry_v1(),&loan->svg);
         if(status!=SVG_OK){os64_free(loan);return OS64_DOM_IMAGE_REFUSED;}
@@ -38262,6 +38276,27 @@ static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t
     pic->pixels_seen=true;
     loan->address=yonder_picture_backing_hold(pic->address);
     out->token=loan;return OS64_DOM_IMAGE_READY;
+}
+static os64_dom_image_status_t canvas_source(void *opaque,const os64_html_node_t *node,
+    bool pixels,os64_dom_image_view_t *out)
+{
+    return canvas_source_at(opaque,node,pixels,0,0,out);
+}
+static os64_dom_image_status_t canvas_source_sized(void *opaque,const os64_html_node_t *node,
+    uint32_t width,uint32_t height,os64_dom_image_view_t *out)
+{
+    return canvas_source_at(opaque,node,true,width,height,out);
+}
+// An image bitmap this browser would not make, on the page's record: the
+// page hears of it as an exception that names no reason of ours.
+static void canvas_bitmap_refused(void *opaque,uint32_t width,uint32_t height,const char *why)
+{
+    Page *p=page_of_doc(opaque);
+    if(!p)return;
+    char said[192];
+    if(width||height)os64_snprintf(said,sizeof(said),"%ux%u: %s",width,height,why);
+    else os64_snprintf(said,sizeof(said),"%s",why);
+    yonder_diag_failed(frames_diag(p),"image bitmap",said);
 }
 // What canvas_source's answers stand on, as one number (the image
 // provider's `answers`): which page holds the document, whether its images
@@ -46257,6 +46292,7 @@ int main(int argc, char **argv)
         yonder_audio_graph_trace(yonder_slow_audio);
     }
     yonder_audio_decode_init(g.win, BELL_AUDIO_DECODE);
+    yonder_bitmap_decode_init(g.win, BELL_BITMAP_DECODE);
     yonder_audio_graph_init(audio_graph_notify);
     g.pool = os64_work_pool_create_named(POOL_WORKERS, POOL_BUDGET - PICTURE_RESERVE, g.win, BELL_WORK, "worker");
     s_outlive = yonder_outlive_new(&kOutliving);
@@ -46612,6 +46648,7 @@ int main(int argc, char **argv)
     // them: nothing below draws or publishes.
     yonder_media_close_players();
     yonder_audio_decode_shutdown();
+    yonder_bitmap_decode_shutdown();
     bool window_gone = window_leave();
     leave_mark(LEAVE_WINDOW);
     yonder_keys_close();

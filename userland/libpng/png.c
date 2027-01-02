@@ -618,17 +618,30 @@ typedef struct {
     os64_zlib_t *zlib;
 } png_work_t;
 
-static os64_png_status_t work_begin(const png_info_t *info, uint64_t pixel_cap,
-                                    png_work_t *work)
+// The sizes of the first two.
+static os64_png_status_t work_size(const png_info_t *info, uint64_t pixel_cap,
+                                   size_t *pixels, size_t *rows)
 {
     if (pixel_cap == 0)
         pixel_cap = OS64_PNG_PIXEL_CAP_DEFAULT;
     uint64_t pixel_count = (uint64_t)info->width * info->height;
     if (pixel_count > pixel_cap)
         return OS64_PNG_LIMIT;
+    *pixels = (size_t)pixel_count * sizeof(uint32_t);
+    *rows = info->max_row_size * 2u;
+    return OS64_PNG_OK;
+}
 
-    work->pixels = os64_malloc((size_t)pixel_count * sizeof(*work->pixels));
-    work->rows = os64_malloc(info->max_row_size * 2u);
+static os64_png_status_t work_begin(const png_info_t *info, uint64_t pixel_cap,
+                                    png_work_t *work)
+{
+    size_t pixels, rows;
+    os64_png_status_t status = work_size(info, pixel_cap, &pixels, &rows);
+    if (status != OS64_PNG_OK)
+        return status;
+
+    work->pixels = os64_malloc(pixels);
+    work->rows = os64_malloc(rows);
     work->zlib = os64_zlib_create(info->filtered_size);
     if (work->pixels == NULL || work->rows == NULL || work->zlib == NULL) {
         os64_free(work->pixels);
@@ -956,6 +969,41 @@ os64_png_status_t os64_png_decode_told(const uint8_t *data, size_t length,
     os64_free(work.rows);
     *out = (os64_png_image_t){info.width, info.height, work.pixels};
     return OS64_PNG_OK;
+}
+
+// IHDR is the first chunk of any file parse_told takes, and the one its
+// sizes come from: a second is refused there.
+os64_png_status_t os64_png_told_memory(const uint8_t *data, size_t length,
+                                       uint64_t pixel_cap, size_t *bytes)
+{
+    if (bytes == NULL)
+        return OS64_PNG_BAD_ARGUMENT;
+    *bytes = 0;
+    if (data == NULL)
+        return OS64_PNG_BAD_ARGUMENT;
+    if (length < PNG_SIGNATURE_SIZE ||
+        !bytes_equal(data, kPngSignature, PNG_SIGNATURE_SIZE))
+        return OS64_PNG_NOT_PNG;
+    const uint8_t *chunk = data + PNG_SIGNATURE_SIZE;
+    if (length - PNG_SIGNATURE_SIZE < PNG_CHUNK_OVERHEAD + 13u ||
+        read_be32(chunk) != 13u || read_be32(chunk + 4) != PNG_IHDR)
+        return OS64_PNG_MALFORMED;
+    png_info_t info;
+    os64_memset(&info, 0, sizeof(info));
+    os64_png_status_t status = parse_ihdr(chunk + 8, 13, OS64_PNG_TOLD_DIM_MAX, &info);
+    size_t pixels, rows;
+    if (status == OS64_PNG_OK)
+        status = work_size(&info, pixel_cap, &pixels, &rows);
+    if (status == OS64_PNG_OK)
+        *bytes = pixels + rows + os64_zlib_memory();
+    return status;
+}
+
+// The longest row is one of 16-bit RGBA, with its filter byte.
+size_t os64_png_told_memory_most(uint64_t pixel_cap)
+{
+    return (size_t)pixel_cap * sizeof(uint32_t) + 2u * ((size_t)OS64_PNG_TOLD_DIM_MAX * 8u + 1u) +
+           os64_zlib_memory();
 }
 
 void os64_png_free(os64_png_image_t *image)

@@ -618,8 +618,8 @@ The (d) groups, by their largest Chrome number:
 - XPath: `evaluate` (3.5%).
 - Editing: `execCommand` (1.6%, 116 pages), `designMode`.
 - Fullscreen: `fullscreenElement` (86 pages).
-- The Navigation API, printing, canvas's `createImageBitmap`, pointer lock,
-  view transitions, picture-in-picture, and the handler families (pointer,
+- The Navigation API, printing, pointer lock, view transitions,
+  picture-in-picture, and the handler families (pointer,
   drag, clipboard, CSS animation and transition, media).
 
 Fullscreen is built (VIDEO.md § 9, V8 slice 2), so the cheap honest form
@@ -802,7 +802,7 @@ scan pages.
 | `status` | attr | html | classic, stub | 3.41 | 8 |  |  | reads '' whatever was assigned; HTML keeps the last string set (a one-line fix, P1-W); counter is window.defaultStatus, the legacy twin |
 | `self` | ro attr | html | classic | 3.02 | 114 |  |  |  |
 | `focus` | method | html | modern, constant | 2.00 | 27 |  |  | does nothing (the window is the person's to raise; HTML allows it) |
-| `createImageBitmap` | method | html | absent | 1.76 | 7 |  | d | canvas: no slice plans it; counter `CreateImageBitmap` |
+| `createImageBitmap` | method | html | modern | 1.76 | 7 |  |  | IMAGE_BITMAP.md; a video as its source and a worker's own are slices of it; counter `CreateImageBitmap` |
 | `launchQueue` | ro attr | web-app-launch | absent | 1.32 W |  |  | e | Chromium-only or near-zero usage, meaningless for one user on one machine; webstatus.dev feature `app-launch-handler` (feature-level) |
 | `cancelAnimationFrame` | method | html | absent | 1.31 | 207 | 19/33 | c slice 5d | RELAYOUT.md 5d; proxy: a frame cancelled within its frame; lower bound |
 | `close` | method | html | absent | 0.52 | 14 |  | a P1-W | no-op: no page closes the person's window, where HTML would let one close a window with a single history entry (DIVERGENCES.md) |

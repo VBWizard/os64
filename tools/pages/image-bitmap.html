@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pictures a script holds</title>
+<style>
+body{margin:0;background:#e8edef;color:#24303a;font:16px sans-serif}
+main{max-width:900px;margin:12px auto;padding:0 16px}
+h1{font-size:25px;margin:0 0 6px}p{margin:8px 0}
+.row{display:flex;align-items:center;gap:14px;margin:8px 0;padding:8px 12px;background:#f7fafb}
+.row p{flex:1;margin:0}
+canvas{display:block;background:#fff}
+.box{width:170px;padding:15px 10px;box-sizing:border-box;background:#f0c8c4;font-size:15px}
+.box.right{background:#cfe8cf}
+#said{padding:8px 12px;background:#f7fafb;font-weight:bold}
+</style>
+<main>
+<h1>Pictures a script holds</h1>
+<p>Each line has two pictures. The left one is drawn the ordinary way. The
+right one goes through <i>createImageBitmap</i>, which gives a script a picture
+of its own to keep, cut, turn over and draw.</p>
+<p><b>What to do</b>, with scripts on: nothing to press. Look along each line.
+<b>The two pictures must look the same</b>, and the box at the end turns green.
+A browser that cannot do it leaves the right one empty and the box red.</p>
+<div class="row"><p><b>1.</b> The picture, from the bytes of a PNG file.</p></div>
+<div class="row"><p><b>2.</b> The house alone, cut out of it.</p></div>
+<div class="row"><p><b>3.</b> The picture upside down.</p></div>
+<div class="row"><p><b>4.</b> The sun, four times its size, in hard squares.</p></div>
+<div class="row"><p><b>5.</b> The picture, kept after the drawing it came from was
+wiped clean.</p></div>
+<p id="said">0 of 5 are right</p>
+</main>
+<script>
+var right = 0;
+function canvas(w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+function picture() {
+  var c = canvas(120, 80), x = c.getContext('2d');
+  function box(colour, l, t, w, h) { x.fillStyle = colour; x.fillRect(l, t, w, h); }
+  box('#9cc9ee', 0, 0, 120, 55); box('#6fae5c', 0, 55, 120, 25);
+  box('#f5c518', 92, 6, 18, 18); box('#f58f18', 97, 11, 8, 8);
+  box('#b5483a', 20, 25, 40, 12); box('#efe3c8', 24, 37, 32, 28);
+  box('#5b3a24', 42, 47, 9, 18); box('#3d6d9c', 28, 43, 9, 9);
+  return c;
+}
+function row(number, w, h, plain, held) {
+  var line = document.querySelectorAll('.row')[number - 1], a = canvas(w, h), b = canvas(w, h);
+  var box = document.createElement('div');
+  box.className = 'box';
+  box.textContent = 'waiting';
+  line.append(a, b, box);
+  plain(a.getContext('2d'));
+  function end(good, words) {
+    box.textContent = words;
+    if (!good) return;
+    box.className = 'box right';
+    document.getElementById('said').textContent = ++right + ' of 5 are right';
+  }
+  if (!window.createImageBitmap) { end(false, 'this browser has no such thing'); return; }
+  held().then(function (bitmap) {
+    b.getContext('2d').drawImage(bitmap, 0, 0);
+    var one = a.getContext('2d').getImageData(0, 0, w, h).data, other = b.getContext('2d').getImageData(0, 0, w, h).data;
+    var same = one.every(function (v, i) { return v === other[i]; });
+    end(same, same ? 'the same' : 'not the same');
+  }).catch(function (e) { end(false, e.name + ': ' + e.message); });
+}
+var whole = picture();
+row(1, 120, 80, function (x) { x.drawImage(whole, 0, 0); }, function () {
+  var file = atob(whole.toDataURL().split(',')[1]);
+  return createImageBitmap(new Blob([Uint8Array.from(file, function (c) { return c.charCodeAt(0); })]));
+});
+row(2, 48, 44, function (x) { x.drawImage(whole, 16, 23, 48, 44, 0, 0, 48, 44); },
+    function () { return createImageBitmap(whole, 16, 23, 48, 44); });
+row(3, 120, 80, function (x) { x.translate(0, 80); x.scale(1, -1); x.drawImage(whole, 0, 0); },
+    function () { return createImageBitmap(whole, {imageOrientation: 'flipY'}); });
+row(4, 96, 96, function (x) { x.imageSmoothingEnabled = false; x.drawImage(whole, 89, 3, 24, 24, 0, 0, 96, 96); },
+    function () { return createImageBitmap(whole, 89, 3, 24, 24, {resizeWidth: 96, resizeQuality: 'pixelated'}); });
+row(5, 120, 80, function (x) { x.drawImage(whole, 0, 0); }, function () {
+  var drawing = picture(), kept = createImageBitmap(drawing);
+  drawing.getContext('2d').clearRect(0, 0, 120, 80);
+  return kept;
+});
+</script>

@@ -48,8 +48,8 @@ mutants = [
      '    JSValue result = body(ctx, dom, e, argc, argv, magic);\n    d_canvas_touch(e);\n',
      '    d_canvas_touch(e);\n    JSValue result = body(ctx, dom, e, argc, argv, magic);\n'),
     ('the-provider-gives-no-answers', YONDER,
-     '.images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers},',
-     '.images={canvas_source,canvas_source_release,doc,image_sources_update,0?canvas_source_answers:NULL},'),
+     'doc,image_sources_update,canvas_source_answers,',
+     'doc,image_sources_update,0?canvas_source_answers:NULL,'),
 ]
 
 if args.only:
