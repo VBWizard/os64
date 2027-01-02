@@ -63,14 +63,14 @@ then traces recovery after a writer dies.
 | S.4.3a.4 | Verify the workspace menu and database switching on hardware. | done | #1105 |
 | S.4.3a.5 | ADDED 2027-01-01. Hardware testing showed that opening the workspace skipped its own recent entry. Record the visit through the active connection and verify ordering, restart and history isolation. | done | #1105 |
 | S.4.3a.6 | ADDED 2027-01-01. Confirm on hardware that the workspace can be reopened from recents after switching databases and restarting. | done | #1105 |
-| S.4.4 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | in progress | #1111 |
+| S.4.4 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | done | #1111 |
 | S.4.4.1 | Parse database and script paths with libos64. Support script-only startup and explicit script precedence without executing SQL. | done | #1111 |
 | S.4.4.2 | Save and restore unnamed editors on database switches, disconnect and exit. Suppress an exact match with the newest saved query. Protect edits on failure. | done | #1111 |
 | S.4.4.3 | Route .db and .sql from Roam, document the workflow and exercise command lines, editor recovery and file launches. | done | #1111 |
-| S.4.4.4 | Check the integrated desktop build on hardware. Script-only, database-only, combined and Roam launches passed. Scratchpad checks remain. | in progress | #1111 |
+| S.4.4.4 | Check the integrated desktop build on hardware. Script-only, database-only, combined and Roam launches passed. | done | #1111 |
 | S.4.4.5 | ADDED 2027-01-01. The Roam launch test lacks the seek and resize adapters used by the shared file reader. Restore the test and check both associations against the shipped configuration. | done | #1111 |
 | S.4.4.6 | ADDED 2027-01-01. Hardware testing found duplicate entries after rerunning older SQL. Promote exact matches in saved and session history, and check reload with existing duplicates. | done | #1111 |
-| S.4.4.7 | ADDED 2027-01-01. Retest the second-entry Recall and Run sequence on hardware after the duplicate fix. | pending | #1111 |
+| S.4.4.7 | ADDED 2027-01-01. Retest the second-entry Recall and Run sequence on hardware after the duplicate fix. | done | #1111 |
 | S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |
 | S.4.6 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
 | S.4.7 | Follow interface and document font sizes, support editor clipboard commands and start Open DB with a removable database filter. | pending | — |
