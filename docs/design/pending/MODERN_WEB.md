@@ -848,16 +848,17 @@ standard library.
 YONDER_DIAGNOSTICS.md § The page kept has the file shapes). The page's
 bytes are kept in `stream_take`, the one place every byte the parser is
 fed passes, so a body of any chunking and any encoding is kept exactly;
-they go to a temporary file renamed into place at `stream_finish`, cut
-short or not. The builder's call the brief left open: a page let go before
-then keeps NOTHING and its temporary is removed with its record, rather
-than left for a later write to replace, since a page without all its bytes
-cannot be fed again as it was. Scripts are kept in `script_arrived` as the
+they are gathered in memory and handed to the lane at `stream_finish`, cut
+short or not, whose thread writes them and everything else kept of the
+page (YONDER_DIAGNOSTICS.md § The lane that writes a kept page). The
+builder's call the brief left open: a page let go before then keeps
+NOTHING of its bytes, since a page without all of them cannot be fed again
+as it was. Scripts are kept in `script_arrived` as the
 decoded source the host is handed. A sheet's product is a parse, which
 cannot be written, so `sheet.c` hands back, when the job says the window
 keeps pages, the bytes it parsed and the charset its response named, and a
 replay parses them again with the same call; the bytes are held only until
-the window writes them. A fetch that failed is kept as a line saying so:
+the window hands the lane its copy of them. A fetch that failed is kept as a line saying so:
 without it a replay could not tell a page's real 404 from a request the
 corpus never saw. The keepers are diag.c's, beside the record they belong
 to; a step that fails ends that page's keeping, is said once a run, and
@@ -1029,7 +1030,8 @@ recorded from now on is version 2 and says them all.
 **Deferred**, each a DEBTS.md row (§ The replay corpus): a replay lays
 text out in the harness's bitmap face; `screen` answers libdom's
 default, not the display the page was kept on; a kept corpus holds the cookies a page's scripts
-could read; keep_pages writes on the window's thread; a page that
+could read; the page's record and its messages are written on the
+window's thread; a page that
 navigates replays only as far as going; a replay does not reproduce what
 a picture's or a font's fetch decides; a form's reply replays as a GET.
 

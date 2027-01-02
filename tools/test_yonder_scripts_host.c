@@ -330,6 +330,11 @@ static bool fake_short_write, fake_fail_write, fake_fail_sync, fake_fail_rename;
 /* A disk error on the file at this path (NULL for none): its writes, or
  * its close, fail. */
 static const char *fake_fail_write_at, *fake_fail_close_at;
+/* Every write to a file whose path holds this fails (NULL for none): a
+ * published file's temporary name carries its own. */
+static const char *fake_fail_write_in;
+/* How many page records (`.txt`) were published. */
+static unsigned fake_records;
 /* The task this window is, and the tasks that are running (a temp's
  * owner is asked after through os64_proc_read); fake_live_zombie makes the
  * first of them a zombie. */
@@ -339,6 +344,29 @@ static bool fake_live_zombie;
  * landing between this one's read and its rename. */
 static void (*fake_sync_hook)(void);
 static uint64_t fake_second = 1;
+/* THE DISK HAS TWO WRITERS once keep_pages is on: the window's thread and
+ * the lane's (page_keeper.h), so each call holds it. What a case reads of
+ * the tables itself, it reads with the lane waited for (kept_done). */
+static pthread_mutex_t s_fake_disk = PTHREAD_MUTEX_INITIALIZER;
+static void fake_disk_left(const int *held) { (void)held; pthread_mutex_unlock(&s_fake_disk); }
+#define FAKE_DISK_HELD \
+    __attribute__((cleanup(fake_disk_left), unused)) const int fake_disk_held = pthread_mutex_lock(&s_fake_disk)
+/* While set, the lane's thread waits before it opens a file. */
+static bool fake_lane_held;
+static void lane_hold(bool held) { __atomic_store_n(&fake_lane_held,held,__ATOMIC_RELEASE); }
+static bool lane_held(void) { return __atomic_load_n(&fake_lane_held,__ATOMIC_ACQUIRE); }
+/* The window's thread, and the files of kept pages it opened for writing:
+ * what is under a `.d/`, and a page's `.html`. None is the rule. */
+static pthread_t fake_window;
+__attribute__((constructor)) static void fake_window_is(void) { fake_window=pthread_self(); }
+static unsigned fake_kept_by_window;
+static void fake_lane_open(const char *path) {
+    if(pthread_equal(pthread_self(),fake_window)) {
+        fake_kept_by_window+=strstr(path,".d/")!=NULL || strstr(path,".html")!=NULL;
+        return;
+    }
+    while(lane_held()) sched_yield();
+}
 static const char *fake_parent(const char *path, char *out, size_t cap) {
     snprintf(out,cap,"%s",path); char *slash=strrchr(out,'/');
     if(slash==NULL) return NULL;
@@ -359,7 +387,7 @@ static void fake_reset(void) {
     fake_short_write=fake_fail_write=fake_fail_sync=fake_fail_rename=false;
     fake_task=7; memset(fake_live,0,sizeof(fake_live)); fake_live_zombie=false; fake_sync_hook=NULL;
     fake_second=1;
-    fake_fail_write_at=fake_fail_close_at=NULL;
+    fake_fail_write_at=fake_fail_close_at=fake_fail_write_in=NULL; fake_records=0;
     snprintf(fake_dirs[nfake_dirs++],256,"/tmp");
 }
 static const char *fake_text(const char *path) {
@@ -373,6 +401,8 @@ int64_t os64_open(const char *p, const char *m) {
         link_fd_mark(fd,true);
         return fd;
     }
+    if(!strcmp(m,"w")) fake_lane_open(p);
+    FAKE_DISK_HELD;
     if(fake_fail_open || fake_parent(p,parent,sizeof(parent))==NULL || !fake_is_dir(parent) ||
        (strcmp(m,"w") && strcmp(m,"x") && strcmp(m,"r"))) return -1;
     int f=fake_file(p);
@@ -394,8 +424,10 @@ int64_t os64_write(int32_t h, const void *b, size_t n) {
     if(h==PROC_CTL_HANDLE) return proc_ctl_write(b,n);
     if(h<FAKE_HANDLE) return port_os64_write(h,b,n);
     int f=h-FAKE_HANDLE;
+    FAKE_DISK_HELD;
     if(fake_fail_write) return -1;
     if(fake_fail_write_at!=NULL && !strcmp(fake_files[f].path,fake_fail_write_at)) return -1;
+    if(fake_fail_write_in!=NULL && strstr(fake_files[f].path,fake_fail_write_in)!=NULL) return -1;
     if(fake_short_write && n>1) n=1;
     fake_files[f].data=realloc(fake_files[f].data,fake_files[f].len+n+1);
     memcpy(fake_files[f].data+fake_files[f].len,b,n); fake_files[f].len+=n;
@@ -404,6 +436,7 @@ int64_t os64_write(int32_t h, const void *b, size_t n) {
 }
 int64_t os64_read(int32_t h, void *b, size_t n) {
     if(link_fd(h)) return link_read(h,b,n);
+    FAKE_DISK_HELD;
     if(h<FAKE_HANDLE || h>=FAKE_HANDLE+FAKE_FILES || !fake_files[h-FAKE_HANDLE].used) return -1;
     int f=h-FAKE_HANDLE;
     size_t left=fake_files[f].len-fake_files[f].read_at, take=n<left ? n : left;
@@ -415,10 +448,11 @@ int64_t os64_close(int32_t h) {
     if(link_fd(h)) return link_close(h);
     if(link_thread_close(h) || h==PROC_CTL_HANDLE) return 0;
     int f=h-FAKE_HANDLE;
+    FAKE_DISK_HELD;
     return f>=0 && f<FAKE_FILES && fake_files[f].used && fake_fail_close_at!=NULL &&
            !strcmp(fake_files[f].path,fake_fail_close_at) ? -1 : 0;
 }
-int64_t os64_rename(const char *from, const char *to) {
+static int64_t fake_rename(const char *from, const char *to) {
     int f=fake_file(from);
     if(f<0 || fake_fail_rename) return -1;
     int old=fake_file(to);
@@ -426,13 +460,20 @@ int64_t os64_rename(const char *from, const char *to) {
     snprintf(fake_files[f].path,256,"%s",to);
     fake_files[f].mtime=fake_second;
     fake_writes++;
+    size_t n=strlen(to);
+    fake_records+=n>4 && !strcmp(to+n-4,".txt");
     return 0;
+}
+int64_t os64_rename(const char *from, const char *to) {
+    FAKE_DISK_HELD;
+    return fake_rename(from,to);
 }
 /* The safe-publish rename a download makes: NOREPLACE refuses a name that
  * is there, as the kernel's does. */
 int64_t os64_rename_with_flags(const char *from, const char *to, uint64_t flags) {
+    FAKE_DISK_HELD;
     if((flags&OS64_RENAME_NOREPLACE) && fake_file(to)>=0) return -1;
-    return os64_rename(from,to);
+    return fake_rename(from,to);
 }
 int64_t os64_sync(int32_t h) {
     (void)h;
@@ -443,6 +484,7 @@ int64_t os64_sync(int32_t h) {
 }
 /* A file, or a directory with nothing in it, as os64_unlink removes either. */
 int64_t os64_unlink(const char *p) {
+    FAKE_DISK_HELD;
     int f=fake_file(p);
     if(f<0) {
         char parent[256];
@@ -457,12 +499,14 @@ int64_t os64_unlink(const char *p) {
     free(fake_files[f].data); memset(&fake_files[f],0,sizeof(fake_files[f])); return 0;
 }
 int64_t os64_mkdir(const char *p) {
+    FAKE_DISK_HELD;
     char parent[256];
     if(fake_is_dir(p) || fake_parent(p,parent,sizeof(parent))==NULL || !fake_is_dir(parent) || nfake_dirs==16)
         return -1;
     snprintf(fake_dirs[nfake_dirs++],256,"%s",p); return 0;
 }
 int64_t os64_stat(const char *p, os64_dirent_t *entry) {
+    FAKE_DISK_HELD;
     memset(entry,0,sizeof(*entry));
     if(fake_is_dir(p)) { entry->flags=OS64_DE_DIR; return 0; }
     int f=fake_file(p);
@@ -477,11 +521,13 @@ int64_t os64_memory(os64_memory_t *out) { memset(out,0,sizeof(*out)); return -1;
  * window ever asks for. */
 static char fake_listing[256];
 int64_t os64_opendir(const char *p) {
+    FAKE_DISK_HELD;
     if(!fake_is_dir(p)) return -1;
     snprintf(fake_listing,sizeof(fake_listing),"%s",p); fake_dir_at=0; return FAKE_HANDLE-1;
 }
 int64_t os64_readdir(int32_t h, os64_dirent_t *entry) {
     (void)h;
+    FAKE_DISK_HELD;
     for(; fake_dir_at<FAKE_FILES; fake_dir_at++) {
         char parent[256];
         if(!fake_files[fake_dir_at].used ||
@@ -1170,6 +1216,7 @@ static int slurps;      /* the files asked for under /doors/, there or not */
 os64_slurp_status_t os64_slurp(const char *path, size_t cap, uint8_t **bytes, size_t *length) {
     if(strncmp(path,"/doors/",7)==0) slurps++;
     *bytes=NULL; *length=0;
+    FAKE_DISK_HELD;
     int f=fake_file(path);
     if(f>=0) {
         if(fake_slurp_fail) return OS64_SLURP_IO_ERROR;
@@ -6120,14 +6167,23 @@ static void loop_page(const char *rest) {
     loop_page_begin(rest);
     stream_post_verdict(true,OS64_FETCH_OK,"");
 }
+/* The lane waited for and its bell answered (page_keeper.h), so what a case
+ * then reads on the disk is all that was handed over. A case that holds
+ * the lane (lane_hold) means to look while jobs are out. */
+static void kept_done(void) {
+    if(lane_held()) return;
+    yonder_page_keeper_wait(s_keeper);
+    kept_turn();
+}
 /* Turns until one says there is nothing more to do now, the page on screen
- * laid out in each with the sheets that came to it; false if the stream
- * never said so (a loop that rings itself for ever). */
+ * laid out in each with the sheets that came to it, and what was kept of it
+ * on the disk; false if the stream never said so (a loop that rings itself
+ * for ever). */
 static bool loop_settle(void) {
     for(int i=0;i<200;i++) {
         bool more=stream_turn() || coming_turn();
         sheets_settle();
-        if(!more && !bodies_turn()) return true;
+        if(!more && !bodies_turn()) { kept_done(); return true; }
     }
     return false;
 }
@@ -6141,6 +6197,7 @@ static bool loop_load(void) {
 }
 static void loop_drop(void) {
     stream_window_drop();
+    kept_done();
     check(nscript_jobs==0,"loop: every script fetch was landed or cancelled");
     nscript_jobs=0;
 }
@@ -10682,7 +10739,7 @@ static void memory_census_cases(void) {
 }
 static yonder_diag_t *diag_new_claimed(const char *url, uint32_t seq) {
     yonder_diag_t *d=yonder_diag_new(url,seq,0);
-    if(d!=NULL && s_diag.dir[0]!='\0') yonder_diag_claim(d,s_diag.dir,false);
+    if(d!=NULL && s_diag.dir[0]!='\0') yonder_diag_claim(d,s_diag.dir,false,NULL);
     return d;
 }
 /* The keyword rule: MISSING and FAILED begin record lines, sit on the
@@ -12132,7 +12189,9 @@ static unsigned fake_count(const char *suffix) {
 }
 /* keep_pages starting a run, in a fresh /tmp/kept. */
 static void keep_begin(bool on) {
+    kept_leave();
     fake_reset();
+    fake_kept_by_window=0;
     memset(&s_diag,0,sizeof(s_diag)); s_diag.next=1;
     snprintf(saved_diagnostics,sizeof(saved_diagnostics),"/tmp/kept");
     snprintf(saved_keep_pages,sizeof(saved_keep_pages),"%s",on ? "on" : "off");
@@ -12156,7 +12215,9 @@ static const char *cookie_jar_scripted(const char *url, bool encrypted) {
     snprintf(text,sizeof(text),"first=1%s%s",fake_cookie_set[0] ? "; " : "",fake_cookie_set);
     return text;
 }
+/* The run over, its pages gone: the lane is left as yonder leaves it. */
 static void keep_end(void) {
+    kept_leave();
     saved_diagnostics[0]=saved_keep_pages[0]='\0';
     memset(&s_diag,0,sizeof(s_diag)); s_diag.next=1;
     fake_reset();
@@ -12234,6 +12295,7 @@ static void diag_keep_cases(void) {
     stream_post_verdict(true,OS64_FETCH_OK,"");
     check(loop_settle() && g.coming.active && g.page.tree==NULL,"keep: the page waits for its sheet");
     start_trip("http://fixture.test/elsewhere",NULL,NULL,NAV_GO,WAY_BY_BROWSER,NULL);
+    kept_done();
     snprintf(base,sizeof(base),"/tmp/kept/fixture.test-%04u",(unsigned)seq);
     snprintf(path,sizeof(path),"%s.html",base);
     kept=fake_bytes(path,&n);
@@ -12247,6 +12309,7 @@ static void diag_keep_cases(void) {
     stream_post_body((const uint8_t *)"<p>half",7,YONDER_STREAM_CHUNK);
     (void)stream_turn();
     stop_trip();
+    kept_done();
     snprintf(path,sizeof(path),"/tmp/kept/fixture.test-%04u.html",(unsigned)seq);
     snprintf(name,sizeof(name),"fixture.test-%04u.txt",(unsigned)seq);
     check(fake_text(path)==NULL && !fake_temp_left() && diag_file("/tmp/kept",name)!=NULL,
@@ -12506,7 +12569,7 @@ static void diag_keep_cases(void) {
             if(how==0) cut_arm(&engine_cut, attempts+1);
             if(how==1) fake_fail_write_at=passed;
             if(how==2) fake_fail_close_at=passed;
-            int64_t got=d!=NULL ? yonder_diag_claim(d,"/tmp/kept",false) : -9;
+            int64_t got=d!=NULL ? yonder_diag_claim(d,"/tmp/kept",false,NULL) : -9;
             cut_disarm(&engine_cut); fake_fail_write_at=fake_fail_close_at=NULL;
             char what[160]; snprintf(what,sizeof(what),"claim: %s is no claim; its file goes and the next number is claimed",
                                      kHow[how]);
@@ -12641,6 +12704,98 @@ static void diag_keep_cases(void) {
     loop_drop();
     check(fake_count(".txt")==1 && fake_count(".html")==0 && fake_count("/index")==0 && nfake_dirs==2,
         "keep off: the page file is written and nothing beside it");
+    keep_end();
+}
+
+/* A page with a sheet and a script of its own, arrived while the lane is
+ * held, so its three pieces are out: its record's number. */
+static uint32_t lane_page(const char *what) {
+    lane_hold(true);
+    loop_page("<link rel=stylesheet href=k.css><p id=out>x</p><script src=k.js></script>");
+    check(loop_settle() && sheet_land_as_worker("/k.css","p{margin:0}","utf-8") &&
+          script_land("/k.js","document.getElementById('out').textContent='ran'") && loop_settle() &&
+          g.page.tree!=NULL && yonder_page_keeper_out(s_keeper)==3,what);
+    return yonder_diag_seq(g.page.diag);
+}
+/* The page's record, its index and its bytes, as they are on the disk. */
+typedef struct { const char *record, *index, *html; } LaneFiles;
+static LaneFiles lane_files(uint32_t seq) {
+    char path[128]; LaneFiles on;
+    snprintf(path,sizeof(path),"/tmp/kept/fixture.test-%04u.txt",(unsigned)seq); on.record=fake_text(path);
+    snprintf(path,sizeof(path),"/tmp/kept/fixture.test-%04u.d/index",(unsigned)seq); on.index=fake_text(path);
+    snprintf(path,sizeof(path),"/tmp/kept/fixture.test-%04u.html",(unsigned)seq); on.html=fake_text(path);
+    return on;
+}
+/* Whether the record says of the kept page what is on the disk, whole:
+ * `kept lines` the index's, `bytes` the file's length. */
+static bool lane_whole(uint32_t seq) {
+    LaneFiles on=lane_files(seq);
+    if(on.record==NULL || on.index==NULL || on.html==NULL) return false;
+    unsigned lines=0;
+    for(const char *at=on.index;(at=strchr(at,'\n'))!=NULL;at++) lines+=at[1]>='0' && at[1]<='9';
+    char says[64], bytes[64];
+    snprintf(says,sizeof(says),"\nkept lines: %u\n",lines);
+    snprintf(bytes,sizeof(bytes),"\nbytes: %zu\n",strlen(on.html));
+    return lines==2 && has(on.record,"\nkept: whole\n") && has(on.record,says) && has(on.record,bytes);
+}
+/* THE RECORD IS WRITTEN ONCE MORE WHEN THE LANE IS DONE WITH ITS PAGE
+ * (YONDER_DIAGNOSTICS.md, the lane's table), and no file of a kept page is
+ * opened for writing by the window's thread. */
+static void diag_keep_lane_cases(void) {
+    /* A page on screen: what it wrote while jobs were out says only what
+     * the disk holds, and however many writes that was, one is owed. */
+    keep_begin(true);
+    uint32_t seq=lane_page("lane: a page arrives with its pieces out");
+    LaneFiles on=lane_files(seq);
+    check(fake_records>0 && has(on.record,"\nkept lines: 0\n") && !has(on.record,"\nkept: ") && on.index==NULL &&
+          on.html==NULL && yonder_diag_keep_owed(g.page.diag) && !kept_settled(),
+          "lane: a record written with jobs out claims nothing the disk does not hold, and the window is not quiet");
+    (void)diag_write(g.page.diag); (void)diag_write(g.page.diag);
+    check(has(lane_files(seq).record,"\nkept lines: 0\n"),"lane: two more milestones are written with the jobs out");
+    unsigned records=fake_records;
+    lane_hold(false);
+    kept_done();
+    check(fake_records==records+1 && lane_whole(seq) && kept_settled(),
+          "lane: several writes with jobs out owe ONE, made when none is, and it says the page is kept whole");
+    kept_turn();
+    check(fake_records==records+1,"lane: a bell with nothing owed writes nothing");
+    loop_drop();
+    check(lane_whole(seq) && s_parked==NULL,"lane: a record with nothing out is not parked when its page is left");
+
+    /* A page left with its pieces out: its record waits for them. */
+    seq=lane_page("lane: another page arrives with its pieces out");
+    loop_drop();
+    check(s_parked!=NULL && !kept_settled() && !has(lane_files(seq).record,"\nkept: "),
+          "lane: the record of a page left with jobs out is parked, and the window is not quiet");
+    records=fake_records;
+    lane_hold(false);
+    kept_done();
+    check(s_parked==NULL && kept_settled() && fake_records==records+1 && lane_whole(seq) &&
+          has(lane_files(seq).record,"\nwritten: when the page was left\n"),
+          "lane: a parked record's last write comes after its page's pieces, and it is let go");
+
+    /* yonder ends with the pieces out. */
+    seq=lane_page("lane: a third page arrives with its pieces out");
+    loop_drop();
+    lane_hold(false);
+    kept_leave();
+    check(s_keeper==NULL && s_parked==NULL && lane_whole(seq) && !fake_temp_left(),
+          "lane: yonder leaving with jobs out leaves the page whole on the disk and its record saying so");
+
+    /* A piece the disk refuses while the record is parked: what is there
+     * is what the record says, and it says the page is not whole. */
+    seq=lane_page("lane: a fourth page arrives with its pieces out");
+    loop_drop();
+    fake_fail_write_in=".d/2.js";
+    check(!s_diag.keep_said,"lane: nothing has failed before the lane runs");
+    lane_hold(false);
+    kept_done();
+    fake_fail_write_in=NULL;
+    on=lane_files(seq);
+    check(s_parked==NULL && has(on.record,"\nkept: not whole: a step of keeping the page failed\n") && s_diag.keep_said &&
+          !fake_temp_left() && has(on.record,on.index==NULL ? "\nkept lines: 0\n" : "\nkept lines: 1\n"),
+          "lane: a failure while the record is parked is on its last write, and is said");
+    check(fake_kept_by_window==0,"lane: the window's thread opened no file of a kept page for writing");
     keep_end();
 }
 
@@ -15781,6 +15936,7 @@ static void diag_cases(void) {
     diag_forged_name_case();
     diag_tokens_exclusive();
     diag_keep_cases();
+    diag_keep_lane_cases();
     /* Setting absent: no file, while the badge still counts. */
     int writes=fake_writes;
     memset(&s_diag,0,sizeof(s_diag)); s_diag.next=1;

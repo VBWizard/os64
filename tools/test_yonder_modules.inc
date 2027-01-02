@@ -699,6 +699,7 @@ static void module_keep_case(void) {
           loop_settle() && g.page.tree!=NULL && script_rebuild() && strstr(element_text("out"),"aB")!=NULL &&
           strstr(element_text("out"),"dyn")!=NULL,
           "module keep: the page's modules run, its dynamic import among them");
+    kept_done();
     char base[64], path[128];
     snprintf(base,sizeof(base),"/tmp/kept/fixture.test-%04u",(unsigned)yonder_diag_seq(g.page.diag));
     snprintf(path,sizeof(path),"%s.d/index",base);

@@ -793,6 +793,7 @@ static void fmod_keep_case(void) {
     Page *a=frames_of(&g.page,"a");
     check(landed && a!=NULL && os64_streq(frames_text_in(a,"x"),"ran") && probe_text_is("out","ran"),
           "frame modules kept: the root's module and the frame's both ran");
+    kept_done();
     char path[128];
     snprintf(path,sizeof(path),"/tmp/kept/fixture.test-%04u.d/index",(unsigned)yonder_diag_seq(g.page.diag));
     const char *index=fake_text(path);
