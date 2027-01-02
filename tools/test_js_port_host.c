@@ -102,11 +102,11 @@ typedef union { max_align_t alignment; struct { size_t size; } meta; } Block;
 void *os64_malloc(size_t n)
 {
     if (n >= ((size_t)8 << 20)) large_asks++;
-    if (cut_refuses(&engine_cut, ++attempts) || (fail_size != 0 && n == fail_size) || n > SIZE_MAX - 15 - sizeof(Block)) return NULL;
+    // Counted atomically, as below: a host may allocate from threads of its own.
+    if (cut_refuses(&engine_cut, __atomic_add_fetch(&attempts, 1, __ATOMIC_RELAXED)) || (fail_size != 0 && n == fail_size) || n > SIZE_MAX - 15 - sizeof(Block)) return NULL;
     n = (n + 15) & ~(size_t)15;
     Block *block = malloc(sizeof(*block) + n);
     if (!block) return NULL;
-    // Counted atomically: a host may allocate from threads of its own.
     block->meta.size = n; __atomic_add_fetch(&live, 1, __ATOMIC_RELAXED); __atomic_add_fetch(&live_bytes, n, __ATOMIC_RELAXED);
     return block + 1;
 }
