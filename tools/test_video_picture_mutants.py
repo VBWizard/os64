@@ -97,16 +97,19 @@ mutants = [
      '        : status == OS64_DOM_IMAGE_REFUSED\n        ? refused(ctx, asked->as, "InvalidStateError", "The ImageBitmap',
      '&(DBitmapSource){view.surface, false, true}, asked)\n'
      '        : status == OS64_DOM_IMAGE_REFUSED\n        ? refused(ctx, asked->as, "InvalidStateError", "The ImageBitmap'),
-    # yonder: who picks, the box told, the wake, the record, the origin.
+    # yonder: who picks, the box told, the wake, the record, the origin. The
+    # tree is built with unused names an error, so a mutant that takes the
+    # only use of one away names it in a cast to void.
     ('picked-on-a-plane', YONDER, '    if (v != NULL && v->plane_state == OS64_MEDIA_PLANE_ON)\n        return;\n'
      '    int64_t blank', '    int64_t blank'),
-    ('nothing-picked', YONDER, '    video_still_pick(session);\n', ''),
+    ('nothing-picked', YONDER, '    video_still_pick(session);\n', '    (void)video_still_pick;\n'),
     ('box-not-told', YONDER, '    if (v != NULL && changed)\n        video_frame_taken(v, &fr);', '    (void)changed;'),
     ('no-wake-for-the-kept', YONDER,
      '    deadline_offer(&d, yonder_scripts_media_next(g.page.scripts), PAST_FRAMES);\n', ''),
     ('refusal-not-on-the-record', YONDER, '    yonder_diag_failed(p != NULL ? frames_diag(p) : NULL, "video picture", said);\n',
-     ''),
-    ('opaque-response-readable', SESSION, '    if (got->type != WAY_TYPE_OPAQUE)\n        return;', '    return;'),
+     '    (void)p;\n'),
+    ('opaque-response-readable', SESSION, '    if (got->type != WAY_TYPE_OPAQUE)\n        return;',
+     '    (void)got;\n    return;'),
     ('file-readable-by-any', SESSION,
      'is_scheme(r->url, "file:") && (r->referrer == NULL || !is_scheme(r->referrer, "file://"))', 'false'),
 ]
