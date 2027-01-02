@@ -272,7 +272,9 @@ its number:
   `video picture`, with the video, its size and the reason.
 - A page that copies a playing video pays one conversion a new picture on its
   own thread. `/tests/avbench -x 1920x1080` measures it, and
-  `/tests/playertest still` beside a playing player. Not measured on the P5.
+  `/tests/playertest still` beside a playing player. On the P5 (2027-01-01) a
+  still took 0.6 to 0.8 ms at 1280 by 720 and 1.4 to 1.8 ms at 1920 by 1080,
+  and the longest wait for a source that was out was 12 ms.
 - Drawn at another size, the still goes through libdraw2d's span path for
   straight pixels, as an img does: it is opaque, so its bytes are both. A
   canvas as the source takes the general sampler (DEBTS.md, "Filtered canvas
