@@ -27,7 +27,9 @@
 //
 // And THE STILLS (§ the stills, below): the picture given to the caller at
 // a size of its own, through resizes, seeks, an end nobody watched, a plane
-// and the close, its one wait holding no lock.
+// and the close, its one wait holding no lock; and THE LOAN, a still held in
+// its conversion while the player retires the picture it reads, or is asked
+// for another size.
 
 #include <math.h>
 #include <pthread.h>
@@ -60,9 +62,15 @@ int64_t os64_micros(void)
 // What a still's wait does besides sleep (§ the stills): called on the
 // waiting thread, inside the player's own sleep.
 static _Thread_local void (*t_waiting)(void);
+// Past this, by os64_micros, that wait is one that will not end; 0 for none.
+static _Thread_local int64_t t_waiting_ends;
 
 int64_t os64_sleep(uint64_t ms)
 {
+    if (t_waiting_ends != 0 && os64_micros() > t_waiting_ends) {
+        printf("FAIL: a still waits for a picture that never comes\n");
+        exit(1);
+    }
     if (t_waiting != NULL) {
         void (*waiting)(void) = t_waiting;
         t_waiting = NULL;           // its own sleeps are plain ones
@@ -282,9 +290,14 @@ int64_t os64_bell_ring(os64_bell_t *b)
     pthread_mutex_unlock(&x->m);
     return 0;
 }
+// On, a wait ends at a ring or not for a long time: what the player's own
+// patience would have done late is then seen not done at all.
+#define RUNG_ONLY_MS 30000
+static bool s_rung_only;
 int64_t os64_bell_wait(os64_bell_t *b, uint64_t ms)
 {
     if (b == NULL || b->handle < 0) { os64_sleep(ms); return -1; }
+    if (__atomic_load_n(&s_rung_only, __ATOMIC_ACQUIRE) && ms < RUNG_ONLY_MS) ms = RUNG_ONLY_MS;
     bell_t *x = &s_bells[b->handle];
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
@@ -934,7 +947,9 @@ static void waiting_plane(void)
 static int ask(os64_media_still_t *s, void (*waiting)(void))
 {
     t_waiting = waiting;
+    t_waiting_ends = os64_micros() + 60 * 1000000;
     int r = os64_media_player_still(s_still_player, s);
+    t_waiting_ends = 0;
     t_waiting = NULL;
     return r;
 }
@@ -1126,6 +1141,212 @@ static void stills_paused(void)
     free(other.pixels);
 }
 
+// THE LOAN. The picture a still converts is lent to it with the player's
+// lock let go, so the player may retire it or be asked for it at another
+// size meanwhile. Each case holds the still INSIDE its conversion while that
+// happens, on the still's own thread, and counts what was done with the one
+// picture: nobody gives it back or converts it while it is lent, and the
+// call gives it back, once, if the player has let it go. The linker puts
+// these in front of libmedia's own calls (the shell's --wrap).
+int __real_os64_media_scaler_convert(os64_media_scaler_t *s, const os64_media_picture_t *p, uint32_t *pixels,
+                                     uint32_t pitch);
+int __wrap_os64_media_scaler_convert(os64_media_scaler_t *s, const os64_media_picture_t *p, uint32_t *pixels,
+                                     uint32_t pitch);
+void __real_os64_media_picture_release(os64_media_t *m, os64_media_picture_t *p);
+void __wrap_os64_media_picture_release(os64_media_t *m, os64_media_picture_t *p);
+int __real_os64_media_next(os64_media_t *m, uint32_t accept, int16_t *pcm, uint32_t cap, os64_media_got_t *got);
+int __wrap_os64_media_next(os64_media_t *m, uint32_t accept, int16_t *pcm, uint32_t cap, os64_media_got_t *got);
+
+static _Thread_local void (*t_converting)(void);     // what happens while the next conversion here is held
+static const os64_media_picture_t *s_lent;           // the picture held; its counts, from any thread
+static unsigned s_lent_released, s_lent_converted;
+static unsigned s_held_released, s_held_converted;   // the counts as the hold ended
+static bool s_decode_fails;
+
+int __wrap_os64_media_scaler_convert(os64_media_scaler_t *s, const os64_media_picture_t *p, uint32_t *pixels,
+                                     uint32_t pitch)
+{
+    void (*converting)(void) = t_converting;
+    if (converting != NULL) {
+        t_converting = NULL;
+        __atomic_store_n(&s_lent_released, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&s_lent_converted, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&s_lent, p, __ATOMIC_RELEASE);
+        converting();
+        s_held_released = __atomic_load_n(&s_lent_released, __ATOMIC_ACQUIRE);
+        s_held_converted = __atomic_load_n(&s_lent_converted, __ATOMIC_ACQUIRE);
+    } else if (p == __atomic_load_n(&s_lent, __ATOMIC_ACQUIRE)) {
+        __atomic_add_fetch(&s_lent_converted, 1, __ATOMIC_ACQ_REL);
+    }
+    return __real_os64_media_scaler_convert(s, p, pixels, pitch);
+}
+
+void __wrap_os64_media_picture_release(os64_media_t *m, os64_media_picture_t *p)
+{
+    if (p != NULL && p == __atomic_load_n(&s_lent, __ATOMIC_ACQUIRE))
+        __atomic_add_fetch(&s_lent_released, 1, __ATOMIC_ACQ_REL);
+    __real_os64_media_picture_release(m, p);
+}
+
+int __wrap_os64_media_next(os64_media_t *m, uint32_t accept, int16_t *pcm, uint32_t cap, os64_media_got_t *got)
+{
+    if (__atomic_load_n(&s_decode_fails, __ATOMIC_ACQUIRE)) return OS64_MEDIA_DECODE;
+    return __real_os64_media_next(m, accept, pcm, cap, got);
+}
+
+// A still of the picture on the screen, held in its conversion for `during`;
+// how often the picture was given back by the time the call returned.
+static bool s_held_well;            // `during` got what it waited for
+static int held(os64_media_still_t *s, void (*during)(void), unsigned *released)
+{
+    s->number = 0;
+    s_held_well = false;
+    t_converting = during;
+    int r = os64_media_player_still(s_still_player, s);
+    t_converting = NULL;
+    *released = __atomic_load_n(&s_lent_released, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&s_lent, NULL, __ATOMIC_RELEASE);
+    return r;
+}
+
+// Long enough for the player's threads to do what they would with the
+// picture, were it theirs.
+#define HELD_MS 200
+static int64_t s_held_seek;
+static void held_seek(void)
+{
+    s_held_well = pump(OS64_MEDIA_PLAYER_PAUSED, os64_media_player_seek(s_still_player, s_held_seek));
+    os64_sleep(HELD_MS);
+}
+
+// The clock moves the screen on past the picture, twice.
+static void held_play(void)
+{
+    os64_media_player_frame_t fr = {0};
+    unsigned moved = 0;
+    for (int i = 0; i < 2000 && moved < 2; i++) {
+        if (os64_media_player_frame(s_still_player, os64_micros() + 16667, 16667, &fr) && fr.changed) moved++;
+        os64_sleep(5);
+    }
+    s_held_well = moved == 2;
+    os64_sleep(HELD_MS);
+}
+
+#define HELD_W 800u
+#define HELD_H 450u
+static void held_size(void)
+{
+    os64_media_player_size(s_still_player, HELD_W, HELD_H);
+    s_held_well = true;
+    os64_sleep(HELD_MS);
+}
+
+static uint64_t reconversions(void)
+{
+    os64_media_player_facts_t f;
+    os64_media_player_facts(s_still_player, &f);
+    return f.reconversions;
+}
+
+static bool reconverted_past(uint64_t was)
+{
+    for (int i = 0; i < 1000; i++) {
+        if (reconversions() > was) return true;
+        os64_sleep(5);
+    }
+    return false;
+}
+
+static void stills_lent(void)
+{
+    os64_media_fed_t *fed;
+    os64_media_output_t *output;
+    os64_media_still_t s = still_make(), before = still_make();
+    unsigned released;
+    stills_open(&fed, &output, true);
+
+    // Retired by a seek's picture: the loan outlives its frame.
+    CHECK(ask(&before, NULL) == 0, "the loan: a picture");
+    uint64_t number = before.number;
+    s_held_seek = 2 * 48000 + 12000;
+    CHECK(held(&s, held_seek, &released) == 0 && s_held_well && s.number == number, "the loan: a seek landed in it");
+    CHECK(s_held_released == 0, "the loan: given back %u times while a still read it", s_held_released);
+    CHECK(released == 1, "the loan: its frame retired, given back %u times by the call", released);
+    CHECK(memcmp(s.pixels, before.pixels, STILL_BYTES) == 0, "the loan: a seek landed in it, its pixels");
+
+    // Lent from a reconversion nobody has picked, which the seek drops: its
+    // source goes back to the picture on the screen, and is retired there.
+    uint64_t made = reconversions();
+    os64_media_player_size(s_still_player, 480, 270);
+    CHECK(reconverted_past(made), "the loan: a reconversion, not picked");
+    s_held_seek = 3 * 48000 + 12000;
+    CHECK(held(&s, held_seek, &released) == 0 && s_held_well && s.number != number, "the loan: of a reconversion's source");
+    CHECK(s_held_released == 0 && released == 1, "the loan: of a reconversion's source, given back %u times, then %u",
+          s_held_released, released);
+
+    // Another size asked meanwhile: nobody converts the lent picture, and
+    // once it is given back it is converted, for the ring the call gives.
+    number = s.number;
+    CHECK(ask(&before, NULL) == 0 && before.number != number, "the loan: the seek's picture");
+    made = reconversions();
+    __atomic_store_n(&s_rung_only, true, __ATOMIC_RELEASE);
+    CHECK(held(&s, held_size, &released) == 0 && s.number == before.number, "the loan: a size asked in it");
+    CHECK(s_held_converted == 0, "the loan: converted %u times more while a still read it", s_held_converted);
+    CHECK(s_held_released == 0 && released == 0, "the loan: still on the screen, given back %u times", released);
+    CHECK(memcmp(s.pixels, before.pixels, STILL_BYTES) == 0, "the loan: a size asked in it, its pixels");
+    CHECK(reconverted_past(made), "the loan: the size asked in it is converted once it ends");
+    __atomic_store_n(&s_rung_only, false, __ATOMIC_RELEASE);
+    os64_media_player_frame_t fr = {0};
+    CHECK(os64_media_player_frame(s_still_player, os64_micros() + 16667, 16667, &fr) && fr.w == HELD_W &&
+              fr.h == HELD_H, "the loan: the size asked in it is shown: %ux%u", fr.w, fr.h);
+
+    // Retired by the clock, playing.
+    os64_media_player_play(s_still_player);
+    CHECK(pump(OS64_MEDIA_PLAYER_PLAYING, 0), "the loan: playing");
+    CHECK(held(&s, held_play, &released) == 0 && s_held_well, "the loan: the clock went on past it");
+    CHECK(s_held_released == 0 && released == 1, "the loan: playing, given back %u times, then %u", s_held_released,
+          released);
+    CHECK(opaque(&s), "the loan: playing, its pixels");
+    os64_media_player_pause(s_still_player);
+    CHECK(pump(OS64_MEDIA_PLAYER_PAUSED, 0), "the loan: paused again");
+
+    // Smaller and back again with the converter kept: each is the still a
+    // converter made for that size gives.
+    static const uint32_t size[2][2] = {{STILL_W / 2, STILL_H / 2}, {STILL_W, STILL_H}};
+    for (int i = 0; i < 2; i++) {
+        os64_media_still_t fresh = before;
+        fresh.scaler = NULL;
+        s.width = fresh.width = size[i][0];
+        s.height = fresh.height = size[i][1];
+        s.number = fresh.number = 0;
+        memset(s.pixels, 0, STILL_BYTES);
+        CHECK(ask(&s, NULL) == 0 && ask(&fresh, NULL) == 0 && opaque(&s) &&
+                  memcmp(s.pixels, fresh.pixels, (size_t)s.width * s.height * 4) == 0,
+              "still: %ux%u with the converter of another size", s.width, s.height);
+        os64_media_scaler_destroy(fresh.scaler);
+    }
+
+    // A player that failed lends none, though a picture is on the screen.
+    __atomic_store_n(&s_decode_fails, true, __ATOMIC_RELEASE);
+    (void)os64_media_player_seek(s_still_player, 5 * 48000);
+    CHECK(until_state(OS64_MEDIA_PLAYER_FAILED), "still: a player that failed");
+    os64_media_player_view_t view = {0};
+    bool on_screen = os64_media_player_shown(s_still_player, &view) == 0;
+    os64_media_player_shown_done(s_still_player, &view);
+    number = s.number;
+    CHECK(on_screen && ask(&s, NULL) == OS64_MEDIA_NO_PICTURE && s.number == number,
+          "still: failed, none though it holds the picture shown");
+    s.number = 0;
+    memset(s.pixels, 0x5A, STILL_BYTES);
+    CHECK(ask(&s, NULL) == OS64_MEDIA_NO_PICTURE && s.number == 0 && s.pixels[0] == 0x5A5A5A5Au, "still: failed, none");
+    stills_close(fed, output);
+    __atomic_store_n(&s_decode_fails, false, __ATOMIC_RELEASE);
+    os64_media_scaler_destroy(s.scaler);
+    os64_media_scaler_destroy(before.scaler);
+    free(s.pixels);
+    free(before.pixels);
+}
+
 static void stills_plane(void)
 {
     os64_media_fed_t *fed;
@@ -1224,6 +1445,7 @@ int main(int argc, char **argv)
     s_gui.on = false;
     pthread_mutex_unlock(&s_gui.m);
     stills_paused();
+    stills_lent();
     stills_plane();
     printf("media player fed: %u checks, %u failed\n", s_checks, s_failed);
     return s_failed == 0 ? 0 : 1;

@@ -199,8 +199,11 @@ run_under() {
         -I $S/upstream/include/speex -I $S/upstream/libspeexdsp -c $S/upstream/libspeexdsp/resample.c -o "$out/speex.o"
     "${cc[@]}" -I "$work/shim" -I $M -I $M/include -I abi/include -I "$ff/include" \
         -c tools/test_media_player_fed_host.c -o "$out/test.o"
+    # The calls the test stands in front of (its § the stills), to count,
+    # hold or fail one; the rest go on to the real one.
+    local wrap=-Wl,--wrap=os64_media_scaler_convert,--wrap=os64_media_picture_release,--wrap=os64_media_next
     # shellcheck disable=SC2086
-    gcc $flags "$out"/*.o -L "$ff/lib" -lswscale -lavformat -lavcodec -lavutil -lm -lpthread -o "$out/test"
+    gcc $flags $wrap "$out"/*.o -L "$ff/lib" -lswscale -lavformat -lavcodec -lavutil -lm -lpthread -o "$out/test"
     echo "test_media_player_fed_host: under $toolchain" >&2
     $runner "$out/test" "$ROOT/tools/pages"
 }

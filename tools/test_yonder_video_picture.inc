@@ -65,8 +65,7 @@ static void video_picture_cases(void)
           "video picture: one with no slot of yonder's is picked and lent");
     *v=was;
 
-    /* Kept five seconds after the last ask, then let go by a turn the
-     * schedule asks for though nothing else on the page is owed one. */
+    /* Kept five seconds after the last ask, then let go by the media turn. */
     now_ms+=700;
     check(frames_js(VPIC_DRAW),"video picture: drawn a last time");
     (void)media_turn();
@@ -79,6 +78,19 @@ static void video_picture_cases(void)
     (void)media_turn();
     check(fake_picture.rests==1 && yonder_scripts_media_next(g.page.scripts)==UINT64_MAX,
           "video picture: then let go, with the converter, and nothing more owed");
+    /* The loop of an idle page: it sleeps till the moment the schedule hands
+     * the ticker, takes its media turn, and schedules again. */
+    check(frames_js(VPIC_DRAW),"video picture: taken again by a page that then goes idle");
+    (void)media_turn();
+    uint64_t taken=yonder_now_ms();
+    for (int pass=0;pass<100 && fake_picture.rests==1;pass++) {
+        pictures_schedule();
+        if (ticker_due==YONDER_NEVER || ticker_due>taken+60000) break;
+        if (ticker_due>now_ms) now_ms=ticker_due;
+        (void)media_turn();
+    }
+    check(fake_picture.rests==2 && yonder_now_ms()==taken+5000,
+          "video picture: an idle page's loop wakes to let it go, five seconds on");
 
     fake_picture.tainted=true;
     check(frames_js("x.canvas.width=64;x.drawImage(v,0,0);try{x.getImageData(0,0,1,1);out.textContent='read'}"

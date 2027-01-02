@@ -338,10 +338,17 @@ static void video_kept_cases(void)
     if (!video_fixture(&f)) return;
     video_script(&f, "v=video('steps.mp4');var x=canvas(200,200),same;createImageBitmap(new ImageData(64,48)).then(b=>{same=b})",
                "video kept: a video and a bitmap of its size");
-    VideoPicture *p = video_shown(&f, 0, 64, 48, 0);
+    /* With no picture to lend yet, an ask keeps nothing: no byte charged to
+     * the page, and no turn owed to let one go. */
+    VideoPicture *p = video_probed(&f, 0, 64, 48);
     video_script(&f, "x.drawImage(same,0,0)", "video kept: the canvas is made");
     size_t before = f.binding->canvas_bytes;
-    check(os64_dom_media_next(f.binding) == UINT64_MAX, "video kept: nothing is owed a turn");
+    video_script(&f, "x.drawImage(v,0,0)", "video kept: drawn before there is a picture");
+    check(p->asks == 1 && f.binding->canvas_bytes == before, "video kept: none to lend, and nothing is made for it");
+    check(os64_dom_media_next(f.binding) == UINT64_MAX, "video kept: nor is a turn owed for it");
+    p = video_shown(&f, 0, 64, 48, 0);
+    check(f.binding->canvas_bytes == before && os64_dom_media_next(f.binding) == UINT64_MAX,
+          "video kept: nothing is owed a turn");
     video_script(&f, "x.drawImage(v,0,0)", "video kept: the first draw");
     size_t kept = f.binding->canvas_bytes - before;
     check(kept >= 64 * 48 * 4 && kept < 64 * 48 * 4 + 512, "video kept: one picture's bytes, charged to the page");
