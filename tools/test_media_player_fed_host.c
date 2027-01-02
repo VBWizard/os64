@@ -62,9 +62,15 @@ int64_t os64_micros(void)
 // What a still's wait does besides sleep (§ the stills): called on the
 // waiting thread, inside the player's own sleep.
 static _Thread_local void (*t_waiting)(void);
+// Past this, by os64_micros, that wait is one that will not end; 0 for none.
+static _Thread_local int64_t t_waiting_ends;
 
 int64_t os64_sleep(uint64_t ms)
 {
+    if (t_waiting_ends != 0 && os64_micros() > t_waiting_ends) {
+        printf("FAIL: a still waits for a picture that never comes\n");
+        exit(1);
+    }
     if (t_waiting != NULL) {
         void (*waiting)(void) = t_waiting;
         t_waiting = NULL;           // its own sleeps are plain ones
@@ -941,7 +947,9 @@ static void waiting_plane(void)
 static int ask(os64_media_still_t *s, void (*waiting)(void))
 {
     t_waiting = waiting;
+    t_waiting_ends = os64_micros() + 60 * 1000000;
     int r = os64_media_player_still(s_still_player, s);
+    t_waiting_ends = 0;
     t_waiting = NULL;
     return r;
 }
