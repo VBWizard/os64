@@ -35,7 +35,11 @@ CANVAS = 'userland/libdom/canvas_image.c'
 BITMAP = 'userland/libdom/image_bitmap.c'
 YONDER = 'userland/apps/yonder/yonder.c'
 SESSION = 'userland/apps/yonder/media.c'
-IN_DOM = 'python3 tools/test_dom_host_parallel.py --jobs 2 --only video-picture'
+# Spelled as a quoted `tools/...` path: tools/mutants_parallel.py reads a
+# flag's value (`--part video-picture`) only in that spelling, and runs a
+# suite it read cut short as the worker's baseline, which then fails.
+IN_DOM_SUITE = 'tools/test_dom_host.sh --part video-picture'
+IN_DOM = 'bash ' + IN_DOM_SUITE
 CASES = {PLAYER: 'STILLS=1 bash tools/test_media_player_fed_host.sh', DOM: IN_DOM, REPORT: IN_DOM,
          CANVAS: IN_DOM, BITMAP: IN_DOM,
          YONDER: 'YONDER_FRAMES=on YONDER_FRAMES_ONLY=video-picture bash tools/test_yonder_scripts_host.sh',
