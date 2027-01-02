@@ -206,7 +206,12 @@ static bool load_text(const char *workspace, const char *provider, const char *p
     }
     sqlite3_stmt *s = NULL;
     const char *query = history ?
-        "SELECT id,sql FROM history WHERE provider=?1 AND path=?2 ORDER BY id DESC LIMIT ?3" :
+        // Older workspaces can contain several runs of the same SQL.
+        // Filter before LIMIT so they do not crowd out distinct queries.
+        "SELECT h.id,h.sql FROM history h WHERE h.provider=?1 AND h.path=?2"
+        " AND NOT EXISTS(SELECT 1 FROM history newer WHERE newer.provider=?1"
+        " AND newer.path=?2 AND newer.id>h.id AND newer.sql=h.sql)"
+        " ORDER BY h.id DESC LIMIT ?3" :
         "SELECT 0,sql FROM scratchpads WHERE provider=?1 AND path=?2";
     bool ok = target(db, &s, query, provider, path) &&
               (!history || sqlite3_bind_int(s, 3, Q_HISTORY) == SQLITE_OK);
@@ -302,28 +307,40 @@ bool q_record_run(const char *workspace, const char *provider, const char *path,
     if (!history_setting(db, &enabled)) return finish(db, false);
     if (!enabled) return finish(db, true);
 
-    // Check the durable head while holding the write transaction. Another
-    // session may have updated history since the list was displayed.
+    // The list may be stale or the match may be outside its display limit.
+    // Fold older copies into the newest run under the same write lease.
     sqlite3_stmt *s = NULL;
-    int64_t row = 0;
     bool ok = target(db, &s,
-        "SELECT id FROM history WHERE id=(SELECT id FROM history WHERE provider=?1 AND path=?2"
-        " ORDER BY id DESC LIMIT 1) AND sql=?3", provider, path) &&
-        sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK;
-    if (ok) {
-        int rc = sqlite3_step(s);
-        if (rc == SQLITE_ROW) row = sqlite3_column_int64(s, 0);
-        else ok = rc == SQLITE_DONE;
-    }
+        "SELECT count(*),max(pinned),max(id),"
+        " (SELECT max(id) FROM history WHERE provider=?1 AND path=?2)"
+        " FROM history WHERE provider=?1 AND path=?2 AND sql=?3", provider, path) &&
+        sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK &&
+        sqlite3_step(s) == SQLITE_ROW;
+    int64_t matches = ok ? sqlite3_column_int64(s, 0) : 0;
+    int pinned = ok ? sqlite3_column_int(s, 1) : 0;
+    int64_t row = ok ? sqlite3_column_int64(s, 2) : 0;
+    bool at_head = ok && matches == 1 && row == sqlite3_column_int64(s, 3);
     ok = sqlite3_finalize(s) == SQLITE_OK && ok;
-    if (ok && row) ok = touch(db, provider, path, row, sql);
+    if (ok && at_head) ok = touch(db, provider, path, row, sql);
     else if (ok) {
-        ok = target(db, &s, "INSERT INTO history(provider,path,sql) VALUES(?1,?2,?3)",
-                    provider, path) &&
-             sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK &&
-             sqlite3_step(s) == SQLITE_DONE;
-        ok = sqlite3_finalize(s) == SQLITE_OK && ok;
-        if (ok) row = sqlite3_last_insert_rowid(db);
+        // A fresh ID orders runs even within one second. If insertion
+        // fails, closing the workspace rolls back the removal too.
+        if (matches) {
+            ok = target(db, &s, "DELETE FROM history WHERE provider=?1 AND path=?2 AND sql=?3",
+                        provider, path) &&
+                 sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK &&
+                 sqlite3_step(s) == SQLITE_DONE && sqlite3_changes64(db) == matches;
+            ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+        }
+        if (ok) {
+            ok = target(db, &s, "INSERT INTO history(provider,path,sql,pinned) VALUES(?1,?2,?3,?4)",
+                        provider, path) &&
+                 sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK &&
+                 sqlite3_bind_int(s, 4, pinned) == SQLITE_OK &&
+                 sqlite3_step(s) == SQLITE_DONE && sqlite3_changes(db) == 1;
+            ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+            if (ok) row = sqlite3_last_insert_rowid(db);
+        }
     }
     if (!finish(db, ok)) return false;
     *id = row;

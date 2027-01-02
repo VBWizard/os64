@@ -166,15 +166,18 @@ copy before a forced close or reboot.
 
 ## Query history
 
-**History** shows the latest 20 runs for the connected database. Switch
+**History** shows the 20 most recently run distinct queries. Switch
 databases and the list follows the new connection. Reopen a file after
 restarting Quarry to see its queries again. Select an entry and click
 **Recall** to put it in the editor. Check the connection and press **F5**
 when you want to run it.
 
 A run records the selected SQL or, without a selection, the whole script.
-Consecutive identical runs share an entry. Recall updates the time of last
-use without changing run order. Rolling back changes in your database leaves
+**Recall** updates the time of last use and leaves the list in place.
+Running the same SQL again moves it to the top. The text must match
+exactly, including capitalization, spaces and line breaks. If the workspace
+contains older duplicates, History shows one entry and rerunning that SQL
+combines the stored copies. Rolling back changes in your database leaves
 the history intact. History contains SQL text, including comments and
 literals. The result grid stays out of the workspace.
 

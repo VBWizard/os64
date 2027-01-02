@@ -32,7 +32,8 @@ bool q_save_scratchpad(const char *workspace, const char *provider, const char *
                        const char *previous, const char *sql);
 
 // Disabled history returns an empty list and a zero ID for new runs.
-// The latest Q_HISTORY runs are delivered newest first.
+// Return up to Q_HISTORY distinct SQL texts, most recently run first.
+// Rerunning older SQL gives it a fresh ID. Recall updates last_used in place.
 bool q_load_history(const char *workspace, const char *provider, const char *path,
                     q_text_reader read, void *user);
 bool q_record_run(const char *workspace, const char *provider, const char *path,

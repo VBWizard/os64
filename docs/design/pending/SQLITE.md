@@ -67,8 +67,10 @@ then traces recovery after a writer dies.
 | S.4.4.1 | Parse database and script paths with libos64. Support script-only startup and explicit script precedence without executing SQL. | done | #1111 |
 | S.4.4.2 | Save and restore unnamed editors on database switches, disconnect and exit. Suppress an exact match with the newest saved query. Protect edits on failure. | done | #1111 |
 | S.4.4.3 | Route .db and .sql from Roam, document the workflow and exercise command lines, editor recovery and file launches. | done | #1111 |
-| S.4.4.4 | Check the integrated desktop build on hardware. | pending | #1111 |
+| S.4.4.4 | Check the integrated desktop build on hardware. Script-only, database-only, combined and Roam launches passed. Scratchpad checks remain. | in progress | #1111 |
 | S.4.4.5 | ADDED 2027-01-01. The Roam launch test lacks the seek and resize adapters used by the shared file reader. Restore the test and check both associations against the shipped configuration. | done | #1111 |
+| S.4.4.6 | ADDED 2027-01-01. Hardware testing found duplicate entries after rerunning older SQL. Promote exact matches in saved and session history, and check reload with existing duplicates. | done | #1111 |
+| S.4.4.7 | ADDED 2027-01-01. Retest the second-entry Recall and Run sequence on hardware after the duplicate fix. | pending | #1111 |
 | S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |
 | S.4.6 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
 | S.4.7 | Follow interface and document font sizes, support editor clipboard commands and start Open DB with a removable database filter. | pending | — |
@@ -122,6 +124,11 @@ In the integrated QEMU guest, run the editor through these checks.
    turn off recording and try to quit after editing another database's
    draft. Keep must preserve it. Inspect the stopped guest to confirm
    the private query did not reach either table.
+4. Run two distinct queries, recall the second entry and press F5. Check
+   that Recall leaves the order intact and Run promotes that entry. Repeat
+   and restart. Check that older duplicates appear once and that rerunning
+   them preserves a pin on either copy. Repeat the sequence in session
+   history and check that the queries stay out of the workspace tables.
 
 ## S.3 desktop client
 

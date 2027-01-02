@@ -265,15 +265,17 @@ static void remember(char *sql)
     if (app.workspace_mode == SEPARATE_WORKSPACE)
         (void)q_record_run(app.workspace, app.provider->name, app.path, sql, &id);
     if (!id && app.workspace_mode != ACTIVE_WORKSPACE) app.history.text = "History *";
-    if (app.count && os64_streq(sql, app.entries[0].sql)) {
-        app.entries[0].id = id;
-        os64_free(sql);
-    } else {
-        if (app.count == Q_HISTORY) os64_free(app.entries[--app.count].sql);
-        for (size_t i = app.count; i; --i) app.entries[i] = app.entries[i-1];
-        app.entries[0] = (history_entry){sql, id};
-        ++app.count;
+    // Keep the same most-recent-first order for session and saved runs.
+    // Promote a match before considering eviction from a full list.
+    size_t pos = 0;
+    while (pos < app.count && !os64_streq(sql, app.entries[pos].sql)) ++pos;
+    if (pos == app.count && app.count < Q_HISTORY) ++app.count;
+    else {
+        if (pos == Q_HISTORY) --pos;
+        os64_free(app.entries[pos].sql);
     }
+    for (; pos; --pos) app.entries[pos] = app.entries[pos-1];
+    app.entries[0] = (history_entry){sql, id};
     history_list();
 }
 
