@@ -36,21 +36,25 @@ CASES = {JOBS: 'bash tools/test_bitmap_decode_host.sh', IMAGE: FIGURES, GIF: FIG
 mutants = [
     ('file-not-charged', JOBS, '.reserve = sizeof(*d) + length + memory', '.reserve = sizeof(*d) + memory'),
     ('figure-not-charged', JOBS, '.reserve = sizeof(*d) + length + memory', '.reserve = sizeof(*d) + length'),
-    ('record-not-in-the-limit', JOBS, 'memory > BUDGET - sizeof(Decode) - length', 'memory > BUDGET - length'),
-    ('file-not-in-the-limit', JOBS, 'memory > BUDGET - sizeof(Decode) - length', 'memory > BUDGET - sizeof(Decode)'),
+    ('record-not-in-the-limit', JOBS, '*memory > BUDGET - sizeof(Decode) - *length', '*memory > BUDGET - *length'),
+    ('file-not-in-the-limit', JOBS, '*memory > BUDGET - sizeof(Decode) - *length', '*memory > BUDGET - sizeof(Decode)'),
+    ('worker-decodes-at-submit', JOBS, '    return create(false, bytes, length, memory);',
+     '    Decode *d = create(false, bytes, length, memory);\n    if (d != NULL && d->input != NULL) decode(d);\n'
+     '    return d;'),
+    ('worker-in-the-windows-counts', JOBS, '    return create(false, bytes', '    return create(true, bytes'),
+    ('worker-decodes-nothing', JOBS, '    if (d->input != NULL) decode(d);\n    return decoded', '    return decoded'),
     ('queued-files-unbounded', JOBS, """ ||
         length > BUDGET - __atomic_load_n(&s_decoder.inputs, __ATOMIC_ACQUIRE)""", ''),
     ('files-never-settle', JOBS,
-     '    d->input = NULL;\n    __atomic_sub_fetch(&s_decoder.inputs, d->length, __ATOMIC_RELEASE);\n',
-     '    d->input = NULL;\n'),
+     '    if (d->pooled) __atomic_sub_fetch(&s_decoder.inputs, d->length, __ATOMIC_RELEASE);\n', ''),
     ('files-settled-at-release', JOBS, '    os64_work_id_t id = d->id;\n    let_go(d);\n',
      '    os64_work_id_t id = d->id;\n    if (!__atomic_load_n(&d->finished, __ATOMIC_ACQUIRE)) {\n'
      '        __atomic_sub_fetch(&s_decoder.inputs, d->length, __ATOMIC_RELEASE);\n        d->length = 0;\n    }\n'
      '    let_go(d);\n'),
-    ('file-charged-late', JOBS, """        __atomic_add_fetch(&s_decoder.inputs, length, __ATOMIC_ACQ_REL);
-        d->input = os64_malloc(length);
-""", """        d->input = os64_malloc(length);
-        __atomic_add_fetch(&s_decoder.inputs, length, __ATOMIC_ACQ_REL);
+    ('file-charged-late', JOBS, """    if (pooled) __atomic_add_fetch(&s_decoder.inputs, length, __ATOMIC_ACQ_REL);
+    d->input = os64_malloc(length);
+""", """    d->input = os64_malloc(length);
+    if (pooled) __atomic_add_fetch(&s_decoder.inputs, length, __ATOMIC_ACQ_REL);
 """),
     ('jobs-uncapped', JOBS, '__atomic_load_n(&s_decoder.jobs, __ATOMIC_ACQUIRE) == MAX_JOBS ||\n        ', ''),
     ('job-settled-at-release', JOBS, """    let_go(d);
@@ -59,14 +63,14 @@ mutants = [
     let_go(d);
     os64_work_cancel(s_decoder.pool, id);
 """),
-    ('picture-settled-when-read', JOBS, '    const os64_image_t *image = &d->image;\n',
-     '    os64_work_cancel(s_decoder.pool, d->id);\n    const os64_image_t *image = &d->image;\n'),
+    ('picture-settled-when-read', JOBS, '? -1 : 0;\n    return decoded(d, pixels);\n',
+     '? -1 : 0;\n    os64_work_cancel(s_decoder.pool, d->id);\n    return decoded(d, pixels);\n'),
     ('answered-before-it-ends', JOBS, 'if (!__atomic_load_n(&d->finished, __ATOMIC_ACQUIRE)) return',
      'if (0) return'),
     ('damaged-is-a-picture', JOBS, 'status == OS64_IMAGE_OK && told.why == NULL', 'status == OS64_IMAGE_OK'),
     ('window-hold-kept', JOBS, '    let_go(d);\n    os64_work_cancel(s_decoder.pool, id);\n',
      '    os64_work_cancel(s_decoder.pool, id);\n'),
-    ('one-holder', JOBS, '.holders = 2', '.holders = 1'),
+    ('one-holder', JOBS, '    d->holders = 2;\n', ''),
     ('ppm-figure-short', IMAGE, """ppm_header(data, len, &head);
             if (status == OS64_IMAGE_OK)
                 *bytes = (size_t)head.w * head.h * sizeof(uint32_t);""", """ppm_header(data, len, &head);

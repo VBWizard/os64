@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><title>bitmaps copied and sent</title>
+<script src="bitmap_clones.js"></script>
+<body><script>
+// The window's rows, then a worker's own, then what a worker hands back,
+// all POSTed to `rows` beside this page.
+var all = [], worker = new Worker('bitmap_worker.js');
+function pattern() { return createImageBitmap(new ImageData(new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 128]), 2, 1)); }
+function shown(b) {
+    if (!b.width) return b.width + 'x' + b.height;
+    var c = document.createElement('canvas'), x = c.getContext('2d');
+    x.drawImage(b, 0, 0);
+    return b.width + 'x' + b.height + ' ' + Array.from(x.getImageData(0, 0, b.width, b.height).data).join();
+}
+function echo(send, back) {
+    return pattern().then(function (b) {
+        return new Promise(function (done) {
+            worker.onmessage = function (e) { all.push('both|to a worker ' + (send ? 'sent' : 'cloned') + ', back ' + (back ? 'sent' : 'cloned') + '|' + e.data.was + ' there; ' + shown(e.data.back) + '; ours ' + b.width + 'x' + b.height); done(); };
+            worker.postMessage({echo: b, back: back}, send ? [b] : []);
+        });
+    });
+}
+bitmap_clones('window', function (rows) {
+    all = rows;
+    worker.onmessage = function (e) {
+        all = all.concat(e.data);
+        echo(false, false).then(function () { return echo(true, true); }).then(function () { return echo(true, false); }).then(function () {
+            fetch('rows', {method: 'POST', body: all.join('\n') + '\n'}).then(function () { document.title = 'done'; });
+        });
+    };
+    worker.postMessage('ask');
+});
+</script>

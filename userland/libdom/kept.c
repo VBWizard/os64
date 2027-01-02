@@ -15,7 +15,8 @@
  *
  * A body is refcounted: the XHR that received it, or the Blob the page
  * made, holds one reference, and a Blob made over it, an ArrayBuffer handed
- * it, or a request sending it holds another. While it arrives it is a
+ * it, or a request sending it holds another. An image bitmap's pixels are
+ * one too, held by each bitmap of them and by a clone on its way. While it arrives it is a
  * block, when the length was declared and fits, and then pieces as they
  * came; d_kept_join makes it one block, once. A body is
  * freed by its last reference, which an engine finalizer may drop: the

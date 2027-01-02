@@ -20,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "bitmap_decode.h"
 #include "dom/workers.h"
 #include "fetch_pipe.h"
 #include "host_bell.h"
@@ -389,6 +390,15 @@ os64_dom_t *os64_dom_create_worker(os64_js_runtime_t *runtime, const os64_dom_wo
 
 void os64_dom_set_workers(os64_dom_t *dom, const os64_dom_workers_t *workers) { dom->provider = *workers; }
 void os64_dom_set_network(os64_dom_t *dom, const os64_dom_network_t *network) { dom->network = *network; }
+/* A worker's pictures are the scripts host's to test. */
+const os64_dom_bitmap_decode_t yonder_bitmap_decode_here_ops;
+void os64_dom_set_bitmap_decode(os64_dom_t *dom, const os64_dom_bitmap_decode_t *provider) { (void)dom, (void)provider; }
+void os64_dom_set_images(os64_dom_t *dom, const os64_dom_image_provider_t *provider) { (void)dom, (void)provider; }
+void yonder_bitmap_refusal(char *out, size_t cap, uint32_t width, uint32_t height, const char *why)
+{
+    (void)width, (void)height, (void)why;
+    if (cap != 0) out[0] = 0;
+}
 
 bool os64_dom_fetch_waiting(const os64_dom_t *dom, uint32_t token)
 {

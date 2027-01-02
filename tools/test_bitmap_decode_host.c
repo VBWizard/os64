@@ -46,7 +46,9 @@ static void *file_malloc(size_t n)
     s_files[i].length = n;
     __atomic_add_fetch(&s_alive, n, __ATOMIC_ACQ_REL);
     pthread_mutex_unlock(&s_files_lock);
-    covered();
+    // A web worker's file is in none of the window's counts, and its cases
+    // run when the window's pool has gone.
+    if (s_decoder.pool != NULL) covered();
     return p;
 }
 static void file_free(void *p)
@@ -368,6 +370,34 @@ static void let_go_of(void)
     settled();
 }
 
+// A web worker's: no pool, decoded when asked for, under the same limit.
+static void in_a_worker(void)
+{
+    const os64_dom_bitmap_decode_t *here = &yonder_bitmap_decode_here_ops;
+    const struct { file_t file; size_t length; int answer; } files[] = {
+        {{.memory = ALONE, .number = 50}, HEAD, 1},
+        {{.memory = ALONE - 4096, .number = 51}, HEAD + 4096, 1},
+        {{.memory = ALONE - 4096, .number = 52}, HEAD + 4097, -1},
+        {{.memory = 0, .number = 52}, HEAD, -1},
+        {{.memory = 1, .number = 53, .broken = true}, HEAD, -1},
+        {{.memory = 1, .number = 54, .damaged = true}, HEAD, -1},
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(*files); i++) {
+        memcpy(s_room, &files[i].file, sizeof(file_t));
+        void *d = here->submit(&s_owner, s_room, files[i].length);
+        draw2d_surface_t s = {0};
+        assert(d != NULL && !s_started[files[i].file.number]);
+        assert(s_decoder.jobs == 0 && s_decoder.inputs == 0);
+        assert(here->poll(d, &s) == files[i].answer && here->poll(d, &s) == files[i].answer);
+        assert((s.pixels != NULL) == (files[i].answer == 1));
+        here->release(d);
+    }
+    assert(!s_started[52]);
+    memcpy(s_room, &files[0].file, sizeof(file_t));
+    here->release(here->submit(&s_owner, s_room, HEAD));
+    settled();
+}
+
 int main(void)
 {
     alarm(60);
@@ -381,6 +411,7 @@ int main(void)
     page_leaves_decoding();
     answers();
     let_go_of();
+    in_a_worker();
     free(s_room);
-    puts("bitmap decode: budget, order, queued files, answers and ownership PASS");
+    puts("bitmap decode: budget, order, queued files, answers, ownership and a worker's PASS");
 }

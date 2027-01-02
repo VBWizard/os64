@@ -22,7 +22,9 @@
  * the runtime's, which every realm of a page shares: primitives (strings
  * and BigInts are the runtime's, not a realm's), property keys as atoms,
  * and bytes, all in engine memory, so a page's clone is charged to the
- * memory a page's own values are.
+ * memory a page's own values are; and an ImageBitmap's pixels, which no
+ * bitmap writes once made, so the record and the copy each hold a reference
+ * to the page's own (kept.c) and copy none.
  *
  * WHAT IS CLONED, as HTML's StructuredSerializeInternal walks it:
  * undefined, null, booleans, numbers, BigInts and strings (a lone surrogate
@@ -37,11 +39,12 @@
  * ordinary objects, each own enumerable string-keyed property read with
  * [[Get]], so a getter runs, in [[OwnPropertyKeys]] order, a key a getter
  * deleted first skipped; and the platform objects HTML makes serializable
- * that this browser has: Blob, File, DOMException, ImageData and CryptoKey
- * (its material with it, whether or not the key can be exported; a realm
- * whose context is not secure has no CryptoKey, and reading one there is a
- * DataCloneError). A value met twice is one value in the copy, cycles
- * included.
+ * that this browser has: Blob, File, DOMException, ImageData, ImageBitmap
+ * (one that is closed, or whose pixels are another origin's, is refused)
+ * and CryptoKey (its material with it, whether or not the key can be
+ * exported; a realm whose context is not secure has no CryptoKey, and
+ * reading one there is a DataCloneError). A value met twice is one value
+ * in the copy, cycles included.
  *
  * Everything else is a DataCloneError: a Symbol, a function, a Proxy, a
  * SharedArrayBuffer (no page here is cross-origin isolated, so HTML refuses
@@ -53,25 +56,27 @@
  * objects in HTML. What a getter or a message's
  * toString throws is thrown as it is.
  *
- * TRANSFER: the transfer list holds ArrayBuffers and MessagePorts
- * (anything else, an object listed twice, a SharedArrayBuffer, and, once
- * the value is written, a detached buffer or a port closed or already
- * sent are DataCloneErrors). A buffer's bytes are copied into the record
+ * TRANSFER: the transfer list holds ArrayBuffers, ImageBitmaps and
+ * MessagePorts (anything else, an object listed twice, a SharedArrayBuffer,
+ * and, once the value is written, a detached buffer, a bitmap closed or of
+ * another origin's pixels, or a port closed or already sent are
+ * DataCloneErrors). A buffer's bytes are copied into the record
  * once the value is written (the engine can detach a buffer but not hand
  * its bytes over; DEBTS.md), and are a new buffer in the copy wherever
- * the value named it. A port is held by the record, and the read makes a
+ * the value named it; a bitmap's pixels are a new bitmap's in the same way.
+ * A port is held by the record, and the read makes a
  * new port for it in the reader's realm, wherever the value named it,
  * which a MessageEvent's ports list too (d_clone_ports); the new one takes
  * over the sent one's partner and the messages waiting for it
  * (d_clone_land) only once the caller will not refuse, and a record freed
  * with a port it sent and never landed gives that port up: disentangled,
  * its messages dropped (message.c § MESSAGE CHANNELS has the port's half).
- * The buffers are detached and the ports shipped only once the clone has
- * succeeded whole (d_clone_detach, the caller's: structuredClone's copy
+ * The buffers are detached, the bitmaps closed and the ports shipped only
+ * once the clone has succeeded whole (d_clone_detach, the caller's: structuredClone's copy
  * made, window postMessage's message committed, a port's message written,
  * whether or not a port is there to receive it, as the standard serializes
  * it regardless), so a refusal anywhere, the writer's or the reader's,
- * detaches and ships none, where HTML detaches them one by one as it
+ * detaches, closes and ships none, where HTML detaches them one by one as it
  * serializes and a refusal after can leave some detached.
  *
  * A RESIZED BUFFER: a getter may resize a resizable buffer after one of its
@@ -135,6 +140,7 @@ static void data_free(JSRuntime *rt, DData *data)
     js_free_rt(rt, data->name);
     js_free_rt(rt, data->message);
     JS_FreeValueRT(rt, data->stack);
+    d_kept_unref(data->picture.pixels);
     js_free_rt(rt, data);
 }
 
@@ -151,6 +157,7 @@ void d_clone_free(JSRuntime *rt, DClone *clone)
     for (size_t i = 0; i < clone->transfer_count; i++) {
         DData *slot = &clone->transfers[i];
         js_free_rt(rt, slot->bytes);
+        d_kept_unref(slot->picture.pixels);
         /* A port this record shipped and no reader received is given up
          * before its hold here goes; one it never shipped, or landed, is
          * left as it is. */
@@ -583,6 +590,26 @@ static int buffer_copy(DWriter *w, JSValueConst buffer, DData *data)
     return 0;
 }
 
+/* An ImageBitmap's picture into `data`, by a reference, or a refusal: one
+ * closed, or one whose pixels no page here may read, which a copy that
+ * forgot it would let one read. False for a value that is no bitmap, with
+ * `result` as it was. */
+static bool picture_take(DWriter *w, JSValueConst bitmap, DData *data, int *result)
+{
+    DPicture picture;
+    bool origin_clean;
+    if (!d_image_bitmap_parts(bitmap, &picture, &origin_clean)) return false;
+    *result = -1;
+    if (picture.pixels == NULL) data_clone_error(w, "An ImageBitmap that is closed cannot be cloned or transferred");
+    else if (!origin_clean) data_clone_error(w, "An ImageBitmap of another origin's pixels cannot be cloned or transferred");
+    else {
+        d_kept_ref(picture.pixels);
+        data->picture = picture;
+        *result = 0;
+    }
+    return true;
+}
+
 /* The binding's own objects that are ordinary in the engine and platform
  * objects in HTML, which refuses them. */
 static bool binding_object(const os64_dom_t *dom, JSValueConst object)
@@ -861,6 +888,15 @@ static int write_value(DWriter *w, JSAtom key, JSValueConst value)
         int written = write_value(w, JS_ATOM_NULL, image_array);
         return written < 0 ? -1 : number(w, value, index);
     }
+    DPicture picture;
+    bool origin_clean;
+    if (d_image_bitmap_parts(value, &picture, &origin_clean)) {
+        DItem *item = item_new(w, key, K_IMAGE_BITMAP);
+        DData *data = item != NULL ? data_new(w, item) : NULL;
+        int taken = -1;
+        if (data == NULL || !picture_take(w, value, data, &taken) || taken < 0) return -1;
+        return number(w, value, index);
+    }
     if (d_blob_get(value, &bytes, &length, &type)) return write_blob(w, key, value, bytes, length, type);
     DKeyShape shape;
     if (d_crypto_key_get(value, &shape, &bytes, &length)) return write_crypto_key(w, key, value, &shape, bytes, length);
@@ -954,15 +990,18 @@ DClone *d_clone_write(os64_dom_t *dom, JSContext *ctx, JSValueConst value, const
     if (out == NULL) return NULL;
     DWriter w = {.dom = dom, .ctx = ctx, .rt = dom->engine, .out = out};
     int result = 0;
-    /* The transfer list first: each an ArrayBuffer or a MessagePort met
-     * once, numbered before the value is walked, so the value names it by
-     * number. */
+    /* The transfer list first: each an ArrayBuffer, an ImageBitmap or a
+     * MessagePort met once, numbered before the value is walked, so the
+     * value names it by number. */
     for (size_t i = 0; result == 0 && i < transfer_count; i++) {
         JSValueConst item = transfer[i];
-        if (!JS_IsObject(item) || (JS_GetClassID(item) != s_buffer && d_port_state(item) == 0)) {
+        DPicture picture;
+        bool origin_clean;
+        if (!JS_IsObject(item) || (JS_GetClassID(item) != s_buffer && d_port_state(item) == 0 &&
+                                   !d_image_bitmap_parts(item, &picture, &origin_clean))) {
             data_clone_error(&w, JS_IsObject(item) && JS_GetClassID(item) == s_shared && s_shared != 0
                                      ? "A SharedArrayBuffer cannot be transferred"
-                                     : "Only an ArrayBuffer or a MessagePort can be transferred");
+                                     : "Only an ArrayBuffer, an ImageBitmap or a MessagePort can be transferred");
             result = -1;
         } else if (memory_find(&w, JS_VALUE_GET_PTR(item)) != NULL) {
             data_clone_error(&w, "An object is in the transfer list twice");
@@ -971,11 +1010,12 @@ DClone *d_clone_write(os64_dom_t *dom, JSContext *ctx, JSValueConst value, const
     }
     if (result == 0) result = write_value(&w, JS_ATOM_NULL, value);
     if (result == 0) result = walk(&w);
-    /* Then, after the walk, whose getters may have closed or sent a port or
-     * detached a buffer, each one is taken as it stands now, in list order:
-     * a buffer's bytes copied into the record, a port held by it. The
-     * caller detaches the buffers and ships the ports once the clone has
-     * succeeded whole (d_clone_detach). */
+    /* Then, after the walk, whose getters may have closed or sent a port,
+     * closed a bitmap or detached a buffer, each one is taken as it stands
+     * now, in list order: a buffer's bytes copied into the record, a
+     * bitmap's pixels referenced and a port held by it. The caller detaches
+     * the buffers, closes the bitmaps and ships the ports once the clone
+     * has succeeded whole (d_clone_detach). */
     if (result == 0 && transfer_count != 0) {
         out->transfers = js_mallocz(ctx, transfer_count * sizeof(*out->transfers));
         result = out->transfers != NULL ? 0 : -1;
@@ -986,7 +1026,7 @@ DClone *d_clone_write(os64_dom_t *dom, JSContext *ctx, JSValueConst value, const
             out->transfer_count = i + 1;
             int port = d_port_state(transfer[i]);
             if (port == 0) {
-                result = buffer_copy(&w, transfer[i], slot);
+                if (!picture_take(&w, transfer[i], slot, &result)) result = buffer_copy(&w, transfer[i], slot);
             } else if (port < 0) {
                 data_clone_error(&w, "A MessagePort that is closed or transferred cannot be transferred");
                 result = -1;
@@ -1062,6 +1102,14 @@ static JSValue buffer_make(DReader *r, DData *data)
     }
     if (length != 0) os64_memcpy(bytes, data->bytes, length);
     return buffer;
+}
+
+/* A bitmap of a record's picture; a DataCloneError for one the page had no
+ * room for when it arrived (clone_pack.c). */
+static JSValue bitmap_make(DReader *r, const DPicture *picture)
+{
+    if (picture->pixels == NULL) return d_error(r->ctx, "DataCloneError", "An ImageBitmap too large for the page's memory");
+    return d_image_bitmap_of(r->dom, r->ctx, picture);
 }
 
 /* `value` (taken) delivered to the container being filled, or kept as the
@@ -1269,6 +1317,7 @@ static JSValue item_make(DReader *r, DItem *item, bool *container)
         data->name = NULL;
         return d_file_new(dom, ctx, &bytes, name, data->modified);
     }
+    case K_IMAGE_BITMAP: return bitmap_make(r, &item->data->picture);
     case K_EXCEPTION: return d_dom_exception_new(dom, ctx, item->data->name, item->data->message);
     case K_CRYPTO_KEY: {
         /* CryptoKey is [SecureContext], and HTML's StructuredDeserialize
@@ -1288,7 +1337,9 @@ static int read_items(DReader *r)
     DClone *in = r->in;
     for (size_t i = 0; i < in->transfer_count; i++) {
         DData *slot = &in->transfers[i];
-        if (JS_IsUndefined(slot->port)) {
+        if (slot->picture.width != 0) {
+            r->objects[i] = bitmap_make(r, &slot->picture);
+        } else if (JS_IsUndefined(slot->port)) {
             r->objects[i] = buffer_make(r, slot);
         } else {
             /* A new port, not yet entangled: d_clone_land does that once
@@ -1449,7 +1500,7 @@ void d_clone_detach(JSContext *ctx, DClone *clone, const JSValue *transfer, size
     for (size_t i = 0; i < transfer_count; i++) {
         int port = d_port_state(transfer[i]);
         if (port == 0) {
-            JS_DetachArrayBuffer(ctx, transfer[i]);
+            if (!d_image_bitmap_close(transfer[i])) JS_DetachArrayBuffer(ctx, transfer[i]);
         } else if (port > 0) {
             d_port_ship(ctx, transfer[i]);
             if (clone != NULL && i < clone->transfer_count) clone->transfers[i].sent = true;

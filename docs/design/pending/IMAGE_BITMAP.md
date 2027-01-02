@@ -7,7 +7,7 @@ The arc is three slices, and it is finished with the third.
 | Slice | Holds | State |
 |---|---|---|
 | 1 | the interface; an img, a Blob, a canvas, an ImageData and an ImageBitmap as the source, in a window; the rectangle and the options; `drawImage` of one; `close()` | built |
-| 2 | structured clone and transfer, `history` state, ports, other windows; the function in a worker | not built: a clone is refused with DataCloneError, and a worker has neither name |
+| 2 | structured clone and transfer: `structuredClone`, `postMessage` to a window, a frame, a port and a worker; the function in a worker | built; `history` state holds none (DEBTS.md: it holds only what JSON does) |
 | 3 | a video as the source, and `drawImage` of a video | not built: refused with InvalidStateError |
 
 - **Spec:** HTML, § Images (`ImageBitmap`, `createImageBitmap()`,
@@ -16,7 +16,8 @@ The arc is three slices, and it is finished with the third.
 - **WPT directory:** `html/canvas/element/manual/imagebitmap`.
 - **Code:** `userland/libdom/image_bitmap.c`; the pixels lent by
   `canvas_image.c` and yonder's `canvas_source_sized`; a Blob decoded by
-  `userland/apps/yonder/bitmap_decode.c`.
+  `userland/apps/yonder/bitmap_decode.c`; a copy and a transfer in
+  `userland/libdom/clone.c`, their bytes in `clone_pack.c`.
 - **Captures:** `tools/bitmap_captures/` and its README. "Chrome" below is
   159, and every row is one of its rows, asked here by
   `tools/test_dom_bitmap.inc` or `tools/test_yonder_bitmap.inc`.
@@ -84,7 +85,40 @@ as every other of yonder's does, where Chrome refuses it.
 A bitmap carries whether its picture may be read: of an img from another site
 fetched without CORS, of a canvas such a picture was drawn on, and of such a
 bitmap, whatever the rectangle and the options. Drawn on a canvas it taints
-it, and it is kept from a clone.
+it, and it is kept from a clone and a transfer, as in Chrome: DataCloneError.
+
+## Copied and sent
+
+A clone has the bitmap's size and pixels and none of the properties a page
+put on it; the first stays open. A bitmap in the transfer list is closed once
+the clone has succeeded whole, so a refusal anywhere closes none. As Chrome
+159 to each row of the capture:
+
+| Given | Answer |
+|---|---|
+| a closed bitmap, one listed twice, or a tainted one | DataCloneError |
+| a bitmap named twice in the value | one bitmap in the copy |
+| one in the list and nowhere in the value | closed |
+| one a getter closes as the value is read, after the bitmap was | the copy has the pixels; if it was to be sent, DataCloneError |
+
+**How it crosses.** Between the realms of a page (a frame, a port, a message
+to its own window, `structuredClone`) the record holds a reference to the
+pixels, which nobody writes to: no pixel is copied, whether cloned or sent.
+To a worker or to another yonder the pixels are bytes of the packed clone, a
+copy into it and one out of it, so a bitmap is held to that form's 16 MiB: a
+little over 4 million pixels, refused past it with DataCloneError at the
+sender (DEBTS.md). The sender lowers a colour above its alpha to the alpha.
+The receiver holds width times height to the bytes that are there before it
+allocates, and refuses a pack with a colour above its alpha. One whose page
+has no room for the pixels refuses the read, a `messageerror`.
+
+## In a worker
+
+The function and the interface are a worker's as a window's, with an
+ImageData, a Blob and an ImageBitmap as the source, the elements being a
+window's alone. A Blob is decoded on the worker's own thread, in the task
+that answers it, one a task and in the order asked: the page's thread and its
+two decoding threads have no part in it.
 
 ## States
 
@@ -92,21 +126,23 @@ it, and it is kept from a clone.
 |---|---|---|
 | asked, of a Blob, waiting | a reference to the Blob's bytes | the decoder taking it (four of a window's are out at once), or finding none can |
 | asked, of a Blob, out | the decoder's job, which has a copy of the bytes, then the picture | its task: resolved, or ISE; or the window's end, which cancels the job |
-| open | its pixels, one block of 4 bytes each, premultiplied, written once | `close()`, the object collected, the window's end |
+| asked, of a Blob, in a worker | a message of the worker's queue and a reference to the Blob's bytes, or for the oldest the decoder's copy of them | that message: decoded and answered; or the worker's end |
+| open | its pixels, one block of 4 bytes each, premultiplied, written once and shared with its clones | `close()`, sent away, the object collected, the window's end; the block goes with the last bitmap or message that holds it |
 | closed | nothing; 0 by 0 | - |
 
 ## What it costs
 
 - A bitmap's pixels are among the bytes a page keeps outside the engine
   (`kept.c`), so they count against the bound on those
-  (`os64_dom_options_t.max_body_bytes`) and come back at `close()`.
+  (`os64_dom_options_t.max_body_bytes`) and come back at `close()`, or with
+  the last clone of it; the window it was made in is charged for as long.
 - A bitmap larger than its source holds at most 8 million pixels, a canvas's
   own limit; Chrome's is larger. One that this or the bound refuses rejects as
   Chrome's own refusal does, and the page's record has a line `image bitmap`
-  with its size and the reason.
+  with its size and the reason, a worker's under the worker's own address.
 - A draw of one borrows its pixels: no copy and no allocation, whatever its
   size.
-- Blobs are decoded on two threads of their own, made at the first, so a
+- A window's Blobs are decoded on two threads of their own, made at the first, so a
   page's own pictures never wait for them. A page that never asks has neither
   the threads nor any other cost.
 - A decode is charged what it holds at its peak, asked of the file's header
@@ -116,7 +152,9 @@ it, and it is kept from a clone.
   yet made bitmaps of, hold 256 MiB together: one that fits waits its turn,
   and one over it alone is no picture. The files handed over and not yet
   decoded hold 256 MiB together as well: one more waits for another of its
-  page's to settle, and is no picture when its page has none out.
+  page's to settle, and is no picture when its page has none out. A worker
+  decodes one at a time on its own thread, each held to 256 MiB by itself and
+  in none of the window's counts.
 
 A charge ends where its bytes are freed, never where a page leaves or a job
 is cancelled:

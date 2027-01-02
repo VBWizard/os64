@@ -1,0 +1,73 @@
+window|cloned|3x2 255,0,0,255,0,255,0,128,0,0,255,3,0,0,0,0,1,2,3,255,7,7,7,255; ours 3x2 255,0,0,255,0,255,0,128,0,0,255,3,0,0,0,0,1,2,3,255,7,7,7,255
+window|sent|3x2 255,0,0,255,0,255,0,128,0,0,255,3,0,0,0,0,1,2,3,255,7,7,7,255; ours 0x0
+window|the copy closed|3x2 255,0,0,255,0,255,0,128,0,0,255,3,0,0,0,0,1,2,3,255,7,7,7,255
+window|ours closed after the copy|3x2 255,0,0,255,0,255,0,128,0,0,255,3,0,0,0,0,1,2,3,255,7,7,7,255
+window|named twice|true 3x2 false
+window|named twice, sent|true 3x2 0x0
+window|in a Map and a Set|3x2 true
+window|sent and named nowhere|5 0x0
+window|with a property of its own|undefined
+window|listed twice|throws DataCloneError(25); 3x2
+window|closed, cloned|throws DataCloneError(25)
+window|closed, sent|throws DataCloneError(25)
+window|sent, cloned|throws DataCloneError(25)
+window|sent, sent again|throws DataCloneError(25)
+window|sent, then closed|0x0
+window|sent, then a source|rejects InvalidStateError(11)
+window|one and a closed one sent|throws DataCloneError(25); the first 3x2
+window|one sent beside a function|throws DataCloneError(25); 3x2
+window|two sent, and a buffer between|1x1,3,3x2 0x0 0 0x0
+window|closed by a getter before it|throws DataCloneError(25); 0x0
+window|closed by a getter after it|3x2; 0x0
+window|sent, closed by a getter|throws DataCloneError(25); 0x0
+window|by a port, cloned|3x2 255,0,0,255,0,255,0,128,0,0,255,3,0,0,0,0,1,2,3,255,7,7,7,255; ours 3x2
+window|by a port, sent|3x2 255,0,0,255,0,255,0,128,0,0,255,3,0,0,0,0,1,2,3,255,7,7,7,255; ours 0x0
+window|by a port, ours closed at once|3x2 255,0,0,255,0,255,0,128,0,0,255,3,0,0,0,0,1,2,3,255,7,7,7,255
+window|posted to our own window, cloned|3x2 255,0,0,255,0,255,0,128,0,0,255,3,0,0,0,0,1,2,3,255,7,7,7,255; ours 3x2
+window|posted to our own window, sent|3x2 255,0,0,255,0,255,0,128,0,0,255,3,0,0,0,0,1,2,3,255,7,7,7,255; ours 0x0
+worker|the function|undefined,,,,createImageBitmap,1
+worker|the interface|function,true,false,true,ImageBitmap,0
+worker|new ImageBitmap|throws TypeError: Failed to construct 'ImageBitmap': Illegal constructor
+worker|an ImageData|20x10
+worker|an ImageData cut|4x3
+worker|an ImageData resized|5x3
+worker|an ImageBitmap|20x10
+worker|a closed one|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'WorkerGlobalScope': The image source is not usable.
+worker|undefined|rejects TypeError: Failed to execute 'createImageBitmap' on 'WorkerGlobalScope': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+worker|no arguments|rejects TypeError: Failed to execute 'createImageBitmap' on 'WorkerGlobalScope': 1 argument required, but only 0 present.
+worker|3 arguments|rejects TypeError: Failed to execute 'createImageBitmap' on 'WorkerGlobalScope': Overload resolution failed.
+worker|cut to no width|rejects RangeError: Failed to execute 'createImageBitmap' on 'WorkerGlobalScope': The crop rect width is 0.
+worker|options 5|rejects TypeError: Failed to execute 'createImageBitmap' on 'WorkerGlobalScope': The provided value is not of type 'ImageBitmapOptions'.
+worker|a quality of no kind|rejects TypeError: Failed to execute 'createImageBitmap' on 'WorkerGlobalScope': Failed to read the 'resizeQuality' property from 'ImageBitmapOptions': The provided value 'best' is not a valid enum value of type ResizeQuality.
+worker|a width of -1|rejects TypeError: Failed to execute 'createImageBitmap' on 'WorkerGlobalScope': Failed to read the 'resizeWidth' property from 'ImageBitmapOptions': Value is outside the 'unsigned long' value range.
+worker|a width of 0|rejects InvalidStateError(11): Failed to execute 'createImageBitmap' on 'WorkerGlobalScope': The options's resizeWidth or resizeHeight is 0.
+worker|a Blob of no picture|rejects InvalidStateError(11): The source image could not be decoded.
+worker|a Blob of nothing|rejects InvalidStateError(11): The source image could not be decoded.
+worker|cloned|3x2; ours 3x2
+worker|sent|3x2; ours 0x0
+worker|the copy closed|3x2
+worker|ours closed after the copy|3x2
+worker|named twice|true 3x2 false
+worker|named twice, sent|true 3x2 0x0
+worker|in a Map and a Set|3x2 true
+worker|sent and named nowhere|5 0x0
+worker|with a property of its own|undefined
+worker|listed twice|throws DataCloneError(25); 3x2
+worker|closed, cloned|throws DataCloneError(25)
+worker|closed, sent|throws DataCloneError(25)
+worker|sent, cloned|throws DataCloneError(25)
+worker|sent, sent again|throws DataCloneError(25)
+worker|sent, then closed|0x0
+worker|sent, then a source|rejects InvalidStateError(11)
+worker|one and a closed one sent|throws DataCloneError(25); the first 3x2
+worker|one sent beside a function|throws DataCloneError(25); 3x2
+worker|two sent, and a buffer between|1x1,3,3x2 0x0 0 0x0
+worker|closed by a getter before it|throws DataCloneError(25); 0x0
+worker|closed by a getter after it|3x2; 0x0
+worker|sent, closed by a getter|throws DataCloneError(25); 0x0
+worker|by a port, cloned|3x2; ours 3x2
+worker|by a port, sent|3x2; ours 0x0
+worker|by a port, ours closed at once|3x2
+both|to a worker cloned, back cloned|2x1 there; 2x1 255,0,0,255,0,255,0,128; ours 2x1
+both|to a worker sent, back sent|2x1 there; 2x1 255,0,0,255,0,255,0,128; ours 0x0
+both|to a worker sent, back cloned|2x1 there; 2x1 255,0,0,255,0,255,0,128; ours 0x0

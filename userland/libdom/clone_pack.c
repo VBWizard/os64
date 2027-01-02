@@ -14,7 +14,8 @@
  * on, the children a view and an ImageData are made over. So is each fact
  * a page's own makers guarantee of an object the reader makes without
  * them, where something later relies on it (an ImageData's array, a Blob's
- * type). A refusal names its rule and the byte it broke at, and frees
+ * type, an ImageBitmap's colours, premultiplied to every painter). A
+ * refusal names its rule and the byte it broke at, and frees
  * everything it built.
  *
  * THREE PROPERTIES HOLD THE FORM TOGETHER.
@@ -27,9 +28,11 @@
  *   exactly when its parent is an object or an array.
  * - Every value has one spelling. Pack writes a float64 holding an int32 as
  *   the int32, a BigInt int64 holds in 8 bytes, an array index key as its
- *   number; unpack refuses every other spelling. So for each pack it takes,
- *   packing the record again gives the same bytes, which is what the test
- *   corpus checks every accepted mutant against.
+ *   number, a pixel's colour no greater than its alpha; unpack refuses
+ *   every other spelling. So for each pack it takes, packing the record
+ *   again gives the same bytes, which is what the test corpus checks
+ *   every accepted mutant against. A record whose picture found no room
+ *   for its pixels is not packed again.
  *
  * THE FORM. Little-endian scalars; a v32 is an unsigned LEB128 of at most 5
  * bytes, minimal, at most 2^32-1; a text is a v32 length and the engine's
@@ -40,7 +43,8 @@
  *   A slot may instead be a port: flags 2 and its lane, 4 bytes, never 0,
  *   whose low bit is the sending side's (lanes.inc, A PORT CROSSES A
  *   LINK). Only a pack that crosses a link carries one: the lane is the
- *   link's, and both pack and unpack refuse a port without one.
+ *   link's, and both pack and unpack refuse a port without one. Or a
+ *   picture: flags 4, and an ImageBitmap's form below.
  *   An item: [key: 0 v32 index | 1 text], kind, payload, then its children.
  *   Kinds 0x00-0x08 undefined, null, false, true, int32, float64, BigInt in
  *   8 bytes, BigInt as decimal ctext, string text; 0x10 reference (v32 id),
@@ -59,7 +63,9 @@
  *   public 3 private, 4 extractable; v32 usages, a bit each in KeyUsage's
  *   order; HMAC's hash or an elliptic curve key's curve, by its place in
  *   its table; a secret key's v32 length in bits; the material, whose
- *   length what came before gives).
+ *   length what came before gives), 0x1F ImageBitmap (v32 width, v32
+ *   height, neither 0, and 4 bytes a pixel: blue, green, red, alpha, the
+ *   colours premultiplied).
  *
  * WHAT A RECEIVER PAYS IS BOUNDED BY THE PACK: at most D_CLONE_PACK_ITEMS
  * items (the record costs it ~150 bytes an item where the wire costs 1 to
@@ -74,6 +80,13 @@
  * cannot see the last: a value whose views a getter left past their
  * buffer's bytes, ending past the bound together, is refused at the other
  * end (DEBTS.md).
+ *
+ * A PICTURE costs its receiver the bytes it came in, held outside the
+ * engine and charged to the page's body bound as any bitmap's are
+ * (kept.c). One that bound has no room for is a record with a picture of no
+ * pixels, whose read throws: the receiver's messageerror, where the fault
+ * is not the pack's. One past the pack's bound is refused at the sender
+ * (DEBTS.md).
  *
  * MEMORY. A pack is one buffer of libos64's heap, charged to no engine
  * (any thread may free it, with d_clone_pack_free), its first size taken
@@ -92,11 +105,12 @@
 enum {
     W_UNDEFINED, W_NULL, W_FALSE, W_TRUE, W_INT32, W_FLOAT64, W_BIGINT64, W_BIGINT_TEXT, W_STRING,
     W_REFERENCE = 0x10, W_OBJECT, W_ARRAY, W_WRAPPER, W_DATE, W_REGEXP, W_BUFFER, W_VIEW, W_MAP, W_SET, W_ERROR,
-    W_BLOB, W_EXCEPTION, W_IMAGE_DATA, W_CRYPTO_KEY,
+    W_BLOB, W_EXCEPTION, W_IMAGE_DATA, W_CRYPTO_KEY, W_IMAGE_BITMAP,
 };
 enum { KEY_INDEX, KEY_TEXT };
 #define BUFFER_RESIZABLE 1
 #define SLOT_PORT 2
+#define SLOT_PICTURE 4
 #define ERROR_MESSAGE 1
 #define ERROR_STACK 2
 #define ERROR_CAUSE 4
@@ -283,10 +297,40 @@ static int pack_buffer(DPacker *p, const DData *data)
     return pack_bytes(p, data->bytes, data->length);
 }
 
-/* A transfer slot: a port's lane, or a buffer. */
+/* A premultiplied pixel with each colour no greater than its alpha: `pixel`,
+ * but for one whose maker rounded a colour up past it. */
+static uint32_t pixel_held(uint32_t pixel)
+{
+    uint32_t alpha = pixel >> 24, held = pixel & 0xFF000000u;
+    for (int shift = 0; shift < 24; shift += 8) {
+        uint32_t colour = (pixel >> shift) & 0xFF;
+        held |= (colour > alpha ? alpha : colour) << shift;
+    }
+    return held;
+}
+
+static int pack_picture(DPacker *p, const DPicture *picture)
+{
+    size_t length = (size_t)picture->width * picture->height * 4;
+    if (picture->pixels == NULL) return pack_refuse(p, "That value cannot be cloned");
+    if (pack_v32(p, picture->width) < 0 || pack_v32(p, picture->height) < 0 || room(p, length) < 0) return -1;
+    const uint8_t *from = d_kept_bytes(picture->pixels);
+    uint8_t *to = p->bytes + p->length;
+    for (size_t at = 0; at < length; at += 4) {
+        uint32_t pixel;
+        os64_memcpy(&pixel, from + at, 4);
+        pixel = pixel_held(pixel);
+        os64_memcpy(to + at, &pixel, 4);
+    }
+    p->length += length;
+    return 0;
+}
+
+/* A transfer slot: a port's lane, a picture, or a buffer. */
 static int pack_slot(DPacker *p, const DData *data, uint32_t lane)
 {
     if (!JS_IsUndefined(data->port)) return pack_byte(p, SLOT_PORT) < 0 ? -1 : pack_le(p, lane, 4);
+    if (data->picture.width != 0) return pack_byte(p, SLOT_PICTURE) < 0 ? -1 : pack_picture(p, &data->picture);
     return pack_buffer(p, data);
 }
 
@@ -366,8 +410,15 @@ static int pack_item(DPacker *p, const DItem *item)
     case K_IMAGE_DATA:
         return pack_byte(p, W_IMAGE_DATA) < 0 || pack_v32(p, item->count) < 0 ? -1 : pack_v32(p, item->size);
     case K_CRYPTO_KEY: return pack_crypto_key(p, data);
+    case K_IMAGE_BITMAP: return pack_byte(p, W_IMAGE_BITMAP) < 0 ? -1 : pack_picture(p, &data->picture);
     default: return pack_refuse(p, "That value cannot be cloned");
     }
+}
+
+/* The bytes `data` carries: its own, and its picture's. */
+static uint64_t data_bytes(const DData *data)
+{
+    return data->length + (data->picture.pixels != NULL ? d_kept_length(data->picture.pixels) : 0);
 }
 
 uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, const uint32_t *lanes, size_t *length)
@@ -385,13 +436,13 @@ uint8_t *d_clone_pack(JSContext *ctx, const DClone *clone, const uint32_t *lanes
         pack_refuse(&p, "The message holds too many values to send");
         return NULL;
     }
-    /* The first size from the record: a header, 16 bytes an item, and every
-     * buffer's, blob's and key's bytes. What strings add is grown into. */
-    uint64_t first = 64 + 16 * (uint64_t)clone->count;
-    for (size_t i = 0; i < clone->transfer_count; i++) first += clone->transfers[i].length;
+    /* The first size from the record: a header, 16 bytes an item and a slot,
+     * and the bytes of every buffer, blob, key and picture. What strings
+     * add is grown into. */
+    uint64_t first = 64 + 16 * ((uint64_t)clone->count + clone->transfer_count);
+    for (size_t i = 0; i < clone->transfer_count; i++) first += data_bytes(&clone->transfers[i]);
     for (size_t i = 0; i < clone->count; i++)
-        if (clone->items[i].kind == K_BUFFER || clone->items[i].kind == K_BLOB || clone->items[i].kind == K_CRYPTO_KEY)
-            first += clone->items[i].data->length;
+        if (clone->items[i].data != NULL) first += data_bytes(clone->items[i].data);
     p.cap = first < D_CLONE_PACK_MAX ? (size_t)first : D_CLONE_PACK_MAX;
     p.bytes = os64_malloc(p.cap);
     if (p.bytes == NULL) {
@@ -692,19 +743,51 @@ static int take_buffer(DUnpacker *u, DData *data)
     return 0;
 }
 
+/* A picture's form: its sides, and its pixels, borrowed. The product of two
+ * v32s holds in 64 bits, so it is held against the bytes left before
+ * anything is made of it. */
+static int take_picture_form(DUnpacker *u, DPicture *picture, const uint8_t **pixels)
+{
+    const uint8_t *field = u->at;
+    if (take_v32(u, &picture->width) < 0 || take_v32(u, &picture->height) < 0) return -1;
+    if (picture->width == 0 || picture->height == 0) return refuse(u, D_UNPACK_BOUND, field);
+    uint64_t count = (uint64_t)picture->width * picture->height;
+    if (count > (size_t)(u->end - u->at) / 4) return refuse(u, D_UNPACK_SHORT, u->at);
+    return take(u, (size_t)count * 4, pixels);
+}
+
+/* A picture into `picture`, its pixels a copy the page's body bound pays
+ * for, and none where that has no room. */
+static int take_picture(DUnpacker *u, DPicture *picture)
+{
+    const uint8_t *pixels;
+    if (take_picture_form(u, picture, &pixels) < 0) return -1;
+    size_t length = (size_t)(u->at - pixels);
+    for (size_t at = 0; at < length; at += 4) {
+        uint32_t pixel;
+        os64_memcpy(&pixel, pixels + at, 4);
+        if (pixel_held(pixel) != pixel) return refuse(u, D_UNPACK_PICTURE, pixels + at);
+    }
+    picture->pixels = d_kept_new_whole(u->dom, length);
+    if (picture->pixels != NULL) os64_memcpy(d_kept_room(picture->pixels), pixels, length);
+    return 0;
+}
+
 /* A port slot's lane: never 0, and of the sender's giving. */
 static bool lane_given(uint32_t lane, uint8_t introducer)
 {
     return lane != 0 && (lane & 1u) == introducer;
 }
 
-/* A transfer slot's form into `slot`: a buffer's, or a port's, whose lane
- * opens in the receiving runtime with the stand-in the record ships. */
+/* A transfer slot's form into `slot`: a buffer's, a picture's, or a port's,
+ * whose lane opens in the receiving runtime with the stand-in the record
+ * ships. */
 static int take_slot(DUnpacker *u, DData *slot)
 {
     const uint8_t *field = u->at;
-    if (u->at == u->end || *u->at != SLOT_PORT) return take_buffer(u, slot);
+    if (u->at == u->end || (*u->at != SLOT_PORT && *u->at != SLOT_PICTURE)) return take_buffer(u, slot);
     u->at++;
+    if (*field == SLOT_PICTURE) return take_picture(u, &slot->picture);
     uint64_t lane;
     if (take_le(u, 4, &lane) < 0) return -1;
     if (u->source == NULL || !lane_given((uint32_t)lane, u->source->introducer))
@@ -739,8 +822,10 @@ static void number(DUnpacker *u, size_t index)
 /* The buffer an object number names, or NULL when it names something else. */
 static const DData *buffer_named(const DUnpacker *u, uint32_t id)
 {
-    if (id < u->out->transfer_count)
-        return JS_IsUndefined(u->out->transfers[id].port) ? &u->out->transfers[id] : NULL;
+    if (id < u->out->transfer_count) {
+        const DData *slot = &u->out->transfers[id];
+        return JS_IsUndefined(slot->port) && slot->picture.width == 0 ? slot : NULL;
+    }
     const DItem *item = &u->out->items[u->where[id - u->out->transfer_count]];
     return item->kind == K_BUFFER ? item->data : NULL;
 }
@@ -997,6 +1082,9 @@ static int take_item(DUnpacker *u, DItem *item, uint64_t *children, uint64_t *en
     case W_CRYPTO_KEY:
         item->kind = K_CRYPTO_KEY;
         return data_make(u, item) == NULL ? -1 : take_crypto_key(u, item->data);
+    case W_IMAGE_BITMAP:
+        item->kind = K_IMAGE_BITMAP;
+        return data_make(u, item) == NULL ? -1 : take_picture(u, &item->data->picture);
     default:
         return refuse(u, D_UNPACK_TAG, field);
     }
@@ -1119,7 +1207,8 @@ DClone *d_clone_unpack(os64_dom_t *dom, JSContext *ctx, const uint8_t *bytes, si
 }
 
 /* The transfer slots read as unpack reads them, without a runtime: each
- * port's lane given in slot order, a buffer's bytes stepped over. Nothing
+ * port's lane given in slot order, a buffer's or a picture's bytes stepped
+ * over. Nothing
  * past the slots is read, so a pack whose items are broken still names its
  * lanes, which the host closes all the same. */
 os64_dom_pack_lanes_t d_clone_pack_lanes(const uint8_t *bytes, size_t length, uint8_t introducer,
@@ -1145,6 +1234,11 @@ os64_dom_pack_lanes_t d_clone_pack_lanes(const uint8_t *bytes, size_t length, ui
         }
         uint32_t span, max;
         const uint8_t *skipped;
+        if (flags == SLOT_PICTURE) {
+            DPicture picture;
+            if (take_picture_form(&u, &picture, &skipped) < 0) return OS64_DOM_PACK_LANES_BROKEN;
+            continue;
+        }
         if ((flags & ~BUFFER_RESIZABLE) != 0 || take_v32(&u, &span) < 0 ||
             ((flags & BUFFER_RESIZABLE) && take_v32(&u, &max) < 0) || take(&u, span, &skipped) < 0)
             return OS64_DOM_PACK_LANES_BROKEN;

@@ -153,6 +153,71 @@ static void bitmap_page_left_case(void) {
     fpic_drop();
 }
 
+/* A bitmap handed to a worker and handed back, cloned and sent, as Chrome's
+ * capture of bitmap_clones.html has it (its rows of both). */
+static void bitmap_worker_echo_case(void) {
+    char *capture=classic_source("tools/bitmap_captures","chrome159_bitmap_clones.txt");
+    char *script=classic_source("tools/bitmap_captures","bitmap_worker.js");
+    const char *want=capture!=NULL ? strstr(capture,"both|") : NULL;
+    check(want!=NULL && script!=NULL,"bitmap worker: the capture has its rows");
+    if (want==NULL || script==NULL) { free(capture); free(script); return; }
+    workers_page("<p id=out>-</p><script>var all=[],worker=new Worker('bitmap_worker.js');"
+        "function pattern(){return createImageBitmap(new ImageData(new Uint8ClampedArray([255,0,0,255,0,255,0,128]),2,1))}"
+        "function shown(b){if(!b.width)return b.width+'x'+b.height;var c=document.createElement('canvas'),x=c.getContext('2d');"
+        "x.drawImage(b,0,0);return b.width+'x'+b.height+' '+Array.from(x.getImageData(0,0,b.width,b.height).data).join()}"
+        "function echo(send,back){return pattern().then(function(b){return new Promise(function(done){"
+        "worker.onmessage=function(e){all.push('both|to a worker '+(send?'sent':'cloned')+', back '+(back?'sent':'cloned')+'|'+"
+        "e.data.was+' there; '+shown(e.data.back)+'; ours '+b.width+'x'+b.height);done()};"
+        "worker.postMessage({echo:b,back:back},send?[b]:[])})})}"
+        "echo(false,false).then(function(){return echo(true,true)}).then(function(){return echo(true,false)}).then(function(){"
+        "document.getElementById('out').textContent=all.join('\\n')+'\\n'})</script>");
+    /* The questions it can import are the DOM host's to ask. */
+    char *own=strstr(script,"importScripts(");
+    if (own!=NULL) while (*own!=0 && *own!='\n') *own++=' ';
+    check(script_land("/bitmap_worker.js",script),"bitmap worker: its script is landed");
+    check(workers_settle(),"bitmap worker: the bitmaps come to rest");
+    const char *out=frames_text_in(&g.page,"out");
+    if (!os64_streq(out,want)) fprintf(stderr,"bitmap worker: ours\n%s\nwanted\n%s\n",out,want);
+    check(os64_streq(out,want),"bitmap worker: a bitmap there and back is as Chrome's");
+    workers_page_drop();
+    free(script); free(capture);
+}
+
+/* A worker's Blobs, decoded on its thread; and one that ends, or is ended,
+ * with some asked takes them with it. */
+#define BITMAP_WORKER_BLOB "new Blob([Uint8Array.from(atob('" BITMAP_PNG "'),function(c){return c.charCodeAt(0)})])"
+static void bitmap_worker_blob_cases(void) {
+    workers_page("<p id=out>-</p><script>var w=new Worker('blob.js'),all=[];w.onmessage=function(e){"
+        "all.push(typeof e.data==='string'?e.data:e.data.width+'x'+e.data.height);"
+        "document.getElementById('out').textContent=all.join()}</script>");
+    check(script_land("/blob.js","var tell=function(b){postMessage(b,[b])},told=function(e){postMessage(e.name)};"
+        "createImageBitmap(" BITMAP_WORKER_BLOB ").then(tell,told);createImageBitmap(new Blob(['x'])).then(tell,told);"
+        "createImageBitmap(" BITMAP_WORKER_BLOB ",1,1,2,1).then(tell,told);"
+        "createImageBitmap(new ImageData(1,1),{resizeWidth:3000,resizeHeight:3000}).then(tell,told);postMessage('asked')"),
+        "bitmap worker: a script with Blobs is landed");
+    check(workers_settle(),"bitmap worker: its Blobs come to rest");
+    if (!probe_text_is("out","asked,InvalidStateError,3x3,InvalidStateError,2x1"))
+        fprintf(stderr,"bitmap worker: heard %s\n",frames_text_in(&g.page,"out"));
+    check(probe_text_is("out","asked,InvalidStateError,3x3,InvalidStateError,2x1"),
+        "bitmap worker: each is decoded, in the order asked, after a picture refused at once");
+    check(javascript_record_has("FAILED worker https://fixture.test/blob.js: image bitmap: 3000x3000: "),
+        "bitmap worker: the page's record says which bitmap this browser would not make");
+    workers_page_drop();
+    static const struct { const char *name, *page, *worker; } ends[]={
+        {"closes itself","","close()"},
+        {"is terminated","w.onmessage=function(){w.terminate();document.getElementById('out').textContent='ended'};","postMessage(1)"},
+    };
+    for (size_t i=0;i<sizeof(ends)/sizeof(ends[0]);i++) {
+        char html[512], script[1024], name[96];
+        snprintf(html,sizeof(html),"<p id=out>-</p><script>var w=new Worker('ends.js');%s</script>",ends[i].page);
+        snprintf(script,sizeof(script),"for(var i=0;i<9;i++)createImageBitmap(" BITMAP_WORKER_BLOB ");%s",ends[i].worker);
+        workers_page(html);
+        snprintf(name,sizeof(name),"bitmap worker: one that %s with nine asked",ends[i].name);
+        check(script_land("/ends.js",script) && workers_settle(),name);
+        workers_page_drop();
+    }
+}
+
 /* An SVG is drawn once for a bitmap, at the size the bitmap has, so one too
  * large to draw at its own size still makes a small one; the page's record
  * names the size of one that was not made. */
@@ -189,4 +254,6 @@ static void bitmap_cases(void) {
     bitmap_svg_case();
     bitmap_frame_page_cases();
     bitmap_page_left_case();
+    bitmap_worker_echo_case();
+    bitmap_worker_blob_cases();
 }

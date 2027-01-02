@@ -5,7 +5,9 @@
  * (the form has one spelling for each value), and only then read.
  *
  * The seam is libdom's internal calls (internal.h, which an earlier case
- * file includes). */
+ * file includes); the record's own shape (clone.h) is read only to say what
+ * a refused allocation left in it. */
+#include "../userland/libdom/clone.h"
 typedef DUnpackRefusal PackRefusal;
 #define PR_NONE D_UNPACK_NONE
 #define PR_TOO_LONG D_UNPACK_TOO_LONG
@@ -22,8 +24,10 @@ typedef DUnpackRefusal PackRefusal;
 #define PR_SHAPE D_UNPACK_SHAPE
 #define PR_LANE D_UNPACK_LANE
 #define PR_CRYPTO_KEY D_UNPACK_CRYPTO_KEY
+#define PR_PICTURE D_UNPACK_PICTURE
 static const char *const kPackRules[] = {"none", "too long", "header", "short", "varint", "bound", "tag", "text",
-                                         "key", "reference", "view", "child", "shape", "lane", "CryptoKey"};
+                                         "key", "reference", "view", "child", "shape", "lane", "CryptoKey",
+                                         "picture"};
 #define PACK_RULES (sizeof(kPackRules) / sizeof(kPackRules[0]))
 #define PACK_MAX ((size_t)D_CLONE_PACK_MAX)
 /* The engine both fixtures run with: the cases at the bounds hold a 16 MiB
@@ -203,12 +207,17 @@ enum {
 
 typedef struct {
     const char *name;
-    const char *sender;        /* a function body in A returning the value; may set t, the transfer list */
+    const char *sender;        /* a function body in A returning the value, or a promise of it (PACK_KEPT);
+                                * may set t, the transfer list */
     const char *refused;       /* the error A's write or pack throws, or NULL */
     const char *after;         /* run in A after the pack, or NULL */
     const char *receiver;      /* a function body in B, of got, which throws on a mismatch */
     unsigned flags;
 } PackCase;
+
+/* What a sender's body returned, kept as `v`: a promise's value, which its
+ * task's microtasks have by the task's end. */
+#define PACK_KEPT "})();if(v instanceof Promise)v.then(function(x){v=x});"
 
 static const PackCase kPackCases[] = {
     {"clone pack: undefined", "return undefined", NULL, NULL, "ok(got===undefined)", 0},
@@ -311,6 +320,24 @@ static const PackCase kPackCases[] = {
      "var b=new ArrayBuffer(12),a=new Uint8ClampedArray(b,4,8);a[0]=7;var i=new ImageData(1,1);i.data[3]=6;"
      "t=[i.data.buffer];return [a,new ImageData(a,2),i]", NULL, NULL,
      "ok(got[1].data===got[0]&&got[1].height===1&&got[0].byteOffset===4&&got[0][0]===7&&got[2].data[3]===6)", 0},
+    {"clone pack: an ImageBitmap, twice, and one transferred",
+     "var d=new ImageData(2,1);d.data.set([255,0,0,255,0,255,0,128]);"
+     "return Promise.all([createImageBitmap(d),createImageBitmap(d,1,0,1,1)]).then(function(b){"
+     "globalThis.sent=b;t=[b[1]];return [b[0],b[0],b[1]]})",
+     NULL, "ok(sent[0].width===2&&sent[1].width===0,'the sender closes what it sent once its pack is queued')",
+     "ok(got[0]===got[1]&&got[0] instanceof ImageBitmap&&got[0].width===2&&got[0].height===1);"
+     "ok(got[2].width===1&&got[2].height===1);"
+     "var c=document.createElement('canvas'),x=c.getContext('2d');x.drawImage(got[0],0,0);x.drawImage(got[2],2,0);"
+     "ok(x.getImageData(0,0,3,1).data.join()==='255,0,0,255,0,255,0,128,0,255,0,128','its pixels')", 0},
+    {"clone pack: an ImageBitmap transferred and named nowhere",
+     "return createImageBitmap(new ImageData(1,1)).then(function(b){t=[b];return 1})", NULL, NULL, "ok(got===1)", 0},
+    {"clone pack: an ImageBitmap closed is refused at the sender",
+     "return createImageBitmap(new ImageData(1,1)).then(function(b){b.close();return [b]})", "DataCloneError", NULL,
+     NULL, 0},
+    {"clone pack: an ImageBitmap at the length bound",
+     "return createImageBitmap(new ImageData(4177917,1))", NULL, NULL, "ok(got.width===4177917&&got.height===1)", PC_BIG},
+    {"clone pack: an ImageBitmap a pixel past the length bound is refused at the sender",
+     "return createImageBitmap(new ImageData(4177918,1))", "DataCloneError", NULL, NULL, PC_BIG},
     {"clone pack: arrays: holes, length, names and the last index",
      "var a=[1,,3];a.length=6;a.x='y';var b=[];b[4294967294]=1;b['4294967295']=2;return [a,b]", NULL, NULL,
      "ok(got[0].length===6&&!(1 in got[0])&&got[0][2]===3&&got[0].x==='y');"
@@ -529,6 +556,31 @@ static const PackForged kPackForged[] = {
     PF("a port's slot in a pack that came by no link", "OCP1\x01\x01" "\x02\x02\x00\x00\x00" "\x00", PR_LANE, 6),
     PF("a port's slot cut", "OCP1\x01\x01" "\x02\x02\x00", PR_SHORT, 7),
     PF("a slot of flags 3", "OCP1\x01\x01" "\x03\x00\x00" "\x00", PR_TAG, 6),
+    PF("a slot of flags 5", "OCP1\x01\x01" "\x05\x01\x01\x10\x20\x30\xff" "\x00", PR_TAG, 6),
+    PF("a picture's slot", "OCP1\x01\x01" "\x04\x01\x01\x10\x20\x30\xff" "\x10\x00", PR_NONE, 0),
+    PF("a picture's slot nothing names", "OCP1\x01\x01" "\x04\x01\x01\x10\x20\x30\xff" "\x00", PR_NONE, 0),
+    PF("a picture's slot cut", "OCP1\x01\x01" "\x04\x01\x01\x10\x20\x30", PR_SHORT, 9),
+    PF("a picture's slot with a colour past its alpha", "OCP1\x01\x01" "\x04\x01\x01\x10\x20\x30\x2f" "\x00",
+       PR_PICTURE, 9),
+    PF("a view over a picture's slot", "OCP1\x01\x02" "\x04\x01\x01\x10\x20\x30\xff" "\x17\x02\x00\x00" "\x10\x00",
+       PR_CHILD, 17),
+    PF("a view over a picture", TWO "\x17\x02\x00\x00" "\x1f\x01\x01\x10\x20\x30\xff", PR_CHILD, 10),
+    PF("a wrapper of a picture", ONE "\x13\x1f\x01\x01\x10\x20\x30\xff", PR_TAG, 7),
+    PF("a picture", ONE "\x1f\x01\x01\x10\x20\x30\xff", PR_NONE, 0),
+    PF("a picture of each colour at its alpha", ONE "\x1f\x01\x02\x30\x30\x30\x30\x00\x00\x00\x00", PR_NONE, 0),
+    PF("a picture of width 0", ONE "\x1f\x00\x01", PR_BOUND, 7),
+    PF("a picture of height 0", ONE "\x1f\x01\x00", PR_BOUND, 7),
+    PF("a picture's size cut", ONE "\x1f\x01", PR_SHORT, 8),
+    PF("a picture a byte short", ONE "\x1f\x01\x01\x10\x20\x30", PR_SHORT, 9),
+    PF("a picture with a byte over", ONE "\x1f\x01\x01\x10\x20\x30\xff\x00", PR_SHAPE, 13),
+    /* 2^31 by 2 is 0 in 32 bits, and (2^32-1)^2 is 1. */
+    PF("a picture whose pixels are none in 32 bits", ONE "\x1f\x80\x80\x80\x80\x08\x02\x10\x20\x30\xff", PR_SHORT, 13),
+    PF("a picture whose pixels are one in 32 bits",
+       ONE "\x1f\xff\xff\xff\xff\x0f\xff\xff\xff\xff\x0f\x10\x20\x30\xff", PR_SHORT, 17),
+    PF("a picture's blue past its alpha", ONE "\x1f\x01\x01\x31\x30\x30\x30", PR_PICTURE, 9),
+    PF("a picture's green past its alpha", ONE "\x1f\x01\x01\x30\x31\x30\x30", PR_PICTURE, 9),
+    PF("a picture's red past its alpha", ONE "\x1f\x01\x01\x30\x30\x31\x30", PR_PICTURE, 9),
+    PF("a picture's second pixel past its alpha", ONE "\x1f\x02\x01\x30\x30\x30\x30\x00\x01\x00\x00", PR_PICTURE, 13),
     PF("a view over a map", TWO "\x17\x02\x00\x00" "\x18\x00", PR_CHILD, 10),
     PF("a view over a blob", TWO "\x17\x02\x00\x00" "\x1b\x00\x00\x00", PR_CHILD, 10),
     PF("a view at 2^31 with no length", TWO "\x17\x02\x80\x80\x80\x80\x08\x00" "\x16\x01\x00\xff\xff\xff\xff\x07",
@@ -798,7 +850,7 @@ static void pack_forged_built(DomFixture *f)
     }
     /* Every kind byte the form does not name, as a value's. */
     for (unsigned kind = 0; kind < 256; kind++) {
-        if (kind <= 0x08 || (kind >= 0x10 && kind <= 0x1e)) continue;
+        if (kind <= 0x08 || (kind >= 0x10 && kind <= 0x1f)) continue;
         uint8_t pack[8];
         memcpy(pack, ONE, 6);
         pack[6] = (uint8_t)kind;
@@ -916,7 +968,7 @@ static void dom_clone_pack_round_trips(void)
     if (!fixture_ready(&a)) return;
     for (size_t i = 0; i < PACK_CASES; i++) {
         const PackCase *c = &kPackCases[i];
-        pack_run(&a, "globalThis.t=[];globalThis.v=(function(){", c->sender, "})();", c->name);
+        pack_run(&a, "globalThis.t=[];globalThis.v=(function(){", c->sender, PACK_KEPT, c->name);
         s_pack_sent[i] = pack_send(&a);
         PackSent *sent = &s_pack_sent[i];
         if (c->refused != NULL) {
@@ -1007,6 +1059,13 @@ static void dom_clone_pack_lane_cases(void)
     scanned = (PackLanes){0};
     check(d_clone_pack_lanes(after, sizeof(after) - 1, 0, pack_lane_keep, &scanned) == OS64_DOM_PACK_LANES_OK &&
           scanned.count == 1 && scanned.lanes[0] == 2, "clone pack lanes: a buffer's slot is stepped over");
+    static const uint8_t picture[] = "OCP1\x02\x01" "\x04\x02\x01\x10\x20\x30\xff\x00\x00\x00\x00" "\x02\x02\x00\x00\x00"
+                                     "\x00";
+    scanned = (PackLanes){0};
+    check(d_clone_pack_lanes(picture, sizeof(picture) - 1, 0, pack_lane_keep, &scanned) == OS64_DOM_PACK_LANES_OK &&
+          scanned.count == 1 && scanned.lanes[0] == 2, "clone pack lanes: a picture's slot is stepped over");
+    check(d_clone_pack_lanes(picture, 16, 0, pack_lane_keep, &(PackLanes){0}) == OS64_DOM_PACK_LANES_BROKEN,
+          "clone pack lanes: a picture's slot cut short is broken");
     check(d_clone_pack_lanes(two, sizeof(two) - 1, 1, pack_lane_keep, &(PackLanes){0}) == OS64_DOM_PACK_LANES_RULE,
           "clone pack lanes: a lane without the sender's bit breaks the rule");
     static const uint8_t zero[] = "OCP1\x01\x01" "\x02\x00\x00\x00\x00" "\x00";
@@ -1067,6 +1126,78 @@ static void dom_clone_pack_lane_cases(void)
     fixture_free(&f);
 }
 
+/* A bitmap whose pixel holds a colour past its alpha packs as one no
+ * receiver refuses; and a receiver with no room for the pixels takes the
+ * pack, whose read then throws, so the message is a messageerror. */
+static void dom_clone_pack_picture_cases(void)
+{
+    static const char kSender[] =
+        "globalThis.v=globalThis.t=[];createImageBitmap(new ImageData(%s)).then(function(b){v=[b];t=%s})";
+    DomFixture a = pack_fixture();
+    if (!fixture_ready(&a)) return;
+    char source[256];
+    snprintf(source, sizeof(source), kSender, "2,1", "[]");
+    pack_run(&a, "", source, "", "clone pack pictures: a small one");
+    JSContext *ctx = pack_task(&a);
+    if (ctx != NULL) {
+        JSValue list = pack_global(ctx, "v"), bitmap = JS_GetPropertyUint32(ctx, list, 0);
+        DPicture picture;
+        bool origin_clean;
+        bool found = d_image_bitmap_parts(bitmap, &picture, &origin_clean);
+        check(found, "clone pack pictures: the bitmap's pixels are found");
+        static const uint32_t rounded[2] = {0x10112010, 0xffffffff};
+        if (found) memcpy((uint8_t *)d_kept_bytes(picture.pixels), rounded, sizeof(rounded));
+        JS_FreeValue(ctx, bitmap);
+        JS_FreeValue(ctx, list);
+        pack_task_end(&a);
+    }
+    PackSent small = pack_send(&a), large[2];
+    static const uint32_t held[2] = {0x10101010, 0xffffffff};
+    check(small.bytes != NULL && memcmp(small.bytes + small.length - sizeof(held), held, sizeof(held)) == 0,
+          "clone pack pictures: each colour is held to its alpha");
+    bool threw = true;
+    if (small.bytes != NULL)
+        check(pack_probe_task(&a, small.bytes, small.length, &threw).rule == PR_NONE && !threw,
+              "clone pack pictures: and the pack is taken");
+    free(small.bytes);
+    for (int sent = 0; sent < 2; sent++) {
+        snprintf(source, sizeof(source), kSender, "1024,512", sent ? "[b]" : "[]");
+        pack_run(&a, "", source, "", "clone pack pictures: one of two megabytes");
+        large[sent] = pack_send(&a);
+        check(large[sent].bytes != NULL, "clone pack pictures: packs");
+    }
+    fixture_free(&a);
+    os64_dom_options_t options = os64_dom_default_options();
+    options.max_body_bytes = 1u << 20;
+    DomFixture b = fixture_new_capped(&options, PACK_ENGINE_CAP);
+    if (!fixture_ready(&b)) return;
+    for (int sent = 0; sent < 2; sent++) {
+        ctx = large[sent].bytes != NULL ? pack_task(&b) : NULL;
+        if (ctx != NULL) {
+            char name[64];
+            PackRefusal refusal;
+            DClone *clone = d_clone_unpack(b.binding, ctx, large[sent].bytes, large[sent].length, NULL, &refusal);
+            check(clone != NULL && !JS_HasException(ctx), "clone pack pictures: no room for its pixels breaks no rule");
+            if (clone != NULL) {
+                size_t length;
+                check(d_clone_pack(ctx, clone, NULL, &length) == NULL, "clone pack pictures: it is not packed again");
+                pack_exception_name(ctx, name, sizeof(name));
+                check(!strcmp(name, "DataCloneError"), "clone pack pictures: which is a DataCloneError");
+                JSValue read = d_clone_read(b.binding, ctx, clone);
+                check(JS_IsException(read) && d_exception_catchable(ctx), "clone pack pictures: and its read throws");
+                JS_FreeValue(ctx, read);
+                pack_exception_name(ctx, name, sizeof(name));
+                check(!strcmp(name, "DataCloneError"), "clone pack pictures: a DataCloneError");
+                d_clone_free(JS_GetRuntime(ctx), clone);
+            }
+            check(b.binding->body_bytes == 0, "clone pack pictures: nothing is left charged");
+            pack_task_end(&b);
+        }
+        free(large[sent].bytes);
+    }
+    fixture_free(&b);
+}
+
 static void dom_clone_pack_cases(void)
 {
     dom_clone_pack_round_trips();
@@ -1076,6 +1207,7 @@ static void dom_clone_pack_cases(void)
     }
     dom_clone_pack_forged_cases();
     dom_clone_pack_lane_cases();
+    dom_clone_pack_picture_cases();
 }
 
 /* ── The allocation sweeps ───────────────────────────────────────────── */
@@ -1087,10 +1219,20 @@ static PackSent pack_sweep_send(size_t i, PackCut cut, size_t at)
     PackSent sent = {0};
     DomFixture a = pack_fixture();
     if (!fixture_ready(&a)) return sent;
-    pack_run(&a, "globalThis.t=[];globalThis.v=(function(){", kPackCases[i].sender, "})();", kPackCases[i].name);
+    pack_run(&a, "globalThis.t=[];globalThis.v=(function(){", kPackCases[i].sender, PACK_KEPT, kPackCases[i].name);
     sent = pack_send_cut(&a, cut, at);
     fixture_free(&a);
     return sent;
+}
+
+/* Whether `clone` holds a picture of some size and no pixels. */
+static bool pack_picture_unkept(const DClone *clone)
+{
+    for (size_t i = 0; i < clone->transfer_count; i++)
+        if (clone->transfers[i].picture.width != 0 && clone->transfers[i].picture.pixels == NULL) return true;
+    for (size_t i = 0; i < clone->count; i++)
+        if (clone->items[i].kind == K_IMAGE_BITMAP && clone->items[i].data->picture.pixels == NULL) return true;
+    return false;
 }
 
 /* `bytes` unpacked in a receiver of its own, its `at`th engine allocation
@@ -1112,14 +1254,22 @@ static size_t pack_sweep_unpack(const uint8_t *bytes, size_t length, size_t at, 
         cut_disarm(&engine_cut);
         points = attempts - before;
         /* The engine may survive a refusal it can do without (a string's
-         * buffer not shrunk); then the record is whole and packs to itself. */
+         * buffer not shrunk); then the record is whole and packs to itself.
+         * One whose picture was refused its pixels is made without them,
+         * and is a DataCloneError to pack. */
         bool right = clone == NULL ? at != 0 && refusal.rule == PR_NONE && JS_HasException(ctx)
                                    : refusal.rule == PR_NONE && !JS_HasException(ctx);
         if (clone != NULL && at != 0) {
             size_t again_length;
             uint8_t *again = d_clone_pack(ctx, clone, NULL, &again_length);
-            right = right && again != NULL && again_length == length && memcmp(again, bytes, length) == 0;
-            if (again != NULL) d_clone_pack_free(again);
+            if (again != NULL) {
+                right = right && again_length == length && memcmp(again, bytes, length) == 0;
+                d_clone_pack_free(again);
+            } else {
+                char thrown[64];
+                pack_exception_name(ctx, thrown, sizeof(thrown));
+                right = right && pack_picture_unkept(clone) && strcmp(thrown, "DataCloneError") == 0;
+            }
         }
         if (!right)
             fprintf(stderr, "%s: unpack with allocation %zu refused: %s, rule %s, %s\n", name, at,

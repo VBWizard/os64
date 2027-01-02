@@ -1820,7 +1820,8 @@ read after, so `drawImage` borrows it. An img's picture is the image
 provider's, borrowed for the call (`d_image_borrow`), an SVG's at the size
 asked (`acquire_sized`); a Blob's is the bitmap decoder's
 (`os64_dom_set_bitmap_decode`, `dom/canvas.h`), polled in the media turn and
-answered in a task by `os64_dom_media_fire`, in the order asked.
+answered in a task by `os64_dom_media_fire`, in the order asked. In a worker,
+which has no media queue, each Blob asked is one of the binding's messages.
 
 ### Trusted Types
 
@@ -2659,17 +2660,22 @@ string-keyed property read with [[Get]], so getters run, in
 File, DOMException, ImageData, and CryptoKey with its material, whether or
 not it can be exported (WEB_CRYPTO.md § A key in a message; a reader whose
 context is not secure has no CryptoKey and refuses it, a `messageerror`
-for a message). A value met twice is one value in the copy. Anything
+for a message), and an ImageBitmap, whose copy shares its pixels
+(IMAGE_BITMAP.md § Copied and sent). A value met twice is one value in the
+copy. Anything
 else is a DataCloneError: a Symbol, a function, a Proxy, a
 SharedArrayBuffer (no page here is cross-origin isolated), a detached
-buffer, a view out of bounds, a Promise and the other objects with
+buffer, a view out of bounds, a closed ImageBitmap or one of a picture the
+page may not read, a Promise and the other objects with
 internal state, and every other platform object (`location`, `history` and
 `navigator`, ordinary objects in this binding, among them). The transfer
-list's ArrayBuffers (any other value, a duplicate or a detached one is a
-DataCloneError, a primitive a TypeError) have their bytes copied as the
-value is written and are detached only once the clone has succeeded whole
+list's ArrayBuffers and ImageBitmaps (any other value but a MessagePort, a
+duplicate, or a detached or closed one is a
+DataCloneError, a primitive a TypeError) have their bytes copied, or their
+pixels held, as the value is written and are detached or closed only once
+the clone has succeeded whole
 (structuredClone's copy made, postMessage's message queued), so a refusal
-anywhere detaches none. A view a getter's resize left past its buffer is
+anywhere leaves them all. A view a getter's resize left past its buffer is
 cloned as it was, out of bounds over the buffer as it was. A
 length-tracking view's copy tracks no length (DEBTS.md). The record is
 engine memory, charged as the page's values are; both walks are

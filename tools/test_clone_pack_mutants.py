@@ -22,7 +22,9 @@ transfer slot: its lane written whole, read only by a pack with a link,
 held to the sender's bit, never 0 and never one already live, the lanes
 an unpack opened ended when it fails, and the scan without a runtime
 giving each lane in order, refusing a lane against the rule, and stepping
-over a buffer's slot as unpack does. A CryptoKey: each fact of its shape and
+over a buffer's slot and a picture's as unpack does. An ImageBitmap: its
+sides, its bytes, its colours on each side, and its slot, which is no
+buffer's. A CryptoKey: each fact of its shape and
 its material that a pack is held to, its weight on each side of the bound,
 its refusal where the reader has no CryptoKey, each of its slots carried,
 and each place its bytes are wiped.
@@ -270,8 +272,29 @@ mutants = [
     ('a-lane-already-live-taken', PACK,
      '    if (arrived > 0) return refuse(u, D_UNPACK_LANE, field);\n', ''),
     ('a-port-id-reads-a-buffer', PACK,
-     'return JS_IsUndefined(u->out->transfers[id].port) ? &u->out->transfers[id] : NULL;',
-     'return &u->out->transfers[id];'),
+     'return JS_IsUndefined(slot->port) && slot->picture.width == 0 ? slot : NULL;',
+     'return slot->picture.width == 0 ? slot : NULL;'),
+    # An ImageBitmap's form, in the value and in a transfer slot.
+    ('a-picture-id-reads-a-buffer', PACK,
+     'return JS_IsUndefined(slot->port) && slot->picture.width == 0 ? slot : NULL;',
+     'return JS_IsUndefined(slot->port) ? slot : NULL;'),
+    ('a-picture-of-no-side', PACK,
+     '    if (picture->width == 0 || picture->height == 0) return refuse(u, D_UNPACK_BOUND, field);\n',
+     '    (void)field;\n'),
+    ('a-picture-past-its-bytes', PACK,
+     '    if (count > (size_t)(u->end - u->at) / 4) return refuse(u, D_UNPACK_SHORT, u->at);\n',
+     '    count = (uint32_t)count;\n'),
+    ('a-colour-past-its-alpha-taken', PACK,
+     '        if (pixel_held(pixel) != pixel) return refuse(u, D_UNPACK_PICTURE, pixels + at);\n', ''),
+    ('a-colour-past-its-alpha-sent', PACK,
+     '        pixel = pixel_held(pixel);\n', ''),
+    ('a-picture-with-no-pixels-sent', PACK,
+     '    if (picture->pixels == NULL) return pack_refuse(p, "That value cannot be cloned");\n', ''),
+    ('a-picture-not-in-the-first-size', PACK,
+     'data->length + (data->picture.pixels != NULL ? d_kept_length(data->picture.pixels) : 0);',
+     'data->length;'),
+    ('the-scan-takes-a-picture-for-a-buffer', PACK,
+     '        if (flags == SLOT_PICTURE) {\n', '        if (0 && flags == SLOT_PICTURE) {\n'),
     ('an-unpack-that-fails-leaves-its-lanes', PACK,
      '        if (u.opened != 0) {\n', '        if (0 && u.opened != 0) {\n'),
     ('the-scan-gives-no-lane', PACK,
@@ -290,7 +313,7 @@ mutants = [
      '    if (JS_AtomGetArrayIndex(p->ctx, key, &index)) return',
      '    if (0 && JS_AtomGetArrayIndex(p->ctx, key, &index)) return'),
     ('a-first-size-of-the-header-alone', PACK,
-     '    uint64_t first = 64 + 16 * (uint64_t)clone->count;\n',
+     '    uint64_t first = 64 + 16 * ((uint64_t)clone->count + clone->transfer_count);\n',
      '    uint64_t first = 64;\n'),
     # A CryptoKey off a pack: one an import or a generation here makes.
     ('key-of-an-algorithm-past-the-table', PACK,
@@ -351,7 +374,8 @@ mutants = [
      '    if (p->weight > D_CLONE_PACK_ITEMS) return',
      '    if (p->weight > D_CLONE_PACK_ITEMS + 1) return', KEY_CASES),
     ('key-bytes-not-in-the-first-size', PACK,
-     ' || clone->items[i].kind == K_CRYPTO_KEY)\n', ')\n', KEY_CASES),
+     '        if (clone->items[i].data != NULL) first +=',
+     '        if (clone->items[i].data != NULL && clone->items[i].kind != K_CRYPTO_KEY) first +=', KEY_CASES),
     # The record and the copy.
     ('key-material-read-as-a-blob', CLONE,
      '    if (d_crypto_key_get(value, &shape, &bytes, &length)) return',

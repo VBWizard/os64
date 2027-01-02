@@ -36,7 +36,8 @@ hosts, read 11/07).*
    timers, `queueMicrotask`, `console`, `fetch` and its classes, `XMLHttpRequest`,
    `URL`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `structuredClone`,
    `Blob`/`File`, `AbortController`, the streams, `crypto`,
-   `performance`, `DOMException`, `ImageData`, `MessageChannel`, and its
+   `performance`, `DOMException`, `ImageData`, `createImageBitmap` and
+   `ImageBitmap` (IMAGE_BITMAP.md § In a worker), `MessageChannel`, and its
    own: `self`, `name`, `location` (`WorkerLocation`), `navigator`
    (`WorkerNavigator`), `postMessage`, `onmessage`, `onmessageerror`,
    `onerror`, `close()`, `importScripts()`, `WorkerGlobalScope` and
