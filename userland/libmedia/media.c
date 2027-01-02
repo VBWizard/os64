@@ -93,6 +93,15 @@
 // planes (media_scale.c). tools/test_av_audit.py holds both halves: no call into
 // libav.so is reachable from os64_media_picture_release, and from
 // os64_media_scaler_convert only the scaler's own.
+//
+// A STILL (os64_media_player_still) converts on the player's caller's
+// thread, a third one beside the decoding and the converting thread, and
+// keeps to the same two halves. It only reads the picture, whose frame it
+// marks lent for as long, so no retire gives the picture back meanwhile;
+// the picture it held when its frame was retired goes onto the `released`
+// list, as any release does, for the decoding thread to give back. The
+// audit holds it to the scaler's calls too, its context made and freed on
+// that thread. It takes no `s_lock`.
 
 #include "os64/media.h"
 

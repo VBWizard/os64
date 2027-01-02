@@ -21,6 +21,9 @@
  * an origin asks as an opaque one, whatever its address, with the
  * prohibition the request carries, and names none.
  *
+ * And the picture a session lends a canvas: whether the page may read it
+ * back, by what answered its fetches, and the converter kept between asks.
+ *
  * The live renderer is also stepped directly to check disconnect, drain and
  * reconnect with a bounded PCM queue.
  *
@@ -159,8 +162,35 @@ int os64_media_player_plane(os64_media_player_t *p, int64_t win) { (void)p; (voi
 int64_t os64_media_player_plane_gap_take(os64_media_player_t *p) { (void)p; return 0; }
 void os64_media_player_plane_want(os64_media_player_t *p, bool want) { (void)p; (void)want; }
 uint32_t os64_media_player_seek(os64_media_player_t *p, int64_t frame) { (void)p; (void)frame; return 0; }
-int os64_media_player_shown(os64_media_player_t *p, os64_media_player_view_t *out) { (void)p; memset(out, 0, sizeof(*out)); return -1; }
-void os64_media_player_shown_done(os64_media_player_t *p, os64_media_player_view_t *view) { (void)p; (void)view; }
+/* What the player answers of the picture it shows, and how many of its
+ * views and scalers are out. */
+static int s_shown_answer = OS64_MEDIA_NO_PICTURE, s_still_answer = OS64_MEDIA_NO_PICTURE;
+static int s_views, s_scalers;
+static int s_dummy_scaler;
+static uint32_t *s_still_pixels;
+int os64_media_player_shown(os64_media_player_t *p, os64_media_player_view_t *out)
+{
+    (void)p;
+    memset(out, 0, sizeof(*out));
+    if (s_shown_answer == 0)
+        s_views++;
+    return s_shown_answer;
+}
+void os64_media_player_shown_done(os64_media_player_t *p, os64_media_player_view_t *view) { (void)p; (void)view; s_views--; }
+int os64_media_player_still(os64_media_player_t *p, os64_media_still_t *s)
+{
+    (void)p;
+    s_still_pixels = s->pixels;
+    if (s_still_answer == OS64_MEDIA_NO_PICTURE)
+        return s_still_answer;
+    if (s->scaler == NULL) {
+        s_scalers++;
+        s->scaler = (os64_media_scaler_t *)&s_dummy_scaler;
+    }
+    s->number = s_still_answer == 0 ? s->number + s->width : 0;
+    return s_still_answer;
+}
+void os64_media_scaler_destroy(os64_media_scaler_t *s) { (void)s; s_scalers--; }
 void os64_media_player_size(os64_media_player_t *p, uint32_t w, uint32_t h) { (void)p; (void)w; (void)h; }
 void os64_media_file_source(int32_t file, os64_media_source_t *out) { (void)file; memset(out, 0, sizeof(*out)); }
 const char *os64_media_strerror(int code) { (void)code; return "stub"; }
@@ -440,6 +470,99 @@ static void first_head_case(void)
           "later head: another version from the start again as well");
     check(head_says(&m, 100, 200, "content-length: 1000\r\n") && !m.ranges,
           "later head: a part answered whole is a server with no ranges");
+}
+
+// Whether a page may read back a picture of the session's video: a network's
+// answer says (an opaque one, without CORS from elsewhere, taints, and goes
+// on tainting whatever a later part's answer is), a file is readable only
+// from a file's page, and blob: and data: are the page's own. Chrome 159's
+// rows: another origin is tainted with or without the server's leave, and
+// readable once crossorigin asked and was answered.
+static bool picture_reads(yonder_media_t *m)
+{
+    uint32_t pixels[4];
+    os64_dom_media_still_t still = {pixels, 2, 2, 0, false};
+    s_still_answer = 0;
+    bool had = yonder_media_still(m, &still) == OS64_DOM_MEDIA_STILL_READY;
+    s_still_answer = OS64_MEDIA_NO_PICTURE;
+    return had && still.origin_clean;
+}
+static void answered(yonder_media_t *m, way_type_t type)
+{
+    static char headers[] = "content-length: 1000\r\naccept-ranges: bytes\r\n";
+    yonder_fetched_t head = {.ok = true, .status = 200, .headers = headers, .headers_len = sizeof(headers) - 1, .type = type};
+    m->asked_from = 0;
+    check(head_taken(m, &head), "picture origin: the head is taken");
+}
+static void picture_origin_case(void)
+{
+    static const struct { const char *url, *referrer; bool reads; } opened[] = {
+        {"http://media.test/a.mp4", "http://page.test/", true},
+        {"file:///tests/pages/a.mp4", "http://page.test/", false},
+        {"file:///tests/pages/a.mp4", NULL, false},
+        {"FILE:///tests/pages/a.mp4", NULL, false},
+        {"file:///tests/pages/a.mp4", "file:///tests/pages/video.html", true},
+        {"data:video/mp4;base64,AAAA", "http://page.test/", true},
+    };
+    for (size_t i = 0; i < sizeof(opened) / sizeof(opened[0]); i++) {
+        yonder_media_request_t r = request(opened[i].url, true);
+        r.referrer = opened[i].referrer;
+        yonder_media_t *m = yonder_media_open(&r);
+        char what[160];
+        snprintf(what, sizeof(what), "picture origin: %s for %s", opened[i].url, opened[i].referrer ? opened[i].referrer : "no address");
+        check(m != NULL && picture_reads(m) == opened[i].reads, what);
+        if (m != NULL)
+            yonder_media_close(m);
+        yonder_media_reap();
+    }
+    yonder_media_request_t r = request("http://media.test/a.mp4", true);
+    yonder_media_t *m = yonder_media_open(&r);
+    check(m != NULL, "picture origin: a network's video");
+    if (m == NULL)
+        return;
+    answered(m, WAY_TYPE_BASIC);
+    check(picture_reads(m), "picture origin: the page's own origin reads");
+    answered(m, WAY_TYPE_CORS);
+    check(picture_reads(m), "picture origin: another, asked with CORS and allowed, reads");
+    answered(m, WAY_TYPE_OPAQUE);
+    check(!picture_reads(m), "picture origin: another without CORS does not");
+    answered(m, WAY_TYPE_BASIC);
+    check(!picture_reads(m), "picture origin: nor after a later part from the page's own");
+
+    // What the player answers, and what the session holds for the next ask.
+    uint32_t pixels[4];
+    os64_dom_media_still_t look = {NULL, 2, 2, 0, false}, still = {pixels, 2, 2, 7, false};
+    check(yonder_media_still(m, &look) == OS64_DOM_MEDIA_STILL_NONE, "still: none shown, none there");
+    s_shown_answer = OS64_MEDIA_BUSY;
+    check(yonder_media_still(m, &look) == OS64_DOM_MEDIA_STILL_READY, "still: one whose views are all out is there");
+    s_shown_answer = 0;
+    check(yonder_media_still(m, &look) == OS64_DOM_MEDIA_STILL_READY && s_views == 0, "still: one is there, its view given back");
+    s_shown_answer = OS64_MEDIA_NO_PICTURE;
+    check(yonder_media_still(m, &still) == OS64_DOM_MEDIA_STILL_NONE && still.number == 7, "still: none to convert, `number` as it was");
+    s_still_answer = 0;
+    check(yonder_media_still(m, &still) == OS64_DOM_MEDIA_STILL_READY && still.number == 9 && s_still_pixels == pixels &&
+          m->still.pixels == NULL, "still: converted into the caller's pixels, which are not kept");
+    s_still_answer = OS64_MEDIA_NO_MEMORY;
+    check(yonder_media_still(m, &still) == OS64_DOM_MEDIA_STILL_REFUSED && still.number == 0, "still: refused, its pixels none");
+    s_still_answer = OS64_MEDIA_NO_PICTURE;
+    check(s_scalers == 1, "still: one converter, kept");
+    yonder_media_still_rest(m);
+    yonder_media_still_rest(m);
+    check(s_scalers == 0, "still: let go at rest, once");
+    check(!picture_reads(m) && s_scalers == 1, "still: the next ask makes one");
+    yonder_media_close(m);
+    yonder_media_reap();
+    check(session_count() == 0 && s_scalers == 0, "still: which goes with the session");
+
+    r = request("http://media.test/a.mp3", false);
+    m = yonder_media_open(&r);
+    s_shown_answer = s_still_answer = 0;
+    check(m != NULL && yonder_media_still(m, &look) == OS64_DOM_MEDIA_STILL_NONE &&
+          yonder_media_still(m, &still) == OS64_DOM_MEDIA_STILL_NONE, "still: a sound's session has none");
+    s_shown_answer = s_still_answer = OS64_MEDIA_NO_PICTURE;
+    if (m != NULL)
+        yonder_media_close(m);
+    yonder_media_reap();
 }
 
 // The end of an answer that brought bytes 0 to 99: whether it was all of the
@@ -723,6 +846,7 @@ int main(void)
     request_origin_case(true);
     request_range_case();
     first_head_case();
+    picture_origin_case();
     part_end_case();
     disconnected_source();
     repeated_notes();

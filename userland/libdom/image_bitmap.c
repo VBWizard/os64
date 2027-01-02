@@ -424,10 +424,10 @@ static int rectangle_asked(JSContext *ctx, JSValueConst *argv, DBitmapAsked *ask
 
 /* ── The sources ───────────────────────────────────────────────────── */
 
-typedef enum { S_NONE, S_BLOB, S_IMAGE, S_CANVAS, S_BITMAP, S_DATA, S_UNLENT } DBitmapKind;
+typedef enum { S_NONE, S_BLOB, S_IMAGE, S_CANVAS, S_BITMAP, S_DATA, S_VIDEO, S_UNLENT } DBitmapKind;
 
 /* What `value` is to createImageBitmap; S_UNLENT an interface that may be
- * a source and lends no picture here (SVG's `image`, a video: DEBTS.md). */
+ * a source and lends no picture here (SVG's `image`: DEBTS.md). */
 static DBitmapKind kind_of(os64_dom_t *dom, JSContext *ctx, JSValueConst value, const os64_html_node_t **node)
 {
     const uint8_t *bytes;
@@ -448,7 +448,7 @@ static DBitmapKind kind_of(os64_dom_t *dom, JSContext *ctx, JSValueConst value, 
     if ((*node)->ns == OS64_HTML_NS_SVG) return (*node)->name != NULL && os64_streq((*node)->name, "image") ? S_UNLENT : S_NONE;
     if ((*node)->ns != OS64_HTML_NS_HTML) return S_NONE;
     return (*node)->tag == OS64_HTML_TAG_IMG ? S_IMAGE : (*node)->tag == OS64_HTML_TAG_CANVAS ? S_CANVAS
-         : (*node)->tag == OS64_HTML_TAG_VIDEO ? S_UNLENT : S_NONE;
+         : (*node)->tag == OS64_HTML_TAG_VIDEO ? S_VIDEO : S_NONE;
 }
 
 static JSValue unusable(JSContext *ctx, const DBitmapAsked *asked)
@@ -525,6 +525,25 @@ static JSValue from_image(os64_dom_t *dom, JSContext *ctx, JSContext *made, cons
             bitmap = refused(ctx, asked->as, "InvalidStateError", "The ImageBitmap could not be allocated.");
         }
     }
+    d_image_return(&loan, &view);
+    return bitmap;
+}
+
+/* The picture the video shows at this call, whatever it shows later. */
+static JSValue from_video(os64_dom_t *dom, JSContext *ctx, JSContext *made, const os64_html_node_t *node,
+                          const DBitmapAsked *asked)
+{
+    os64_dom_t *shown = d_owner(dom, node);
+    d_owner_t live = d_owner_live(shown, ctx);
+    if (live.is != D_OWNER_LIVE) return live.is == D_OWNER_INERT ? unusable(ctx, asked) : JS_EXCEPTION;
+    os64_dom_image_view_t view;
+    DImageLoan loan;
+    os64_dom_image_status_t status = d_image_borrow(shown, node, true, 0, 0, &view, &loan);
+    JSValue bitmap = status == OS64_DOM_IMAGE_READY
+        ? bitmap_from(dom, ctx, made, &(DBitmapSource){view.surface, false, view.origin_clean}, asked)
+        : status == OS64_DOM_IMAGE_REFUSED
+        ? refused(ctx, asked->as, "InvalidStateError", "The ImageBitmap could not be allocated.")
+        : unusable(ctx, asked);
     d_image_return(&loan, &view);
     return bitmap;
 }
@@ -788,11 +807,12 @@ static JSValue create(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
         bitmap = from_blob(dom, made, argv[0], &asked);
         return JS_IsException(bitmap) ? d_promise_settled(ctx, bitmap) : bitmap;
     case S_IMAGE: bitmap = from_image(dom, ctx, made, node, &asked); break;
+    case S_VIDEO: bitmap = from_video(dom, ctx, made, node, &asked); break;
     case S_CANVAS: bitmap = from_canvas(dom, ctx, made, node, &asked); break;
     case S_DATA: bitmap = from_data(dom, ctx, made, argv[0], &asked); break;
     case S_BITMAP: bitmap = from_bitmap(dom, ctx, made, argv[0], &asked); break;
     default:
-        refusal_told(dom, 0, 0, node->ns == OS64_HTML_NS_SVG ? "from an SVG image element" : "from a video");
+        refusal_told(dom, 0, 0, "from an SVG image element");
         bitmap = unusable(ctx, &asked);
     }
     return JS_IsException(bitmap) ? d_promise_settled(ctx, bitmap) : promised(made, bitmap);

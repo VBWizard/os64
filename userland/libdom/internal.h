@@ -842,6 +842,8 @@ struct os64_dom_cluster {
     /* Moves when an image element's answer may have changed in a way no
      * image provider sees (d_images_moved). */
     uint64_t image_serial;
+    /* Moves at each safe point, in any member (d_tasks). */
+    uint64_t tasks;
     /* Canvases with DValueMore.canvas_away set, in every member. */
     size_t canvases_away;
     bool sweep_pending;
@@ -1033,9 +1035,9 @@ struct os64_dom {
      * the last pass that found nothing owed, which leaves the next pass
      * nothing to find while the key stays the same; 0, none. */
     uint64_t image_quiet;
-    /* The standalone binding's image_serial and canvases_away (a cluster
-     * keeps its own). */
-    uint64_t image_serial;
+    /* The standalone binding's image_serial, tasks and canvases_away (a
+     * cluster keeps its own). */
+    uint64_t image_serial, tasks;
     size_t canvases_away;
     /* Records the loop's every-turn checks visited (os64_dom_checks_visited). */
     uint64_t checks_visited;
@@ -3239,8 +3241,9 @@ int d_image_data_view(os64_dom_t *, JSContext *, JSValueConst, canvas_rgba8_t *)
 /* A loan of an img's picture, with its pixels when `pixels`, from `dom`,
  * which shows the img: the picture as it is, or, with a width and a height,
  * an SVG drawn at that size (os64_dom_image_provider_t.acquire_sized), which
- * lends the pixels too. d_image_return takes every answer back, and one
- * already taken back. */
+ * lends the pixels too. A video's is the one it shows, its pixels with it
+ * (d_media_still). d_image_return takes every answer back, and one already
+ * taken back. */
 typedef struct {
     os64_dom_t *owner;
     os64_dom_image_provider_t provider;
@@ -3355,6 +3358,9 @@ void d_media_session_facts(os64_dom_t *dom, bool *playing, bool *paused_after_pl
 /* A video element's picture size as shown (videoWidth, videoHeight): 0
  * before HAVE_METADATA, with no picture, or with no record yet. */
 void d_media_video_size(os64_dom_t *dom, const os64_html_node_t *node, uint32_t *width, uint32_t *height);
+/* The picture a video shows now, in `view` until the next call that may run
+ * script, with nothing to give back; d_image_borrow's answers. */
+os64_dom_image_status_t d_media_still(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_image_view_t *view);
 /* A video element's playback quality counters (getVideoPlaybackQuality):
  * pictures shown and dropped since its load, 0 with no session. */
 void d_media_quality(os64_dom_t *dom, const os64_html_node_t *node, uint64_t *shown, uint64_t *dropped);
@@ -3574,6 +3580,10 @@ void d_task_settle(os64_dom_t *dom, os64_js_outcome_t *outcome);
  * It ends at the safe point. */
 void d_task_close(os64_dom_t *dom, const char *task, os64_js_outcome_t *outcome);
 void d_safe_point(os64_dom_t *dom);
+/* A number that stays the same through one task of the page's agent and
+ * moves at its safe point: what is to read the same all through a task is
+ * kept beside it. */
+uint64_t *d_tasks(os64_dom_t *dom);
 /* After a script the host ran with os64_js_run (and a string timer the
  * binding did): what it left owed, settled in a task of its own named
  * `name`, folded into `outcome`. No engine entry when nothing is owed. */

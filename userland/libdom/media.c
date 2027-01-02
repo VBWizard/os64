@@ -6,8 +6,8 @@
  * states): HTMLMediaElement and HTMLAudioElement over the binding's media
  * prototypes, MediaError, TimeRanges, an always-empty TextTrackList, the
  * Audio factory, and the handlers of the media events. A <video> is a
- * media element too, playing sound and no picture: its own members and
- * interface are video.c's (§ Y.4).
+ * media element too: its own members and interface are video.c's (§ Y.4),
+ * and the picture it lends a canvas is d_media_still's, below.
  *
  * HTML's half of the element lives here and the sound lives with the host
  * (dom/media.h). Each media element the page has is a RECORD: one for each
@@ -77,6 +77,27 @@ struct DMediaTask {
  * handler reads currentTime and buffered when it runs, which is then. */
 enum { CLOCKED_TIMEUPDATE = 1, CLOCKED_PROGRESS = 2 };
 
+/* A STILL: a video's picture kept between the canvas calls that take it, so
+ * a page that copies a playing video each frame allocates nothing and a
+ * picture drawn twice is converted once. The host lends one picture a task,
+ * so a script that copies a video in parts has the parts of one picture.
+ * One block, charged to the page's canvas bytes, this at its head and the
+ * pixels at its next 64-byte line; it goes with the session, when the video
+ * changes size, and at the first media turn STILL_KEPT_MS after the last
+ * ask. While it is there the element is not parked (park_effect): a page
+ * that copies a video it never put in the document has the last picture
+ * when the video ends. */
+typedef struct {
+    os64_dom_media_still_t lent;    /* `pixels` lies in this block */
+    uint64_t asked_ms;              /* when it was made, then the media turn that found it asked for */
+    uint64_t task;                  /* d_tasks when the host last lent it; UINT64_MAX before it has */
+    bool asked;                     /* since that turn: an ask, one a frame, reads no clock */
+} DMediaStill;
+#define STILL_KEPT_MS 5000
+/* The most a picture may hold, as an img's does (a canvas's own limit). */
+#define STILL_PIXELS ((uint64_t)8 << 20)
+#define STILL_ALIGN 64
+
 struct DMediaElement {
     DMediaElement *next;
     const os64_html_node_t *node;   /* held */
@@ -108,6 +129,8 @@ struct DMediaElement {
     double default_start;           /* a seek asked for before metadata */
     double duration;                /* NaN until known */
     uint32_t video_width, video_height; /* the picture's size as shown, 0 until metadata (a video's) */
+    DMediaStill *still;             /* its picture as a canvas last took it; NULL with none kept */
+    bool still_told;                /* this session's refused picture is on the record */
     double played_end;              /* the furthest heard, for played */
     double seek_to;
     uint64_t seek_generation;
@@ -194,12 +217,35 @@ static void tell_settings(os64_dom_t *dom, DMediaElement *m)
                                      m->all_seen);
 }
 
+static void still_drop(os64_dom_t *dom, DMediaElement *m)
+{
+    d_canvas_release(dom, m->still, 0);
+    m->still = NULL;
+}
+
+/* A kept still at a media turn: asked for since the last one, its time
+ * starts again from here; its time over, it goes, and the host is told. */
+static void still_turn(os64_dom_t *dom, DMediaElement *m)
+{
+    uint64_t now = d_host_now_ms(dom);
+    if (m->still->asked) {
+        m->still->asked = false;
+        m->still->asked_ms = now;
+    } else if (now >= m->still->asked_ms + STILL_KEPT_MS) {
+        still_drop(dom, m);
+        if (m->session != NULL && dom->media_provider.still_rest != NULL)
+            dom->media_provider.still_rest(dom->media_provider.opaque, m->session);
+    }
+}
+
 /* The session given back. An attached MediaSource's is the fed
  * source's to end: the detach (mse.c), which closes it, runs whenever the
  * element lets its resource go (a load, the dedicated media source failure
  * steps, the page leaving). */
 static void session_close(os64_dom_t *dom, DMediaElement *m)
 {
+    still_drop(dom, m);
+    m->still_told = false;
     if (!JS_IsUndefined(m->fed)) {
         JSValue source = m->fed;
         m->fed = JS_UNDEFINED;
@@ -932,10 +978,12 @@ static void step(os64_dom_t *dom, DMediaElement *m)
 
 /* Count idle decoders, since an effect can still be playing when eight
  * others have started. A pool may rewind its finished clip before parking
- * it. At zero a fresh session can resume from its natural start. */
+ * it. At zero a fresh session can resume from its natural start. A video
+ * a canvas is taking keeps its session, and so its last picture, for as long
+ * as its still is kept (still_turn). */
 static void park_effect(os64_dom_t *dom, DMediaElement *m, DMediaElement **kept)
 {
-    if (m->session == NULL || !JS_IsUndefined(m->fed) || !m->paused || m->connected || m->seeking)
+    if (m->session == NULL || !JS_IsUndefined(m->fed) || !m->paused || m->connected || m->seeking || m->still != NULL)
         return;
     if (!m->ended && m->error == 0 && !(m->short_replay && m->position == 0))
         return;
@@ -977,6 +1025,7 @@ bool os64_dom_media_turn(os64_dom_t *dom)
     }
     DMediaElement *idle[IDLE_EFFECT_LIMIT] = {0};
     for (DMediaElement *m = s->records; m != NULL; m = m->next) {
+        if (m->still != NULL) still_turn(dom, m);
         step(dom, m);
         park_effect(dom, m, idle);
     }
@@ -989,6 +1038,15 @@ bool os64_dom_media_due(const os64_dom_t *dom)
 {
     return d_delivery_active(dom) && dom->media_elements != NULL &&
            (dom->media_elements->head != NULL || d_audio_jobs_poll(dom) || d_bitmap_jobs_poll(dom));
+}
+
+uint64_t os64_dom_media_next(const os64_dom_t *dom)
+{
+    uint64_t next = UINT64_MAX;
+    if (!d_delivery_active(dom) || !dom->options.modern || dom->media_elements == NULL) return next;
+    for (const DMediaElement *m = dom->media_elements->records; m != NULL; m = m->next)
+        if (m->still != NULL && m->still->asked_ms + STILL_KEPT_MS < next) next = m->still->asked_ms + STILL_KEPT_MS;
+    return next;
 }
 
 /* ── The tasks ──────────────────────────────────────────────────────── */
@@ -1789,6 +1847,73 @@ void d_media_video_size(os64_dom_t *dom, const os64_html_node_t *node, uint32_t 
     DMediaElement *m = record_of(dom, node, false);
     *width = m != NULL && m->ready >= R_METADATA ? m->video_width : 0;
     *height = m != NULL && m->ready >= R_METADATA ? m->video_height : 0;
+}
+
+/* A picture this browser has and does not lend, told once a session: a page
+ * may ask for it every frame. */
+static os64_dom_image_status_t still_refused(os64_dom_t *dom, DMediaElement *m, const char *why)
+{
+    if (!m->still_told && dom->media_provider.still_refused != NULL)
+        dom->media_provider.still_refused(dom->media_provider.opaque, m->node, m->video_width, m->video_height, why);
+    m->still_told = true;
+    return OS64_DOM_IMAGE_REFUSED;
+}
+
+/* A block for a picture of the video's size, holding none yet. */
+static const char *still_make(os64_dom_t *dom, DMediaElement *m)
+{
+    uint32_t w = m->video_width, h = m->video_height;
+    if ((uint64_t)w * h > STILL_PIXELS) return "more pixels than one may hold";
+    void *block;
+    os64_geometry_status_t status = d_canvas_allocate(dom, sizeof(DMediaStill) + STILL_ALIGN + (size_t)w * h * 4,
+                                                      &block);
+    if (status != OS64_GEOMETRY_OK)
+        return status == OS64_GEOMETRY_LIMIT ? "over the page's canvas memory" : "no memory for it";
+    m->still = block;
+    uintptr_t pixels = ((uintptr_t)block + sizeof(DMediaStill) + STILL_ALIGN - 1) & ~(uintptr_t)(STILL_ALIGN - 1);
+    *m->still = (DMediaStill){.lent = {(uint32_t *)pixels, w, h, 0, false}, .asked_ms = d_host_now_ms(dom),
+                              .task = UINT64_MAX};
+    return NULL;
+}
+
+static os64_dom_image_status_t still_lend(os64_dom_t *dom, DMediaElement *m, os64_dom_image_view_t *view)
+{
+    const os64_dom_media_provider_t *host = &dom->media_provider;
+    if (m->still != NULL && (m->still->lent.width != m->video_width || m->still->lent.height != m->video_height))
+        still_drop(dom, m);
+    if (m->still == NULL) {
+        /* Nothing is allocated for a video with no picture to lend. */
+        os64_dom_media_still_t look = {NULL, m->video_width, m->video_height, 0, false};
+        if (host->still(host->opaque, m->session, &look) != OS64_DOM_MEDIA_STILL_READY) return OS64_DOM_IMAGE_PENDING;
+        const char *why = still_make(dom, m);
+        if (why != NULL) return still_refused(dom, m, why);
+    }
+    os64_dom_media_still_t *lent = &m->still->lent;
+    m->still->asked = true;
+    if (m->still->task != *d_tasks(dom)) {
+        os64_dom_media_still_answer_t answer = host->still(host->opaque, m->session, lent);
+        if (answer == OS64_DOM_MEDIA_STILL_REFUSED) return still_refused(dom, m, "no memory to convert it");
+        if (answer != OS64_DOM_MEDIA_STILL_READY) return OS64_DOM_IMAGE_PENDING;
+        m->still->task = *d_tasks(dom);
+    }
+    size_t stride = (size_t)lent->width * 4;
+    view->surface = (draw2d_surface_t){lent->pixels, lent->width, lent->height, stride, stride * lent->height,
+                                       DRAW2D_ARGB8_PREMULTIPLIED};
+    view->origin_clean = lent->origin_clean;
+    return OS64_DOM_IMAGE_READY;
+}
+
+os64_dom_image_status_t d_media_still(os64_dom_t *dom, const os64_html_node_t *node, os64_dom_image_view_t *view)
+{
+    DMediaElement *m = record_of(dom, node, false);
+    /* One that failed has none, even after it has shown some (Chrome 159),
+     * and a parked one's went with its session (DEBTS.md). */
+    if (m == NULL || m->session == NULL || m->dormant || m->error != 0 || m->ready < R_METADATA ||
+        m->video_width == 0 || m->video_height == 0 || dom->media_provider.still == NULL || !d_provider_enter(dom))
+        return OS64_DOM_IMAGE_PENDING;
+    os64_dom_image_status_t status = still_lend(dom, m, view);
+    d_provider_leave(dom);
+    return status;
 }
 
 void d_media_quality(os64_dom_t *dom, const os64_html_node_t *node, uint64_t *shown, uint64_t *dropped)

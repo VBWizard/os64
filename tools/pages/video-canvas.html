@@ -1,0 +1,141 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pictures copied from a video</title>
+<style>
+body{margin:0;background:#e8edef;color:#24303a;font:16px sans-serif}
+main{max-width:940px;margin:10px auto;padding:0 16px}
+h1{font-size:25px;margin:0 0 6px}p{margin:6px 0}
+.row{display:flex;align-items:flex-start;gap:12px;margin:10px 0;padding:8px 12px;background:#f7fafb}
+.row div{flex:1}
+.three{flex-wrap:wrap}.row .pic{flex:none;width:240px;font-weight:bold}.row .all{flex:none;width:100%}
+video,canvas{display:block;background:#fff}
+button{font-size:16px;padding:6px 14px;margin:0 6px 6px 0}
+.box{padding:8px;background:#f0c8c4;font-size:15px}
+.box.right{background:#cfe8cf}
+</style>
+<main>
+<h1>Pictures copied from a video</h1>
+<p>In each row the left picture is a video and the one beside it is a copy a
+script made of it. <b>What to do</b>, with scripts on: the three steps below. The
+box in a row turns green when that row is right.</p>
+<div class="row"><video id="v1" src="bbb-480p-3s.mp4" width="280" height="158" muted loop></video>
+<canvas id="c1" width="280" height="158"></canvas>
+<div><p><b>1.</b> Press <b>Play</b>. The two move together, the same scene in both, for
+as long as it plays. Press <b>Bigger</b> and <b>Smaller</b>: the video changes size
+and the copy does not. Press <b>Pause</b>: both stop on the same picture.</p>
+<button id="play">Play</button><button id="size">Bigger</button><p class="box" id="b1">not played yet</p></div></div>
+<div class="row three">
+<div class="pic"><video id="v2" src="bbb-480p-3s.mp4" width="240" height="135" muted preload="auto"></video>the video</div>
+<div class="pic"><canvas id="c2" width="240" height="135"></canvas>its copy, upside down</div>
+<div class="pic"><canvas id="c2b" width="240" height="135"></canvas>that copy, turned back</div>
+<div class="all"><p><b>2.</b> This one never plays. Press <b>Next</b> a few times: each
+press moves the video on by half a second (after two seconds, back to the start)
+and copies the picture it lands on. The
+<b>first and the last</b> picture are the same one each time; the middle one is the
+same, standing on its head.</p>
+<button id="next">Next</button><p class="box" id="b2">press Next</p></div></div>
+<div class="row three"><video id="v3" width="280" height="158" muted preload="auto"></video>
+<canvas id="c3" width="280" height="158"></canvas>
+<div class="all"><p><b>3.</b> Nothing to press, but this row needs <b>two servers</b>, both
+started before the page is opened. On the machine that has the os64 sources, in
+their folder, in one window and then in another:</p>
+<p><code>python3 tools/pages_serve.py --port <span id="p1">8731</span></code><br>
+<code>python3 tools/pages_serve.py --port <span id="p2">8732</span></code></p>
+<p>This page comes from the first and the video from the second, which does not say
+the page may have it: the page may show a copy, and may not read what is in it. Both
+pictures are there and the box is green.</p>
+<p class="box" id="b3">waiting for the second server</p></div></div>
+</main>
+<script>
+function $(id) { return document.getElementById(id); }
+function say(row, good, words) { var b = $('b' + row); b.textContent = words; b.className = good ? 'box right' : 'box'; }
+// 1: a copy for every frame the page draws, and what the copies cost.
+var v1 = $('v1'), x1 = $('c1').getContext('2d'), copies = 0, moved = 0, last = -1, slowest = 0, spent = 0;
+function copy() {
+  var began = performance.now();
+  x1.drawImage(v1, 0, 0, 280, 158);
+  var took = performance.now() - began, now = 0, d;
+  if (v1.paused) return;
+  copies++; spent += took; slowest = Math.max(slowest, took);
+  if (copies % 15 === 0) {
+    d = x1.getImageData(0, 0, 280, 158).data;
+    for (var i = 0; i < d.length; i += 404) now = (now * 31 + d[i]) % 1000003;
+    if (now !== last) moved++;
+    last = now;
+    say(1, moved > 2, copies + ' copies, ' + (spent / copies).toFixed(1) + ' ms each, the slowest ' + slowest.toFixed(1) + ' ms');
+  }
+  requestAnimationFrame(copy);
+}
+$('play').onclick = function () {
+  if (v1.paused) v1.play().then(function () { $('play').textContent = 'Pause'; requestAnimationFrame(copy); },
+                                function (e) { say(1, false, 'it would not play: ' + e.name); });
+  else { v1.pause(); $('play').textContent = 'Play'; copy(); }
+};
+$('size').onclick = function () {
+  var big = v1.width === 280;
+  v1.width = big ? 400 : 280; v1.height = big ? 225 : 158;
+  $('size').textContent = big ? 'Smaller' : 'Bigger';
+};
+// 2: a bitmap of the picture each jump ends on, turned over. Half a second
+// later, with the picture long on the screen, the page draws the video itself
+// and holds the copy, turned back, against it point by point. The copy of the
+// jump before is held against it too: unless that one differs, the comparison
+// could not have told a wrong picture, and the box stays red.
+var v2 = $('v2'), x2 = $('c2').getContext('2d'), x2b = $('c2b').getContext('2d'), jumps = 0, before = null;
+function full(draw) {
+  var x = document.createElement('canvas').getContext('2d');
+  x.canvas.width = v2.videoWidth; x.canvas.height = v2.videoHeight;
+  draw(x);
+  return x.getImageData(0, 0, v2.videoWidth, v2.videoHeight).data;
+}
+function turned(x, picture) {
+  x.setTransform(1, 0, 0, -1, 0, x.canvas.height);
+  x.drawImage(picture, 0, 0, x.canvas.width, x.canvas.height);
+  x.setTransform(1, 0, 0, 1, 0, 0);
+}
+// Points that differ by more than a shade, in a hundred.
+function apart(a, b) {
+  var n = 0, all = 0;
+  for (var i = 0; i < a.length; i += 28, all++)
+    if (Math.abs(a[i] - b[i]) > 24 || Math.abs(a[i + 1] - b[i + 1]) > 24 || Math.abs(a[i + 2] - b[i + 2]) > 24) n++;
+  return 100 * n / all;
+}
+function still() {
+  var jump = jumps;
+  createImageBitmap(v2, {imageOrientation: 'flipY'}).then(function (b) {
+    x2.drawImage(b, 0, 0, 240, 135);
+    turned(x2b, b);
+    var size = b.width === v2.videoWidth && b.height === v2.videoHeight;
+    var copied = full(function (x) { turned(x, b); }), last = before;
+    b.close();
+    before = copied;
+    if (last === null) return;
+    say(2, false, 'comparing');
+    setTimeout(function () {
+      if (jump !== jumps) return;
+      var shown = full(function (x) { x.drawImage(v2, 0, 0); }), off = apart(copied, shown), old = apart(last, shown);
+      say(2, size && off < 1 && old > 5, 'At ' + v2.currentTime.toFixed(1) + ' seconds the copy, turned back, was compared with the picture the video shows: '
+        + off.toFixed(1) + ' points in a hundred differ' + (off < 1 ? '. ' : ', so it is another picture. ') + 'The copy from the press before differs in '
+        + old.toFixed(1) + (old > 5 ? ', so a wrong picture would be found out.' : ', too few to tell a wrong picture by.') + (size ? '' : ' The copy is not the size of the video.'));
+    }, 500);
+  }).catch(function (e) { say(2, false, e.name + ': ' + e.message); });
+}
+v2.addEventListener('canplay', still, {once: true});
+v2.addEventListener('seeked', still);
+// Up to two seconds: the clip's pictures half a second apart look alike after it.
+$('next').onclick = function () { v2.currentTime = (++jumps % 5) / 2; };
+// 3: the same file from the port after this one.
+var v3 = $('v3'), x3 = $('c3').getContext('2d');
+if (location.protocol === 'file:') say(3, false, 'not tried: it wants this page opened from a server');
+else {
+  var port = Number(location.port || 80);
+  $('p1').textContent = port; $('p2').textContent = port + 1;
+  v3.onerror = function () { say(3, false, 'the second server, on port ' + (port + 1) + ', did not answer: start it and reload the page'); };
+  v3.addEventListener('canplay', function () {
+    x3.drawImage(v3, 0, 0, 280, 158);
+    try { x3.getImageData(0, 0, 1, 1); say(3, false, 'the page could read it, and may not'); }
+    catch (e) { say(3, e.name === 'SecurityError', 'shown, and reading it is refused: ' + e.name); }
+  }, {once: true});
+  v3.src = location.protocol + '//' + location.hostname + ':' + (port + 1) + location.pathname.replace(/[^\/]*$/, 'bbb-480p-3s.mp4');
+}
+</script>

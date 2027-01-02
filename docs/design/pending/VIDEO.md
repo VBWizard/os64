@@ -20,7 +20,7 @@ product video, or a link straight to the file.
 | MP4 / H.264 (8-bit 4:2:0) with AAC or no sound | Media Source Extensions (script-fed streams: the big video sites; built since, MEDIA_SOURCE.md) |
 | the picture in its box, at frame pace, in step with the sound | WebM, VP9; AV1 (a second decoder port, dav1d) |
 | `poster`, `videoWidth`/`videoHeight`, `object-fit` | captions drawn over the picture |
-| `<video controls>` over the picture; a page for a linked video file | `drawImage(video)` into a canvas, `requestVideoFrameCallback` |
+| `<video controls>` over the picture; a page for a linked video file | `drawImage(video)` into a canvas (built since, IMAGE_BITMAP.md § Slice 3), `requestVideoFrameCallback` |
 | silent files and muted clips, at their true cost | picture-in-picture, 10-bit and HDR |
 | full screen (§ 9; its last slice, Rulings 4) | protected (DRM) streams: not planned |
 
@@ -280,9 +280,10 @@ sound never waits on the caller's thread.** What that rule moved:
   box out of view, a page busy laying out) has the clock's overdue
   pictures retired by the picture thread, on a timed wait while playing
   (S1); a picture owed after a seek or the open lands unshown, and at the
-  end the last picture goes once its time is over, so the end comes with
-  nobody watching. `/tests/gplaytest` steps 2, 7 (covered and muted) and
-  8 (covered, no sound) are the proof.
+  end the last picture leaves the queue once its time is over, so the end
+  comes with nobody watching, and is kept for the next frame call.
+  `/tests/gplaytest` steps 2, 7 (covered and muted) and 8 (covered, no
+  sound) are the proof.
 - The media is opened on the decoding thread, never the caller's (a
   probe may read the network); the player is OPENING until it has
   probed.

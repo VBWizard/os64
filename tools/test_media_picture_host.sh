@@ -161,6 +161,7 @@ done
 # themselves and write none.
 gen "${V[@]}" -map 0:v "${X264[@]}" "$work/upright.mp4"
 gen -display_rotation 90 -i "$work/upright.mp4" -c copy "$work/rotated_ccw90.mp4"
+cp tools/bitmap_captures/turned.mp4 "$work/turned.mp4"
 gen "${V[@]}" -vf tinterlace=4 -map 0:v -c:v libx264 -preset ultrafast -flags +ildct+ilme -x264-params tff=1 \
     -pix_fmt yuv420p "$work/interlaced.mp4"
 # Dense pictures beside a sound, past libmedia's eight MiB of kept packets
@@ -200,7 +201,7 @@ run_under() {
             -Wno-unused-function -c $M/$c.c -o "$out/$c.o"
     done
     "${cc[@]}" -I "$work/shim" -I $M -I $M/include -I "$ff/include" -c $M/media_scale.c -o "$out/media_scale.o"
-    "${cc[@]}" -I $M -c $M/media_pcm.c -o "$out/media_pcm.o"
+    "${cc[@]}" -I $M -I $M/include -c $M/media_pcm.c -o "$out/media_pcm.o"
     "${cc[@]}" -I "$work/shim" -I $S/include -DOUTSIDE_SPEEX -DRANDOM_PREFIX=os64_speex -DFLOATING_POINT -DEXPORT= \
         -I $S/upstream/include/speex -c $S/port/resample.c -o "$out/port.o"
     "${cc[@]}" -Wno-sign-compare -DOUTSIDE_SPEEX -DRANDOM_PREFIX=os64_speex -DFLOATING_POINT -DEXPORT= \

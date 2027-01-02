@@ -217,7 +217,10 @@ for program in ('play', 'tests/mediatest'):
 #                                reference to the source (pinned below)
 #   os64_media_scaler_create     the scaler's context and its own canvas
 #   os64_media_scaler_destroy    frame, which holds no pool buffer
-# The convert entry must reach exactly what it names (so a change in how
+#   os64_media_player_still      those scaler calls together: a picture read
+#                                on the player's caller's thread, and let go
+#                                of as any release is, onto the locked list
+# The convert and still entries must reach exactly what they name (so a change in how
 # the disassembly spells a call cannot pass by finding nothing), and no
 # entry may reach an indirect call or jump, whose target the test cannot
 # follow.
@@ -299,7 +302,8 @@ def media_reached(entry):
 
 
 for entry in ('os64_media_picture_release', 'os64_media_next', 'os64_media_decode', 'os64_media_seek',
-              'os64_media_scaler_convert', 'os64_media_scaler_create', 'os64_media_scaler_destroy'):
+              'os64_media_scaler_convert', 'os64_media_scaler_create', 'os64_media_scaler_destroy',
+              'os64_media_player_still'):
     if entry in media_calls:
         reach = media_reached(entry) & lock_users
         if entry == 'os64_media_next':
@@ -313,6 +317,11 @@ convert_reaches = libav_reached('os64_media_scaler_convert')
 check(convert_reaches == {'sws_scale_frame'},
       f'os64_media_scaler_convert reaches {sorted(convert_reaches)} of libav.so, not exactly the scaler\'s own calls '
       '(libmedia/media.c § THREADS)')
+still_reaches = libav_reached('os64_media_player_still')
+check(still_reaches == {'sws_alloc_context', 'av_frame_alloc', 'sws_free_context', 'av_frame_free',
+                        'sws_scale_frame'},
+      f'os64_media_player_still reaches {sorted(still_reaches)} of libav.so, not exactly the scaler\'s own calls: '
+      'a page\'s thread would touch a decoder\'s pool (libmedia/media.c § THREADS)')
 
 # The FFmpeg half: sws_scale_frame, given a dynamic context and a
 # destination with buffers of its own, references nothing of the source;

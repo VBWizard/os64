@@ -198,16 +198,17 @@ color information and origin-clean state; it does not expose decoder-private
 objects. Handle self-draw overlap with a snapshot or proven overlap-safe
 operation. Image readiness and failure are checked before sampling.
 
-Decoded images, another canvas, rasterized SVG and a future decoded video
-frame can use this boundary. Video decoders may produce planar YUV and their
+Decoded images, another canvas, rasterized SVG and a decoded video frame
+can use this boundary. Video decoders may produce planar YUV and their
 own retained frame storage: do not force their ownership or native format to
 be a Canvas ARGB allocation. An adapter can convert/upload a view when a
 consumer needs it. Initial implementation supports the formats actually
 used by the browser, while preserving explicit format negotiation.
 
-Canvas drawImage can consume the video frame at the current playback
-position under the [HTML image-source rules](https://html.spec.whatwg.org/multipage/canvas.html#image-sources-for-2d-rendering-contexts).
-That future caller shares scaling, clipping, blending, damage and
+Canvas drawImage consumes the video frame at the current playback
+position under the [HTML image-source rules](https://html.spec.whatwg.org/multipage/canvas.html#image-sources-for-2d-rendering-contexts)
+(IMAGE_BITMAP.md § Slice 3).
+It shares scaling, clipping, blending, damage and
 presentation. Media decoding, streaming, audio and playback synchronization
 remain in media code. The media clock supplies frame deadlines; it is not
 replaced by Canvas's animation timestamps. The browser scheduler coordinates
@@ -500,7 +501,8 @@ Nearest-neighbor and bilinear sampling both clamp to the whole source image;
 the saved smoothing-quality hint uses the same bilinear algorithm at each
 quality level. The current path is unchanged by image drawing.
 
-libdom exposes the three drawImage overloads for HTML canvas and image elements,
+libdom exposes the three drawImage overloads for HTML canvas, image and video
+elements and bitmaps,
 image smoothing state, natural image dimensions, complete/crossOrigin, and
 PNG `toDataURL`. Numeric argument conversion completes before source acquisition
 or painting, so reentrant script changes are observed. The provider loans
@@ -525,8 +527,8 @@ Streaming and coming pages report pending instead of retaining catalog entries
 outside that lifecycle. Wrapped image elements receive load/error tasks through
 both host task dispatch paths. This is a bounded image-source lifecycle, not
 full HTML image loading: unwrapped markup handlers, document-load dependencies,
-srcset/picture selection and Image.decode are follow-up work. An ImageBitmap is
-an image source too (IMAGE_BITMAP.md); a video and OffscreenCanvas are not.
+srcset/picture selection and Image.decode are follow-up work. An ImageBitmap and
+a video are image sources too (IMAGE_BITMAP.md); OffscreenCanvas is not.
 
 libpng's caller-owned writer emits RGBA8 PNG with sRGB and 96-dpi metadata.
 Stored DEFLATE blocks give an exact admission size without an encoder workspace;

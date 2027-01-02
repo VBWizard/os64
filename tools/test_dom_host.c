@@ -439,6 +439,7 @@ static bool dom_cut_end(void) { return cut_end(&binding_cut); }
 #include "test_dom_gpu.inc"
 #include "test_dom_notification.inc"
 #include "test_dom_bitmap.inc"
+#include "test_dom_video_picture.inc"
 #include "test_dom_tt_enforce.inc"
 #include "test_dom_tt.inc"
 #include "test_dom_link_ask.inc"
@@ -1571,6 +1572,7 @@ int main(int argc, char **argv)
     if(dom_part("resize")){dom_resize_cases();}
     if(dom_part("web-audio")){dom_audio_buffer_cases();}
     if(dom_part("media")){dom_media_cases();}
+    if(dom_part("video-picture")){dom_video_picture_cases();}
     if(dom_part("mse")){dom_mse_cases();}
     if(dom_part("mse-frame")){dom_mse_frame_cases();}
     if(dom_part("fullscreen")){dom_fullscreen_cases();}

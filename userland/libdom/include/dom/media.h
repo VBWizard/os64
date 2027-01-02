@@ -59,6 +59,26 @@ typedef enum {
  * attribute, HTML's hint): the length and form only, or the whole. */
 typedef enum { OS64_DOM_MEDIA_PRELOAD_METADATA, OS64_DOM_MEDIA_PRELOAD_AUTO } os64_dom_media_preload_t;
 
+/* A video's picture lent to a canvas: the one it shows now, in pixels of
+ * the binding's. `width` by `height` is the size asked, the element's
+ * videoWidth by videoHeight; `pixels`, aligned to 64 bytes, takes that many
+ * opaque premultiplied ARGB pixels with no row padding, or is NULL to ask
+ * only whether there is a picture. `number` names the picture `pixels`
+ * holds, 0 for none: one that is still the picture shown is left as it is.
+ * The host sets `number`, and `origin_clean`: whether the page may read
+ * the pixels back. */
+typedef struct {
+    uint32_t *pixels;
+    uint32_t width, height;
+    uint64_t number;
+    bool origin_clean;
+} os64_dom_media_still_t;
+typedef enum {
+    OS64_DOM_MEDIA_STILL_NONE,      /* no picture is shown */
+    OS64_DOM_MEDIA_STILL_READY,
+    OS64_DOM_MEDIA_STILL_REFUSED,   /* there is one, and it could not be had: no memory */
+} os64_dom_media_still_answer_t;
+
 typedef struct {
     void *opaque;
     /* Begin loading `url` (absolute) for `node`; NULL when it cannot begin
@@ -98,6 +118,18 @@ typedef struct {
      * none. */
     void (*failed)(void *opaque, const os64_html_node_t *node, void *session, const char *reference, int code,
                    const char *why);
+    /* The session's picture of this moment (os64_dom_media_still_t), asked
+     * inside a script's call and answered before it returns. NULL lends
+     * none. */
+    os64_dom_media_still_answer_t (*still)(void *opaque, void *session, os64_dom_media_still_t *still);
+    /* No still has been asked for in a while: what the host keeps to make
+     * the next may go. Not told before a close. NULL hears nothing. */
+    void (*still_rest)(void *opaque, void *session);
+    /* `node`'s picture, `width` by `height`, was there and was not lent for
+     * this browser's own reason, `why`, in English: told once a session,
+     * for the host's record. NULL hears none. */
+    void (*still_refused)(void *opaque, const os64_html_node_t *node, uint32_t width, uint32_t height,
+                          const char *why);
 } os64_dom_media_provider_t;
 
 /* THE FED SOURCE (MEDIA_SOURCE.md § 7, Media Source Extensions): a
@@ -328,6 +360,10 @@ bool os64_dom_media_fire(os64_dom_t *dom, os64_js_outcome_t *outcome);
  * the host's to call whenever a session has news, and at least every
  * 250 ms while one sounds (timeupdate's pace). */
 bool os64_dom_media_due(const os64_dom_t *dom);
+/* When the next turn is owed though no session has news (the host's
+ * now_ms): a picture a canvas took and no longer asks for is let go then.
+ * UINT64_MAX for none. */
+uint64_t os64_dom_media_next(const os64_dom_t *dom);
 /* The controls' side, owner thread, between tasks. The view of `node`'s
  * element (zeroed, duration NaN, and false while it has no state: no
  * member has been reached and no turn has found it). */

@@ -25,6 +25,9 @@ static os64_dom_image_status_t image_acquire_sized(os64_dom_t *dom,const os64_ht
     // one its window has left): its image has no source, so it is asked of
     // nobody and owed no event until it is adopted into one a window shows.
     if(os64_html_node_document(node)!=dom->document->document){view->empty=true;return OS64_DOM_IMAGE_PENDING;}
+    // A video's picture is the media element's to lend, in the same view and
+    // with nothing to give back.
+    if(node->tag==OS64_HTML_TAG_VIDEO)return d_media_still(dom,node,view);
     if(!dom->image_provider.acquire||!d_provider_enter(dom))return OS64_DOM_IMAGE_PENDING;
     *loan=(DImageLoan){dom,dom->image_provider};
     if(width&&height)return loan->provider.acquire_sized?
@@ -580,9 +583,15 @@ static JSValue draw_from_source(JSContext *ctx,os64_dom_t *dom,DValue *e,const o
         os64_dom_image_status_t status=image_acquire(source_owner,source_node,true,&image,&loan);
         if(status!=OS64_DOM_IMAGE_READY) {
             image_release(&loan,&image);
-            return status==OS64_DOM_IMAGE_PENDING?JS_UNDEFINED:
+            // A video with no picture to lend draws nothing, whatever the
+            // reason; one refused is on the host's record (d_media_still).
+            return status==OS64_DOM_IMAGE_PENDING||source_node->tag==OS64_HTML_TAG_VIDEO?JS_UNDEFINED:
                 d_error(ctx,status==OS64_DOM_IMAGE_REFUSED?"QuotaExceededError":"InvalidStateError","Image source is unavailable");
         }
+        // A video's pixels are opaque, so straight and premultiplied are the
+        // same bytes, and libdraw2d has its fast scaling for straight ones
+        // (draw2d_image_route).
+        if(source_node->tag==OS64_HTML_TAG_VIDEO)image.surface.format=DRAW2D_ARGB8_STRAIGHT;
     }
     if(draw) {
         draw->acquired=os64_js_ledger_now();
@@ -630,7 +639,8 @@ static JSValue member_on(JSContext *ctx, os64_dom_t *dom, DValue *e, int argc, J
     bool of_bitmap=d_image_bitmap_view(argv[0],&bitmap.surface,&bitmap.origin_clean);
     const os64_html_node_t *source_node=of_bitmap?NULL:d_node(dom,ctx,argv[0]);
     if(!of_bitmap&&(!source_node||source_node->ns!=OS64_HTML_NS_HTML||
-       (source_node->tag!=OS64_HTML_TAG_CANVAS&&source_node->tag!=OS64_HTML_TAG_IMG)))
+       (source_node->tag!=OS64_HTML_TAG_CANVAS&&source_node->tag!=OS64_HTML_TAG_IMG&&
+        source_node->tag!=OS64_HTML_TAG_VIDEO)))
         return JS_ThrowTypeError(ctx,"Expected a supported Canvas image source");
     unsigned count=argc>=9?8:argc>=5?4:2;double v[8];
     for(unsigned i=0;i<count;++i)if(JS_ToFloat64(ctx,&v[i],argv[i+1])<0)return JS_EXCEPTION;

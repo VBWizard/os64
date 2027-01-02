@@ -199,6 +199,15 @@ int64_t yonder_media_plane_gap_take(yonder_media_t *m);
 // with none. Every view goes back before the session's close.
 bool yonder_media_shown(yonder_media_t *m, os64_media_player_view_t *out);
 void yonder_media_shown_done(yonder_media_t *m, os64_media_player_view_t *view);
+// That picture for a canvas (dom/media.h's `still`), converted here and now
+// at the size asked (os64_media_player_still, whose one wait this thread
+// may make). It picks nothing: the caller has asked for the frame first.
+// An opaque response among the session's taints its pictures for as long as
+// it lives, since a later range may come from elsewhere than the first; a
+// file's are the page's to read only where its images are (picture.c).
+os64_dom_media_still_answer_t yonder_media_still(yonder_media_t *m, os64_dom_media_still_t *still);
+// The converter the stills keep between asks, let go; the next makes one.
+void yonder_media_still_rest(yonder_media_t *m);
 // canPlayType's answer (0, 1 or 2; dom/media.h), libmedia's.
 int yonder_media_can_play(const char *type);
 // The window's turn: frees the closed sessions whose threads have ended.

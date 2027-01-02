@@ -155,7 +155,7 @@ run_under() {
             -DMEDIA_FED_SPARE_MIN=5000 -Dav_frame_alloc=counted_av_frame_alloc \
             -Wno-unused-function -c $M/$c.c -o "$out/$c.o"
     done
-    "${cc[@]}" -I $M -c $M/media_pcm.c -o "$out/media_pcm.o"
+    "${cc[@]}" -I $M -I $M/include -c $M/media_pcm.c -o "$out/media_pcm.o"
     "${cc[@]}" -I "$work/shim" -I $S/include -DOUTSIDE_SPEEX -DRANDOM_PREFIX=os64_speex -DFLOATING_POINT -DEXPORT= \
         -I $S/upstream/include/speex -c $S/port/resample.c -o "$out/port.o"
     "${cc[@]}" -Wno-sign-compare -DOUTSIDE_SPEEX -DRANDOM_PREFIX=os64_speex -DFLOATING_POINT -DEXPORT= \

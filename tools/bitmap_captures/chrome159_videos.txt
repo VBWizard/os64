@@ -1,0 +1,95 @@
+no src, drawImage|nothing drawn [rs 0 ns 0 0x0]
+no src, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+src just set, drawImage|nothing drawn [rs 0 ns 3 0x0]
+src just set, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+at loadedmetadata, drawImage|nothing drawn [rs 4 ns 1 64x48]
+at loadedmetadata, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+at loadeddata, drawImage|nothing drawn [rs 4 ns 1 64x48]
+at loadeddata, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+preload none, drawImage|nothing drawn [rs 0 ns 1 0x0]
+preload none, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+preload metadata, later, drawImage|frame 0, 64x48, right brighter [rs 4 ns 1 64x48]
+preload metadata, later, createImageBitmap|64x48 frame 0, 64x48, right brighter
+at canplay, never in the document, drawImage|nothing drawn [rs 4 ns 1 64x48]
+at canplay, never in the document, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+a moment later, never in the document, drawImage|nothing drawn [rs 4 ns 1 64x48]
+a moment later, never in the document, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+in the document, drawImage|frame 0, 64x48, right brighter [rs 4 ns 1 64x48]
+in the document, createImageBitmap|64x48 frame 0, 64x48, right brighter
+width=128 height=30 attributes, drawImage|frame 0, 64x48, right brighter [rs 4 ns 1 64x48]
+width=128 height=30 attributes, createImageBitmap|64x48 frame 0, 64x48, right brighter
+display none, drawImage|frame 0, 64x48, right brighter [rs 4 ns 1 64x48]
+display none, createImageBitmap|64x48 frame 0, 64x48, right brighter
+just asked to seek to 1.05, drawImage|frame 0, 64x48, right brighter [rs 1 ns 1 64x48 seeking]
+just asked to seek to 1.05, createImageBitmap|64x48 frame 0, 64x48, right brighter
+seeked to 1.05, drawImage|frame 10, 64x48, right brighter [rs 4 ns 1 64x48]
+seeked to 1.05, createImageBitmap|64x48 frame 10, 64x48, right brighter
+at seeking, to 0.35, drawImage|frame 10, 64x48, right brighter [rs 1 ns 1 64x48 seeking]
+at seeking, to 0.35, createImageBitmap|64x48 frame 3, 64x48, right brighter
+seeked to 0.35, drawImage|frame 3, 64x48, right brighter [rs 4 ns 1 64x48]
+seeked to 0.35, createImageBitmap|64x48 frame 3, 64x48, right brighter
+seeked past the end, drawImage|frame 19, 64x48, right darker [rs 4 ns 1 64x48 ended]
+seeked past the end, createImageBitmap|64x48 frame 19, 64x48, right darker
+played to its end|ended
+at ended, drawImage|frame 19, 64x48, right darker [rs 4 ns 1 64x48 ended]
+at ended, createImageBitmap|64x48 frame 19, 64x48, right darker
+after ended, drawImage|frame 19, 64x48, right darker [rs 4 ns 1 64x48 ended]
+after ended, createImageBitmap|64x48 frame 19, 64x48, right darker
+taken out of the document, drawImage|frame 19, 64x48, right darker [rs 4 ns 1 64x48 ended]
+taken out of the document, createImageBitmap|64x48 frame 19, 64x48, right darker
+at emptied, a new src, drawImage|nothing drawn [rs 0 ns 3 0x0]
+at emptied, a new src, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+the new src, at canplay, drawImage|nothing drawn [rs 4 ns 1 64x48]
+the new src, at canplay, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+the new src, later, drawImage|nothing drawn [rs 4 ns 1 64x48]
+the new src, later, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+src taken away and load(), drawImage|nothing drawn [rs 0 ns 3 0x0]
+src taken away and load(), createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+src taken away, later, drawImage|nothing drawn [rs 0 ns 0 0x0]
+src taken away, later, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+playing, the frame drawn is the one of now, to two|true
+playing, twice in a task|true
+playing, the bitmap is the picture of its call, to two|true
+paused, drawn twice 300 ms apart|true
+paused, currentTime against the frame, to two|true
+a file that is not there, drawImage|nothing drawn [rs 0 ns 3 0x0]
+a file that is not there, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+an error after a picture, drawImage|nothing drawn [rs 0 ns 3 0x0]
+an error after a picture, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+a sound alone, drawImage|nothing drawn [rs 4 ns 1 0x0]
+a sound alone, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+an audio element, drawImage|throws TypeError
+an audio element, createImageBitmap|rejects TypeError: Failed to execute 'createImageBitmap' on 'Window': The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.
+pixels twice as wide as tall, drawImage|frame 0, 128x48, right brighter [rs 4 ns 1 128x48]
+pixels twice as wide as tall, createImageBitmap|128x48 frame 0, 128x48, right brighter
+pixels twice as wide, a crop of 10,0,20,10|20x10 frame 0, 20x10, right darker
+a turned one, drawImage|frame 21, 48x64, right darker [rs 4 ns 1 48x64]
+a turned one, createImageBitmap|48x64 frame 21, 48x64, right darker
+a turned one, its corners|light,light,dark,dark
+another origin, drawImage|tainted SecurityError [rs 4 ns 1 64x48]
+another origin, createImageBitmap|64x48 tainted SecurityError
+another origin, toDataURL|SecurityError
+another origin, crossOrigin, allowed, drawImage|frame 0, 64x48, right brighter [rs 4 ns 1 64x48]
+another origin, crossOrigin, allowed, createImageBitmap|64x48 frame 0, 64x48, right brighter
+another origin, no crossOrigin, allowed, drawImage|tainted SecurityError [rs 4 ns 1 64x48]
+another origin, no crossOrigin, allowed, createImageBitmap|64x48 tainted SecurityError
+another origin, crossOrigin, not allowed, drawImage|nothing drawn [rs 0 ns 3 0x0]
+another origin, crossOrigin, not allowed, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+a blob: address, drawImage|frame 0, 64x48, right brighter [rs 4 ns 1 64x48]
+a blob: address, createImageBitmap|64x48 frame 0, 64x48, right brighter
+fed by MediaSource, drawImage|frame 0, 64x48, right brighter [rs 4 ns 2 64x48]
+fed by MediaSource, createImageBitmap|64x48 frame 0, 64x48, right brighter
+a poster shown, drawImage|nothing drawn [rs 4 ns 1 64x48]
+a poster shown, createImageBitmap|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.
+a poster, after a seek, drawImage|frame 5, 64x48, right brighter [rs 4 ns 1 64x48]
+a poster, after a seek, createImageBitmap|64x48 frame 5, 64x48, right brighter
+a poster, played and paused|a frame, 64x48, right brighter
+drawImage with nine arguments, left and right|0,true,0
+drawImage with five|0,255,0
+a part past its edge|255,0
+a resize|32x24 frame 0, 32x24, right brighter
+flipY|64x48 frame 0, 64x48, right brighter
+a crop of no width|rejects RangeError: Failed to execute 'createImageBitmap' on 'Window': The crop rect width is 0.
+resizeWidth 0|rejects InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The options's resizeWidth or resizeHeight is 0.
+createPattern|[object CanvasPattern] 0 0
+createPattern, no src|[object CanvasPattern]

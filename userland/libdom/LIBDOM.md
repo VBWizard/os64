@@ -1818,7 +1818,8 @@ the callback) and are dropped with the page.
 the bytes a page keeps (`kept.c`), written before the object exists and only
 read after, so `drawImage` borrows it. An img's picture is the image
 provider's, borrowed for the call (`d_image_borrow`), an SVG's at the size
-asked (`acquire_sized`); a Blob's is the bitmap decoder's
+asked (`acquire_sized`), and a video's the one it shows, kept between asks by
+`media.c` (`d_media_still`, `dom/media.h`'s `still`); a Blob's is the bitmap decoder's
 (`os64_dom_set_bitmap_decode`, `dom/canvas.h`), polled in the media turn and
 answered in a task by `os64_dom_media_fire`, in the order asked. In a worker,
 which has no media queue, each Blob asked is one of the binding's messages.
@@ -2428,11 +2429,11 @@ and `D_PROTO_AUDIO` under it), `MediaError`, `TimeRanges`, the `Audio`
 factory, and the media events' handlers on window, Element and Document
 (`onerror`, which a media element hears too, is every element's, § P2a's
 rows). `video.c` adds `HTMLVideoElement`
-(`D_PROTO_VIDEO`, under the media kind) AS A STAND-IN THAT PLAYS NO VIDEO
-(§ Y.4): a video element is a media element through all of this, plays a
-sound file as an audio does, and has its own `width`, `height`, `poster`
-and `playsInline`, with `videoWidth` and `videoHeight` always 0. HTML's half of the element is kept here and
-the sound is the host's (`dom/media.h`'s provider: open a resource, play,
+(`D_PROTO_VIDEO`, under the media kind): a video element is a media element
+through all of this, and has its own `width`, `height`, `poster` and
+`playsInline`, and `videoWidth` and `videoHeight`, the picture's size as shown
+(0 until its metadata is known, and for a sound). HTML's half of the element is kept here and
+the sound and the picture are the host's (`dom/media.h`'s provider: open a resource, play,
 pause, seek, the gain and loop, and its facts). Each element the document
 holds, and each a script reaches through a media member or gives a src,
 has a record that holds its node: networkState, readyState and the

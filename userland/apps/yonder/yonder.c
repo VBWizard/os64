@@ -12369,10 +12369,11 @@ static const char *const kPaintStage[PS_COUNT] = {
 // DEADLINE_RETRY_MS later when the loop meets it itself (pictures_schedule),
 // so a source counted often here is rings that may do no work. "frames" is
 // frame work whose time is still to come (frame_plan_step), an intersection
-// observer's delay, a pointer cancel owed, and the shown page's view step
-// once it is due (os64_dom_view_owed). The retry is a tick of the system
-// clock: the loop that owes the moment comes round within it, and
-// no oftener than the clock that wakes the ticker.
+// observer's delay, a pointer cancel owed, a canvas's video picture to let
+// go (os64_dom_media_next), and the shown page's view step once it is due
+// (os64_dom_view_owed). The retry is a tick of the system clock: the loop
+// that owes the moment comes round within it, and no oftener than the clock
+// that wakes the ticker.
 #define DEADLINE_RETRY_MS 10
 typedef enum {
     PAST_SETTLE, PAST_ARRIVAL, PAST_STREAM, PAST_TIMERS, PAST_PICTURES, PAST_FRAMES, PAST_DOWNLOADS, PAST_COUNT
@@ -12521,10 +12522,11 @@ static struct {
     } ticked[TICKED_MAX];
     int32_t nticked;
     uint64_t ticked_rest;
-    // The videos' (videos_tick, pane_video): pictures asked for and
-    // answered changed, and each paint of one by the plain path (rows
-    // copied to the window) or the general one (drawn as a picture is);
-    // the main thread's time asking (the pick) and drawing them.
+    // The videos' (videos_tick, pane_video): a frame's asks for a picture,
+    // and the pictures that changed in a box, a canvas's ask among what
+    // moves them (video_frame_taken); each paint of one by the plain path
+    // (rows copied to the window) or the general one (drawn as a picture
+    // is); the main thread's time in a frame's asks and drawing them.
     uint64_t video_frames, video_pictures, video_plain, video_general;
     uint64_t video_ask_us, video_draw_us;
     // The paints a video covered (view_paint_parts): those that began at the
@@ -22431,6 +22433,9 @@ static void pictures_schedule(void)
     // delay runs out, whether or not anything moves (intersections_turn).
     if (!g.covered)
         deadline_offer(&d, yonder_scripts_intersections_next(g.page.scripts), PAST_FRAMES);
+    // A video's picture a canvas took and no longer asks for, let go by the
+    // media turn: an idle page has nothing else to wake it.
+    deadline_offer(&d, yonder_scripts_media_next(g.page.scripts), PAST_FRAMES);
     // The root's view step while it has something to tell, which the script
     // turn takes once its cadence allows: what a layout or a scroll late in
     // the pass moved, the next of several events, a scrollIntoView promise,
@@ -25293,10 +25298,12 @@ static void keys_turn(void)
 // and can be seen, each frame of the display asks the player for the
 // picture at that frame's blank and marks the box when it changed
 // (videos_tick). One that cannot be seen is not asked: its player retires
-// what the clock passes, and its sound plays on.
+// what the clock passes, and its sound plays on. A script that copies a
+// video to a canvas asks for the picture too, seen or not
+// (video_still_pick).
 // A video's session opened (media_open): one past VIDEOS_MAX plays (its
 // player converts at the picture's own size until a paint tells another,
-// media.c) and draws no picture.
+// media.c) and draws no picture in its box.
 static void video_add(const os64_html_node_t *node, yonder_media_t *session)
 {
     for (int32_t i = 0; i < VIDEOS_MAX; i++)
@@ -25814,12 +25821,42 @@ static os64_gui_rect_t video_frame_mark(const Video *v, os64_gui_rect_t part)
     return part;
 }
 
+// `v`'s box at `part` marked for a new picture of its own.
+static void video_picture_mark(const Video *v, os64_gui_rect_t part)
+{
+    s_video_marking = true;
+    s_frame_marking = (int32_t)(v - s_videos);
+    mark_part(part);
+    s_frame_marking = -1;
+    s_video_marking = false;
+}
+
+// A frame call's answer that says `changed`, taken: the pixels the last one
+// gave are the player's again, so `frame` names the new ones whoever asked,
+// and the box, if it is on the view, is marked for them: only the part its
+// copy writes, when the video is a cover, its poster was not what the box
+// last painted, and no backdrop reader may read the box (video_frame_mark).
+static void video_frame_taken(Video *v, const os64_media_player_frame_t *fr)
+{
+    // A picture answered while the plane is asked for, starting or on
+    // may be retired by its show thread; one answered after `frame` was
+    // handed back is the page's to keep.
+    if (!v->plane_asked || v->plane_state == OS64_MEDIA_PLANE_REFUSED || v->plane_state == OS64_MEDIA_PLANE_ENDED)
+        v->frame_fresh = true;
+    if (fr->w == v->asked_w && fr->h == v->asked_h)
+        v->sizing = 0;              // the picture at the size told
+    v->frame = *fr;
+    s_cost.video_pictures++;
+    os64_gui_rect_t part;
+    if (!video_on_view(v, &part))
+        return;
+    lt_mark(g.page.diag, YONDER_LT_MARK_PICTURE);
+    video_picture_mark(v, video_frame_mark(v, part));
+}
+
 // In an open frame of the display: each video that wants it is asked for
 // the picture shown at the blank a publish now is seen at (the answer's
-// blank plus one period), and its box marked when the picture changed —
-// only the part its copy writes, when the video is a cover, its poster was
-// not what the box last painted, and no backdrop reader may read the box
-// (video_frame_mark).
+// blank plus one period), and its box marked when the picture changed.
 static bool planes_placed_any(void);
 
 static void videos_glass_watch(void);
@@ -25868,11 +25905,7 @@ static void videos_tick(void)
             v->polled_serial = serial;
             s_cost.video_pictures++;
             lt_mark(g.page.diag, YONDER_LT_MARK_PICTURE);
-            s_video_marking = true;
-            s_frame_marking = i;
-            mark_part(part);
-            s_frame_marking = -1;
-            s_video_marking = false;
+            video_picture_mark(v, part);
             continue;
         }
         os64_media_player_frame_t fr;
@@ -25880,27 +25913,38 @@ static void videos_tick(void)
         int64_t began = os64_micros();
         (void)yonder_media_frame(v->session, blank, period, &fr);
         s_cost.video_ask_us += (uint64_t)(os64_micros() - began);
-        if (!fr.changed)
-            continue;
-        // A picture answered while the plane is asked for, starting or on
-        // may be retired by its show thread; one answered after `frame` was
-        // handed back is the page's to keep.
-        if (!v->plane_asked || v->plane_state == OS64_MEDIA_PLANE_REFUSED || v->plane_state == OS64_MEDIA_PLANE_ENDED)
-            v->frame_fresh = true;
-        if (fr.w == v->asked_w && fr.h == v->asked_h)
-            v->sizing = 0;          // the picture at the size told
-        v->frame = fr;
-        s_cost.video_pictures++;
-        lt_mark(g.page.diag, YONDER_LT_MARK_PICTURE);
-        part = video_frame_mark(v, part);
-        s_video_marking = true;
-        s_frame_marking = i;
-        mark_part(part);
-        s_frame_marking = -1;
-        s_video_marking = false;
+        if (fr.changed)
+            video_frame_taken(v, &fr);
     }
     if (asked || planes_placed_any())
         video_rate_say();
+}
+
+// The picture `session`'s video shows now, picked for a canvas about to
+// take it (media_still): the pick a frame of the display would make for
+// the next blank, so one nobody watches (in no document, not displayed,
+// covered) moves on when a script asks for it. While its plane is on the
+// show thread paces it, and there is nothing to pick.
+static void video_still_pick(yonder_media_t *session)
+{
+    Video *v = NULL;
+    for (int32_t i = 0; i < VIDEOS_MAX && v == NULL; i++)
+        if (s_videos[i].node != NULL && s_videos[i].session == session)
+            v = &s_videos[i];
+    if (v != NULL && v->plane_state == OS64_MEDIA_PLANE_ON)
+        return;
+    int64_t blank = (int64_t)frame_plan_next_blank_us(&s_frames, (uint64_t)os64_micros());
+    int64_t period = s_frames.period_us > 0 ? (int64_t)s_frames.period_us : 16667;
+    // Twice when the first moved it: a player with none shown yet answers
+    // its first picture, and the next pick the one that is due.
+    os64_media_player_frame_t fr;
+    (void)yonder_media_frame(session, blank, period, &fr);
+    bool changed = fr.changed;
+    if (changed)
+        changed = yonder_media_frame(session, blank, period, &fr);
+    // One past VIDEOS_MAX has no box drawn, so nothing keeps its answer.
+    if (v != NULL && changed)
+        video_frame_taken(v, &fr);
 }
 
 // ── Videos on planes (VIDEO_PLANE.md § 5) ──────────────────────────────
@@ -29343,6 +29387,26 @@ static void media_failed_told(void *opaque, const os64_html_node_t *node, void *
     media_failed((uint64_t)(uintptr_t)opaque, NULL, node, reference, code >= 1 && code <= 4 ? kClass[code] : "error",
                  why);
 }
+static os64_dom_media_still_answer_t media_still(void *opaque, void *session, os64_dom_media_still_t *still)
+{
+    (void)opaque;
+    video_still_pick(session);
+    return yonder_media_still(session, still);
+}
+static void media_still_rest(void *opaque, void *session) { (void)opaque; yonder_media_still_rest(session); }
+// A video's picture a canvas asked for and this browser did not lend, on
+// its page's record as an image bitmap's refusal is.
+static void media_still_refused(void *opaque, const os64_html_node_t *node, uint32_t width, uint32_t height,
+                                const char *why)
+{
+    yonder_scripts_t *host = scripts_for_window((uint64_t)(uintptr_t)opaque);
+    Page *p = host != NULL ? page_of_host(host) : NULL;
+    char element[32], refusal[128], said[176];
+    media_element_name(node, element, sizeof(element));
+    yonder_bitmap_refusal(refusal, sizeof(refusal), width, height, why);
+    os64_snprintf(said, sizeof(said), "%s, for a canvas: %s", element, refusal);
+    yonder_diag_failed(p != NULL ? frames_diag(p) : NULL, "video picture", said);
+}
 static bool media_activated(void *opaque)
 {
     yonder_scripts_t *host = scripts_for_window((uint64_t)(uintptr_t)opaque);
@@ -29578,7 +29642,8 @@ static yonder_scripts_t *scripts_host(os64_html_document_t *doc, os64_page_state
         .draw_image_observer = s_ledger == YONDER_LEDGER_PROFILE ? count_image_draw : NULL,
         .images={canvas_source,canvas_source_release,doc,image_sources_update,canvas_source_answers,canvas_source_sized,canvas_bitmap_refused},
         .media = {(void *)(uintptr_t)serial, media_open, media_close, media_play, media_pause, media_seek,
-                  media_settings, media_facts, media_activated, media_can_play, media_failed_told},
+                  media_settings, media_facts, media_activated, media_can_play, media_failed_told, media_still,
+                  media_still_rest, media_still_refused},
         .fullscreen = {(void *)(uintptr_t)serial, fs_consume, fs_enter_asked, fs_leave_asked},
         .canvas_text={canvas_text_layout,doc},
         .history = {history_update, history_fragment, history_length, doc},

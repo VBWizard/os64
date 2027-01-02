@@ -130,6 +130,8 @@ void d_task_close(os64_dom_t *dom, const char *task, os64_js_outcome_t *outcome)
     d_safe_point(dom);
 }
 
+uint64_t *d_tasks(os64_dom_t *dom) { return dom->cluster ? &dom->cluster->tasks : &dom->tasks; }
+
 /* A SAFE POINT: a task and its microtasks are over. Outside any dispatch,
  * this binding's dead collections and dead KeyframeEffects are freed (their
  * releases may free nodes). A shared task can abandon audio in any member.
@@ -139,6 +141,7 @@ void d_task_close(os64_dom_t *dom, const char *task, os64_js_outcome_t *outcome)
  * which the suites' leak checks see. */
 void d_safe_point(os64_dom_t *dom)
 {
+    ++*d_tasks(dom);
     size_t dispatching = dom->cluster ? dom->cluster->dispatching : dom->dispatching;
     if (dispatching == 0) {
         d_queries_sweep(dom);

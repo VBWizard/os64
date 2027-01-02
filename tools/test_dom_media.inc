@@ -87,7 +87,7 @@ static void media_failed(void *opaque, const os64_html_node_t *node, void *sessi
 
 static const os64_dom_media_provider_t media_provider = {
     NULL, media_open, media_close, media_play, media_pause, media_seek, media_settings, media_facts,
-    media_is_activated, media_can_play, media_failed,
+    media_is_activated, media_can_play, media_failed, NULL, NULL, NULL,
 };
 
 static DomFixture media_fixture(DomFixture *slot)
