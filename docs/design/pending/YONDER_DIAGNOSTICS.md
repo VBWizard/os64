@@ -1286,14 +1286,15 @@ nothing without it, and says so in the log), keeps each page next to its
 file `<name>.txt`:
 
 - `<name>.html`: the bytes as the parser was fed them, after the
-  transfer's decoding and before the characters'. They are appended to a
-  temporary file as the stream takes them and renamed into place when the
-  parse has had them all, so a page let go before then keeps nothing.
+  transfer's decoding and before the characters'. They are gathered in
+  memory as the stream takes them and written when the parse has had them
+  all, so a page let go before then keeps none of them.
 - `<name>.d/`: each script and sheet the page fetched, as the window
   received it, in the order each came back: `<n>.js` (a script's decoded
   source), `<n>.css` (the bytes a sheet was parsed from). A fetch that
   failed is a line with no file.
-- `<name>.d/index`, written whole again with each new line. Its first line
+- `<name>.d/index`, written whole again as it gains lines, each after the
+  file it names. Its first line
   is `# yonder kept index 2`; more `#` lines say what the rest hold; every
   other line is `<n> TAB <kind> TAB` what that kind carries, numbered 1 to
   N in the order kept, a script's and a sheet's being `<url> TAB
@@ -1332,10 +1333,51 @@ cannot remove it, and its number passed over.
 A step of keeping that fails, or a fresh name whose folder cannot be
 made, ends the keeping of that page,
 is said once a run on the status line and in the log, and leaves the
-plain line `kept: not whole: a step of keeping the page failed` on the
-record. The scripts and
+plain line `kept: not whole: <why>` on the record: a step of keeping the
+page failed, no memory to keep a piece of the page, no thread to write the
+page, or the page is larger than is kept. The scripts and
 sheets kept before it stay, and so do the page's bytes if they were
-already whole.
+already on the disk.
+
+**The lane that writes a kept page** (page_keeper.h; `keep_pages` off
+makes none). The claim's folder apart, no file of a kept page is opened by
+the window's thread: it hands each piece over, with a copy of the bytes,
+and a thread that exists only while something waits writes what there is,
+in the order asked, and rings the window. So a hundred sheets that arrive
+together cost the window a hundred copies, and the disk a hundred files
+and a few writes of the index.
+
+| event | the kept page | the job | the record |
+|---|---|---|---|
+| a claim with `keep_pages`, its folder made | made, held by the record | | `kept lines: 0` |
+| a claim with `keep_pages`, its folder refused, or no memory for the page or the lane | none | | `kept: not whole` |
+| a chunk fed to the parser | | | gathered in the record's buffer; past 64 MiB, or with no memory for it, the page has failed and the buffer goes |
+| the parser has had every byte | one more out | the buffer itself, handed over | |
+| a sheet, script or module reaches the window, or has failed to come | one more out | one allocation: its line of the index, and a copy of its bytes | takes the next number |
+| no memory for a job, or no thread for the lane | failed | let go | |
+| the lane holds 64 MiB | | the window waits until the lane holds nothing, then the job goes | said once a run in the log |
+| the thread takes what waits | | written in order, the index after each run of one page's jobs | |
+| a write fails | failed | it and every later job of the page let go; another page's go on | |
+| the record is written | read | | says what the disk holds: `kept lines:` the index's, `kept: whole` once the page's bytes are there and nothing has failed |
+| the record is written with jobs out | read | | owed one more write, however many such writes there were |
+| the lane's bell, none of an owed record's jobs out | read | | written once more, owed nothing |
+| the record is let go owing nothing | freed | | freed |
+| the record is let go owing a write | held | | parked; freed after that write |
+| yonder leaves | freed | every one written | every owed record written, every parked one freed |
+
+The owed write is the file and its two `kept` lines brought up to date: the
+observations, the timeline and the messages are the milestone's that asked
+too early. `exit_settled` counts a job out, a record parked and a record
+owed a write as work, so a run that ends when yonder is quiet, as one that
+ends when yonder has gone, leaves the folder whole and its record saying
+so. A yonder that is KILLED loses what the lane still held; its record then
+says fewer lines than were fetched, and is true of the disk. The lane's
+rules are held by `tools/test_page_keeper_host.sh` (on threads, under
+ThreadSanitizer and then ASan/UBSan, a refused allocation at each place one
+is made; `--cost` measures what handing a piece over costs) and the
+record's by the scripted-page host's `lane:` cases, which also require that
+the window's thread opens no kept file; `tools/test_page_keeper_mutants.py`
+breaks each.
 
 **A replay does not reproduce what a fetch it never performs decided**:
 pictures and fonts are not kept and never fetched in a replay. So yonder

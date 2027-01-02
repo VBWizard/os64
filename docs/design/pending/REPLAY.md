@@ -69,8 +69,8 @@ Under the diagnostics directory, for a page claimed as `<host>-<nnnn>`:
 | file | written by | when | holds |
 |---|---|---|---|
 | `<name>.txt` | yonder, through the claim | claimed at load start (the placeholder), replaced whole at arrival and at departure | the page record (§ 2) |
-| `<name>.html` | yonder, through the claim | a temporary during the stream, renamed at `stream_finish` | the bytes the parser was fed, after transfer decoding, before character decoding |
-| `<name>.d/index` and `<name>.d/<n>.{js,css,...}` | yonder, through the claim | each product as it reached the window; the index rewritten whole after each | the sub-resources the page fetched, as the window received them (§ 4) |
+| `<name>.html` | yonder, through the claim | once the parser has had every byte, written whole by the lane | the bytes the parser was fed, after transfer decoding, before character decoding |
+| `<name>.d/index` and `<name>.d/<n>.{js,css,...}` | yonder, through the claim | each product in the order it reached the window, written by the lane; the index rewritten whole after the files it names, once for all the lane wrote together | the sub-resources the page fetched, as the window received them (§ 4) |
 | `<name>.net/index.txt` and `<name>.net/<nnnn>.txt` | yonder, through the claim, with `diagnostics_network` on | made at the first message kept; a message's file rewritten whole while it changes, and once more when it ends or the page leaves; the index after them | each message the page's requests sent and what came back (YONDER_DIAGNOSTICS.md § The network record). No replay reads it |
 
 The claim (`yonder_diag_claim`) is the only way any of these names is
@@ -519,7 +519,7 @@ Each is a row in DEBTS.md § The replay corpus.
 | a replay's session history is a new window's | a kept page reached by a reload, Back or Forward, or with entries around it, whose scripts read `history.length` or `history.state`, or whose replay differs by where it is scrolled |
 | `outerWidth` and `outerHeight` answer the harness's root | a kept page whose MISSING lines, or whose layout, depend on the window's outer size |
 | a kept corpus holds script-visible cookies | the day the filesystem has modes, the record is written closed |
-| keep_pages writes on the window's thread | browsing with it on visibly hitching while a page's scripts arrive |
+| the page's record and its messages are written on the window's thread | browsing with diagnostics on visibly hitching, or a slow-task record naming a record's write |
 | a page that navigates replays only as far as going | pages that redirect by script often enough that their incomplete records hide what slices change |
 | pictures and fonts are not fetched on replay | a slice whose work is pictures or fonts wanting the corpus to judge it |
 | modules are kept but not served on replay | a slice whose proof is a module page's replay (a GitHub page drawing, Intl's A2) |
