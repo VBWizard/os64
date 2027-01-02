@@ -1539,7 +1539,8 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
      * the pool, which lets go of what it still holds, the workers' threads
      * joined, then the pages, a window's question
      * the page asked going with its host, which write their records, the
-     * session history the page's own entries are in, the links' end, and
+     * session history the page's own entries are in, the links' end, what
+     * was kept of the page and the record it is owed, and
      * after the departure write, which reads their counts, the canvases'
      * kept draws. */
     clock_step=0;
@@ -1556,6 +1557,7 @@ static RpRan rp_run(const RpLoad *load, rp_lookup_t lookup, void *ctx, RpIndex *
     way_history_clear(&g.way);
     windows_leave();
     ol_end();
+    kept_leave();
     /* The link table is the window's, made at the page's first ask for a
      * window, and yonder's process ending is what lets it go; a run ends a
      * window and not its process, so it goes here, with what the window

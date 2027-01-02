@@ -43,11 +43,14 @@
 // as its parser was fed them, and a directory `<name>.d/` holding each
 // script and sheet the page fetched as the window received it, `<n>.js` and
 // `<n>.css` in the order they came, and an `index` naming them. `<name>` is
-// the page file's name without its `.txt`.
+// the page file's name without its `.txt`. The lane writes them
+// (page_keeper.h): the keepers hand it copies, and the record says what of
+// them is on the disk.
 //
-// Pure apart from the writers (the claim, yonder_diag_write and the
-// keepers) and yonder_diag_next_seq's reading of a directory: no
-// clock, no window.
+// Pure apart from the writers (the claim, yonder_diag_write and
+// yonder_diag_keep_net), yonder_diag_free's removal of a folder nothing was
+// kept in, and yonder_diag_next_seq's reading of a directory: no clock, no
+// window.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -211,9 +214,11 @@ void yonder_diag_layout_stream_add(yonder_diag_t *d, const yonder_layout_stats_t
 // the caller's clock (kept for the caller: this file reads no clock).
 // NULL on no memory.
 yonder_diag_t *yonder_diag_new(const char *url, uint32_t seq, int64_t began_us);
-// Lets the record go. A page's bytes still being kept (keep_bytes without
-// keep_bytes_end) go with it: their temporary file is removed, since a page
-// that never had all its bytes cannot be fed again as it was.
+// Lets the record go. A page's bytes still being gathered (keep_bytes
+// without keep_bytes_end) go with it, since a page that never had all its
+// bytes cannot be fed again as it was; what was handed to the lane is still
+// written. A folder nothing was kept in is removed here, on the caller's
+// thread.
 void yonder_diag_free(yonder_diag_t *d);
 uint32_t yonder_diag_seq(const yonder_diag_t *d);
 int64_t yonder_diag_began(const yonder_diag_t *d);
@@ -421,8 +426,11 @@ typedef struct yonder_diag_claim yonder_diag_claim_t;
 // known to be this claim's: it is removed, or left as a file no reader
 // takes for a page when it cannot be, and its number passed over) and
 // no `<name>.html`, `<name>.d` or `<name>.net` is there, kept or not; with
-// `keep`, `<name>.d/` is then made. The number it ends on is
-// yonder_diag_seq's. A fresh name whose folder cannot be made is claimed
+// `keep`, `<name>.d/` is then made, here and not by the lane, since making
+// it is part of proving the name fresh, and the page is kept through
+// `lane`. The number it ends on is
+// yonder_diag_seq's. A fresh name whose folder cannot be made, or with no
+// memory or no lane (NULL) to keep through, is claimed
 // and nothing of its page is kept. A record that finds no fresh name in
 // YONDER_DIAG_CLAIM_TRIES tries has NO CLAIM, keeps the number it began
 // with, and nothing of it is written. A record claims once: a second call
@@ -432,7 +440,8 @@ typedef struct yonder_diag_claim yonder_diag_claim_t;
 // no claim.
 #define YONDER_DIAG_CLAIM_TRIES 64
 #define YONDER_DIAG_UNCLAIMED (-2)
-int64_t yonder_diag_claim(yonder_diag_t *d, const char *dir, bool keep);
+struct yonder_page_keeper;
+int64_t yonder_diag_claim(yonder_diag_t *d, const char *dir, bool keep, struct yonder_page_keeper *lane);
 // The record's claim; NULL when it has none, which every writer below
 // takes as nothing to write.
 const yonder_diag_claim_t *yonder_diag_claimed(const yonder_diag_t *d);
@@ -443,37 +452,59 @@ const yonder_diag_claim_t *yonder_diag_claimed(const yonder_diag_t *d);
 // own, carrying its nonce. 0, or negative with no claim, with the claimed
 // file gone or another's, or when any step failed (the temporary is then
 // removed).
+//
+// What it says of the page kept is what the lane has put on the disk by
+// now: `kept lines: <n>`, the lines its index holds; `kept: whole` once the
+// page's own bytes are there and no step failed, the fact a replay
+// requires; `kept: not whole: <why>` once one did. A record written while
+// the lane still has some of its page to do is OWED one more write, however
+// many such writes there were: its keeper makes it once the lane is done
+// with that page (yonder_diag_keep_due), and that write is owed nothing.
 int64_t yonder_diag_write(const yonder_diag_claim_t *c);
+// The file write everything kept goes through: `n` bytes whole as `path`,
+// into a temporary file beside it, renamed over it, so a reader never meets
+// half a file. The temporary is removed when a step fails. `fresh`: never
+// over something at `path` already, which fails.
+bool yonder_diag_write_whole(const char *path, const void *bytes, size_t n, bool fresh);
 
 // ── Keeping the page (keep_pages) ──
 //
-// Each answers 0, or negative when nothing more of this page will be kept:
-// the step that failed, and every call after it, since a kept page missing
-// a piece would replay as a different page. The record then carries the
-// plain line `kept: not whole: ...`, which a replay reads. No claim keeps
+// Each hands the lane a copy and answers 0, or negative when nothing more
+// of this page will be kept: once a step has failed, the lane's or the
+// call's own, since a kept page missing a piece would replay as a different
+// page. So a lane's failure is met at the page's next call, or at
+// yonder_diag_keep_state. No claim keeps
 // nothing and answers 0, and a claim made without `keep` has no folder,
 // so its keepers answer as for a failed step.
 
-// The next `n` bytes the page's parser was fed, appended to a temporary
-// file beside `<name>.html`, which is begun at the first call.
+// The next `n` bytes the page's parser was fed, gathered in memory: the
+// whole of a page's bytes is one thing to keep, of at most
+// YONDER_PAGE_KEEPER_BYTES.
 int64_t yonder_diag_keep_bytes(const yonder_diag_claim_t *c, const void *bytes, size_t n);
-// The parser has had all the bytes it will be fed: the temporary file is
-// renamed to `<name>.html` (an empty one for a page of no bytes), never
-// over one there already, which is a failed step, and the record gains
-// `kept: whole`, the fact a replay requires; a later step that fails
-// replaces it with `kept: not whole`.
+// The parser has had all the bytes it will be fed: they go to the lane
+// without another copy, which writes them as `<name>.html` (an empty one
+// for a page of no bytes), never over one there already, which is a failed
+// step.
 int64_t yonder_diag_keep_bytes_end(const yonder_diag_claim_t *c);
+// Whether the record is owed a write (yonder_diag_write), and whether it
+// can be made now, the lane having done with the page.
+bool yonder_diag_keep_owed(const yonder_diag_t *d);
+bool yonder_diag_keep_due(const yonder_diag_t *d);
+// A place in the record for its holder to list it by; NULL until set.
+yonder_diag_t **yonder_diag_link(yonder_diag_t *d);
+// The keepers' answer with nothing to keep: negative once the lane or a
+// keeper failed on this page.
+int64_t yonder_diag_keep_state(const yonder_diag_t *d);
 
 // What a kept sub-resource is: its file's extension, and the word the
 // index names it by.
 typedef enum { YONDER_DIAG_KEPT_SCRIPT, YONDER_DIAG_KEPT_SHEET, YONDER_DIAG_KEPT_MODULE } yonder_diag_kept_t;
 
-// One sub-resource as the window received it: when it came, written whole
-// as the next `<name>.d/<n>.js` (a script's or a module's) or `.css`; when
+// One sub-resource as the window received it: when it came, the next
+// `<name>.d/<n>.js` (a script's or a module's) or `.css`; when
 // its fetch failed (`bytes` NULL), no file, since a replay must fail it as
-// the page saw it fail. The
-// index is written again whole with its line, and the record's `kept lines`
-// fact says how many it holds. `job` is the job's own identity (a
+// the page saw it fail. Its line follows in the
+// index, never before its file is there. `job` is the job's own identity (a
 // script's token, a sheet's yonder_diag_sheet_identity, a module's place in
 // its page's map), so a replay gives
 // two jobs of one kind and address each the outcome its own fetch had;
