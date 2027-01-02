@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "layout.h"
 #include "workbench.h"
 #include "workspace.h"
 #include "startup.h"
@@ -106,9 +107,51 @@ static void drafts(void)
     sbuf_free(&b);
 }
 
+static void layouts(void)
+{
+    q_metrics m = {
+        .button = {0,166,54,161,180,177,80,116,138,151,130,112,137,90,
+                   173,206,135,105,54,81,54,106,144,54,54},
+        .control = 54, .line = 38, .document = 53, .bar = 16, .history = 190, .sql = 82
+    };
+    int min_w, min_h;
+    q_minimum(&m, &min_w, &min_h);
+    assert(min_w > 760 && min_w <= 980 && min_h > 430 && min_h <= 640);
+    const int sizes[][2] = {{760,430},{min_w,min_h},{980,640},{1490,897},{1920,1080}};
+    for (size_t i = 0; i < sizeof(sizes)/sizeof(sizes[0]); ++i) {
+        int w = sizes[i][0], h = sizes[i][1];
+        for (int state = 0; state < 4; ++state) {
+            os64_gui_rect_t b[PANE_COUNT] = {0};
+            q_arrange(&m, w, h, state&1, state&2, b);
+            assert((b[OPEN_DB].y != b[ROLLBACK].y) == (w <= 980));
+            assert(b[OBJECTS].h >= 50 && b[RECENT].h >= 50);
+            if (h >= min_h) {
+                assert(b[QUERY].w >= m.sql);
+                assert(b[EDITOR].h >= m.document+4);
+                assert(b[TABLE].h >= 2*m.document+22+m.bar);
+            }
+            for (int j = 1; j < PANE_COUNT; ++j) {
+                if (!(state&1) && j == PAD) continue;
+                if (!(state&2) && (j == KEEP || j == DISCARD)) continue;
+                os64_gui_rect_t a = b[j];
+                assert(a.x >= 0 && a.y >= 0 && a.w > 0 && a.h > 0);
+                assert(a.x+a.w <= w && a.y+a.h <= h);
+                if (j < QUIT && w >= min_w)
+                    assert(a.w >= m.button[j] && a.h >= m.control);
+                for (int k = j+1; k < PANE_COUNT; ++k) {
+                    os64_gui_rect_t other = b[k];
+                    assert(a.x+a.w <= other.x || other.x+other.w <= a.x ||
+                           a.y+a.h <= other.y || other.y+other.h <= a.y);
+                }
+            }
+        }
+    }
+}
+
 int main(void)
 {
+    layouts();
     arguments();
     drafts();
-    puts("Quarry startup and scratchpad tests passed");
+    puts("Quarry layout, startup and scratchpad tests passed");
 }

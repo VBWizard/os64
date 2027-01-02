@@ -2,7 +2,7 @@
 #include "provider.h"
 #include <sqlite3.h>
 
-enum { WORKSPACE_ID = 0x51525931, WORKSPACE_VERSION = 1 };
+enum { WORKSPACE_ID = 0x51525931, WORKSPACE_VERSION = 2 };
 
 static bool scalar(sqlite3 *db, const char *sql, int *value)
 {
@@ -11,6 +11,22 @@ static bool scalar(sqlite3 *db, const char *sql, int *value)
     bool ok = sqlite3_step(s) == SQLITE_ROW;
     if (ok) *value = sqlite3_column_int(s, 0);
     return sqlite3_finalize(s) == SQLITE_OK && ok;
+}
+
+#define HISTORY_MATCH " WHERE provider=?1 AND path=?2" \
+                      " AND substr(sql,1,64)=substr(?3,1,64) AND sql=?3"
+
+static bool add_retention(sqlite3 *db)
+{
+    // Narrow exact lookups on deep pages without storing a second copy
+    // of each potentially megabyte-sized script. Compare full SQL too.
+    return sqlite3_exec(db,
+        "CREATE TABLE retention(provider TEXT NOT NULL, path TEXT NOT NULL,"
+        " period INTEGER NOT NULL CHECK(period BETWEEN 0 AND 6),"
+        " PRIMARY KEY(provider,path)) STRICT;"
+        "CREATE INDEX history_prefix ON history(provider,path,substr(sql,1,64),id DESC);"
+        "CREATE INDEX history_pins ON history(provider,path) WHERE pinned=1;"
+        "PRAGMA user_version=2", NULL, NULL, NULL) == SQLITE_OK;
 }
 
 // S.4.1 workspaces have the QRY1 application ID and user_version zero.
@@ -22,6 +38,7 @@ static bool initialize(sqlite3 *db)
     if (!scalar(db, "PRAGMA application_id", &id) ||
         !scalar(db, "PRAGMA user_version", &version)) return false;
     if (id == WORKSPACE_ID) {
+        if (version == 1) return add_retention(db);
         if (version != 0) return version == WORKSPACE_VERSION;
         if (!scalar(db, "SELECT EXISTS(SELECT id,provider,path FROM recents)", &occupied))
             return false;
@@ -46,8 +63,8 @@ static bool initialize(sqlite3 *db)
         " provider TEXT NOT NULL, path TEXT NOT NULL, sql TEXT NOT NULL,"
         " last_used INTEGER NOT NULL DEFAULT (unixepoch()),"
         " pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))) STRICT;"
-        "CREATE INDEX history_target ON history(provider,path,id DESC);"
-        "PRAGMA user_version=1", NULL, NULL, NULL) == SQLITE_OK;
+        "CREATE INDEX history_target ON history(provider,path,id DESC);",
+        NULL, NULL, NULL) == SQLITE_OK && add_retention(db);
 }
 
 static sqlite3 *open_workspace(const char *file)
@@ -151,14 +168,14 @@ bool q_recent_dbs(const char *workspace, const char *provider, q_recents *out)
 }
 
 // A file at the workspace path may be unrelated or from a newer Quarry.
-// Recognize both supported versions without initializing or migrating it.
+// Recognize supported versions without initializing or migrating it.
 static bool active_workspace(sqlite3 *db)
 {
     int id, version;
     return db && sqlite3_get_autocommit(db) &&
            scalar(db, "PRAGMA main.application_id", &id) && id == WORKSPACE_ID &&
            scalar(db, "PRAGMA main.user_version", &version) &&
-           (version == 0 || version == WORKSPACE_VERSION);
+           version >= 0 && version <= WORKSPACE_VERSION;
 }
 
 bool q_sqlite_remember_workspace(sqlite3 *db, const char *path)
@@ -193,34 +210,137 @@ static bool history_setting(sqlite3 *db, int *enabled)
            (*enabled == 0 || *enabled == 1);
 }
 
+static bool retention(sqlite3 *db, const char *provider, const char *path, enum q_period *out)
+{
+    sqlite3_stmt *s = NULL;
+    bool ok = target(db, &s, "SELECT period FROM retention WHERE provider=?1 AND path=?2",
+                     provider, path);
+    if (ok) {
+        int rc = sqlite3_step(s);
+        if (rc == SQLITE_DONE) *out = Q_FOREVER;
+        else if (rc == SQLITE_ROW && sqlite3_column_type(s, 0) == SQLITE_INTEGER &&
+                 sqlite3_column_int64(s, 0) >= 0 && sqlite3_column_int64(s, 0) < Q_PERIODS)
+            *out = (enum q_period)sqlite3_column_int(s, 0);
+        else ok = false;
+    }
+    return sqlite3_finalize(s) == SQLITE_OK && ok;
+}
+
+static bool expire(sqlite3 *db, const char *provider, const char *path, enum q_period period)
+{
+    if (period == Q_FOREVER) return true;
+    // Calendar subtraction clamps to the last day of a shorter month.
+    static const char *const ages[Q_PERIODS] = {
+        NULL, "-1 day", "-7 days", "-1 month", "-3 months", "-6 months", "-1 year"
+    };
+    sqlite3_stmt *s = NULL;
+    bool ok = target(db, &s,
+        "DELETE FROM history WHERE provider=?1 AND path=?2 AND pinned=0"
+        " AND last_used < unixepoch('now',?3,'floor')"
+        " AND NOT EXISTS(SELECT 1 FROM history p WHERE p.provider=?1 AND p.path=?2"
+        " AND p.pinned=1 AND p.sql=history.sql)", provider, path) &&
+        sqlite3_bind_text(s, 3, ages[period], -1, SQLITE_STATIC) == SQLITE_OK &&
+        sqlite3_step(s) == SQLITE_DONE;
+    return sqlite3_finalize(s) == SQLITE_OK && ok;
+}
+
+bool q_set_retention(const char *workspace, const char *provider, const char *path,
+                     enum q_period previous, enum q_period next)
+{
+    if (!valid_path(path) || (unsigned)next >= Q_PERIODS) return false;
+    sqlite3 *db = open_workspace(workspace);
+    if (!db) return false;
+    int enabled;
+    enum q_period current;
+    sqlite3_stmt *s = NULL;
+    bool ok = history_setting(db, &enabled) && enabled &&
+        retention(db, provider, path, &current) && current == previous &&
+        target(db, &s, "INSERT INTO retention(provider,path,period) VALUES(?1,?2,?3)"
+               " ON CONFLICT(provider,path) DO UPDATE SET period=excluded.period", provider, path) &&
+        sqlite3_bind_int(s, 3, next) == SQLITE_OK && sqlite3_step(s) == SQLITE_DONE &&
+        sqlite3_changes(db) == 1;
+    ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+    return finish(db, ok && expire(db, provider, path, next));
+}
+
+bool q_edit_history(const char *workspace, const char *provider, const char *path,
+                    int64_t id, const char *sql, bool was_pinned, bool remove)
+{
+    if (!valid_path(path) || !valid_sql(sql) || !*sql || !id) return false;
+    sqlite3 *db = open_workspace(workspace);
+    if (!db) return false;
+    sqlite3_stmt *s = NULL;
+    int enabled;
+    bool ok = history_setting(db, &enabled) && enabled &&
+        target(db, &s, "SELECT max(id),max(pinned),count(*) FROM history"
+               HISTORY_MATCH, provider, path) &&
+        sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK &&
+        sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int64(s, 0) == id &&
+        sqlite3_column_int(s, 1) == was_pinned;
+    int64_t matches = ok ? sqlite3_column_int64(s, 2) : 0;
+    ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+    if (ok) {
+        // Unpinning starts a fresh interval even if the pin is years old.
+        const char *query = remove ?
+            "DELETE FROM history" HISTORY_MATCH :
+            "UPDATE history SET pinned=?4,last_used=unixepoch()"
+            HISTORY_MATCH;
+        ok = target(db, &s, query, provider, path) &&
+             sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK &&
+             (remove || sqlite3_bind_int(s, 4, !was_pinned) == SQLITE_OK) &&
+             sqlite3_step(s) == SQLITE_DONE && sqlite3_changes64(db) == matches;
+        ok = sqlite3_finalize(s) == SQLITE_OK && ok;
+    }
+    return finish(db, ok);
+}
+
 static bool load_text(const char *workspace, const char *provider, const char *path,
-                      bool history, q_text_reader read, void *user)
+                      q_history_page *page, q_text_reader read, void *user)
 {
     if (!valid_path(path) || !read) return false;
     sqlite3 *db = open_workspace(workspace);
     if (!db) return false;
-    int enabled;
-    if (history) {
-        if (!history_setting(db, &enabled)) return finish(db, false);
+    if (page) {
+        int enabled;
+        page->more = page->enabled = false;
+        page->period = Q_FOREVER;
+        if (page->offset < 0 || !history_setting(db, &enabled)) return finish(db, false);
         if (!enabled) return finish(db, true);
+        page->enabled = true;
+        if (!retention(db, provider, path, &page->period) ||
+            !expire(db, provider, path, page->period)) return finish(db, false);
     }
     sqlite3_stmt *s = NULL;
-    const char *query = history ?
-        // Older workspaces can contain several runs of the same SQL.
-        // Filter before LIMIT so they do not crowd out distinct queries.
-        "SELECT h.id,h.sql FROM history h WHERE h.provider=?1 AND h.path=?2"
+    // Collapse older runs before pagination. A pin on any matching copy
+    // protects the query, while the newest ID determines its position.
+    const char *query = page ?
+        "SELECT h.id,h.sql,EXISTS(SELECT 1 FROM history p WHERE p.provider=?1"
+        " AND p.path=?2 AND p.pinned=1 AND p.sql=h.sql) AS marked"
+        " FROM history h WHERE h.provider=?1 AND h.path=?2"
+        " AND (?3='' OR instr(lower(h.sql),lower(?3))>0) AND (NOT ?4 OR marked)"
         " AND NOT EXISTS(SELECT 1 FROM history newer WHERE newer.provider=?1"
-        " AND newer.path=?2 AND newer.id>h.id AND newer.sql=h.sql)"
-        " ORDER BY h.id DESC LIMIT ?3" :
+        " AND newer.path=?2 AND substr(newer.sql,1,64)=substr(h.sql,1,64)"
+        " AND newer.id>h.id AND newer.sql=h.sql)"
+        " ORDER BY h.id DESC LIMIT ?5 OFFSET ?6" :
         "SELECT 0,sql FROM scratchpads WHERE provider=?1 AND path=?2";
-    bool ok = target(db, &s, query, provider, path) &&
-              (!history || sqlite3_bind_int(s, 3, Q_HISTORY) == SQLITE_OK);
+    bool ok = target(db, &s, query, provider, path);
+    if (ok && page) {
+        ok = sqlite3_bind_text(s, 3, page->search ? page->search : "", -1, SQLITE_STATIC) == SQLITE_OK &&
+             sqlite3_bind_int(s, 4, page->pins_only) == SQLITE_OK &&
+             sqlite3_bind_int(s, 5, Q_HISTORY+1) == SQLITE_OK &&
+             sqlite3_bind_int64(s, 6, page->offset) == SQLITE_OK;
+    }
+    size_t n = 0;
     while (ok) {
         int rc = sqlite3_step(s);
         if (rc == SQLITE_DONE) break;
         if (rc != SQLITE_ROW || sqlite3_column_type(s, 1) != SQLITE_TEXT) {
             ok = false;
             break;
+        }
+        if (page) {
+            if (n == Q_HISTORY) { page->more = true; break; }
+            page->pinned[n++] = sqlite3_column_int(s, 2) != 0;
         }
         const char *sql = (const char *)sqlite3_column_text(s, 1);
         int bytes = sqlite3_column_bytes(s, 1);
@@ -236,15 +356,16 @@ static bool load_text(const char *workspace, const char *provider, const char *p
 }
 
 bool q_load_history(const char *workspace, const char *provider, const char *path,
-                    q_text_reader read, void *user)
+                    q_history_page *page, q_text_reader read, void *user)
 {
-    return load_text(workspace, provider, path, true, read, user);
+    q_history_page first = {0};
+    return load_text(workspace, provider, path, page ? page : &first, read, user);
 }
 
 bool q_load_scratchpad(const char *workspace, const char *provider, const char *path,
                        q_text_reader read, void *user)
 {
-    return load_text(workspace, provider, path, false, read, user);
+    return load_text(workspace, provider, path, NULL, read, user);
 }
 
 bool q_save_scratchpad(const char *workspace, const char *provider, const char *path,
@@ -313,7 +434,7 @@ bool q_record_run(const char *workspace, const char *provider, const char *path,
     bool ok = target(db, &s,
         "SELECT count(*),max(pinned),max(id),"
         " (SELECT max(id) FROM history WHERE provider=?1 AND path=?2)"
-        " FROM history WHERE provider=?1 AND path=?2 AND sql=?3", provider, path) &&
+        " FROM history" HISTORY_MATCH, provider, path) &&
         sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK &&
         sqlite3_step(s) == SQLITE_ROW;
     int64_t matches = ok ? sqlite3_column_int64(s, 0) : 0;
@@ -326,7 +447,7 @@ bool q_record_run(const char *workspace, const char *provider, const char *path,
         // A fresh ID orders runs even within one second. If insertion
         // fails, closing the workspace rolls back the removal too.
         if (matches) {
-            ok = target(db, &s, "DELETE FROM history WHERE provider=?1 AND path=?2 AND sql=?3",
+            ok = target(db, &s, "DELETE FROM history" HISTORY_MATCH,
                         provider, path) &&
                  sqlite3_bind_text(s, 3, sql, -1, SQLITE_STATIC) == SQLITE_OK &&
                  sqlite3_step(s) == SQLITE_DONE && sqlite3_changes64(db) == matches;
