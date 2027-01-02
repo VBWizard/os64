@@ -122,11 +122,11 @@ static void reruns(void)
     assert(q_record_run(file, "SQLite", path, "select 22;", &second));
     assert(q_touch_run(file, "SQLite", path, first, sql));
     snapshot snap = { .expected="select 22;" };
-    assert(q_load_history(file, "SQLite", path, collect_sql, &snap));
+    assert(q_load_history(file, "SQLite", path, NULL, collect_sql, &snap));
     assert(snap.count == 2 && snap.first == second);
     assert(q_record_run(file, "SQLite", path, sql, &id));
     snap = (snapshot){ .expected=sql };
-    assert(q_load_history(file, "SQLite", path, collect_sql, &snap));
+    assert(q_load_history(file, "SQLite", path, NULL, collect_sql, &snap));
     assert(snap.count == 2 && snap.first == id);
     assert(value(file, "SELECT count(*) FROM history") == 2);
     assert(value(file, "SELECT pinned FROM history ORDER BY id DESC LIMIT 1") == 1);
@@ -134,7 +134,7 @@ static void reruns(void)
     // A pre-existing repeat must not hide the pin on its older copy.
     edit(file, "INSERT INTO history(provider,path,sql) VALUES('SQLite','/fruit.db','select 11;')");
     snap.count = 0;
-    assert(q_load_history(file, "SQLite", path, collect_sql, &snap) && snap.count == 2);
+    assert(q_load_history(file, "SQLite", path, NULL, collect_sql, &snap) && snap.count == 2);
     assert(q_record_run(file, "SQLite", path, sql, &id));
     assert(value(file, "SELECT count(*) FROM history") == 2);
     assert(value(file, "SELECT pinned FROM history ORDER BY id DESC LIMIT 1") == 1);
@@ -142,7 +142,7 @@ static void reruns(void)
     for (int i = 0; i < Q_HISTORY; ++i)
         edit(file, "INSERT INTO history(provider,path,sql) VALUES('SQLite','/fruit.db','select 11;')");
     snap.count = 0;
-    assert(q_load_history(file, "SQLite", path, collect_sql, &snap) && snap.count == 2);
+    assert(q_load_history(file, "SQLite", path, NULL, collect_sql, &snap) && snap.count == 2);
     assert(q_record_run(file, "SQLite", path, sql, &id));
     assert(q_record_run(file, "Other", path, sql, &id));
     assert(q_record_run(file, "SQLite", "/other.db", sql, &id));
@@ -154,10 +154,115 @@ static void reruns(void)
     edit(file, "DROP TRIGGER fail_run");
     assert(q_record_run(file, "SQLite", path, sql, &id));
     snap.count = 0;
-    assert(q_load_history(file, "SQLite", path, collect_sql, &snap));
+    assert(q_load_history(file, "SQLite", path, NULL, collect_sql, &snap));
     assert(snap.count == 4 && snap.first == id);
     assert(value(file, "SELECT count(*) FROM history") == 6);
     assert(value(file, "SELECT pinned FROM history ORDER BY id DESC LIMIT 1") == 1);
+}
+
+static void history_prefix(void)
+{
+    char a[96], b[96];
+    memset(a, 'x', 90);
+    a[90] = 0;
+    strcpy(b, a);
+    b[89] = 'y';
+    int64_t first, last;
+    const char *file = "prefix.db", *path = "/fruit.db";
+    assert(q_record_run(file, "SQLite", path, a, &first));
+    assert(q_record_run(file, "SQLite", path, b, &last) && first != last);
+    assert(q_edit_history(file, "SQLite", path, first, a, false, false));
+    q_history_page page = {0};
+    snapshot snap = { .expected=b };
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap));
+    assert(snap.count == 2 && !page.pinned[0] && page.pinned[1]);
+    page.search = "xy";
+    snap.count = 0;
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap));
+    assert(snap.count == 1 && snap.first == last);
+    assert(q_edit_history(file, "SQLite", path, last, b, false, true));
+    assert(value(file, "SELECT count(*) FROM history WHERE pinned=1") == 1);
+}
+
+static void history_tools(void)
+{
+    const char *file = "history.db", *path = "/fruit.db", *old = "SELECT '100%_Pear';";
+    int64_t id, other, latest;
+    assert(q_record_run(file, "SQLite", path, old, &id));
+    assert(q_save_scratchpad(file, "SQLite", path, "", old));
+    assert(q_record_run(file, "SQLite", "/other.db", old, &other));
+    assert(q_record_run(file, "Other", path, old, &other));
+    // Exercise the v1 upgrade with a name collision and a subsequent retry.
+    edit(file, "DROP INDEX history_pins; DROP INDEX history_prefix; PRAGMA user_version=1;");
+    q_history_page page = {0};
+    snapshot snap = { .expected=old };
+    assert(!q_load_history(file, "SQLite", path, &page, collect_sql, &snap));
+    assert(value(file, "PRAGMA user_version") == 1);
+    edit(file, "DROP TABLE retention");
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap));
+    assert(value(file, "PRAGMA user_version") == 2 && snap.count == 1 && page.enabled);
+    assert(!page.more && !page.pinned[0] && page.period == Q_FOREVER);
+    assert(q_edit_history(file, "SQLite", path, id, old, false, false));
+    assert(!q_edit_history(file, "SQLite", path, id, old, false, true));
+    assert(!q_edit_history(file, "Other", path, id, old, true, true));
+    assert(!q_edit_history(file, "SQLite", path, id, "wrong", true, true));
+    for (int i = 1; i <= Q_HISTORY; ++i) {
+        char text[48];
+        snprintf(text, sizeof(text), "SELECT %d", i);
+        assert(q_record_run(file, "SQLite", path, text, &latest));
+    }
+    snap = (snapshot){ .expected="SELECT 20" };
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap));
+    assert(page.more && snap.count == Q_HISTORY && snap.first == latest);
+    page.offset = Q_HISTORY;
+    snap = (snapshot){ .expected=old };
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap));
+    assert(!page.more && snap.count == 1 && page.pinned[0]);
+    page = (q_history_page){ .search="%_pEaR" };
+    snap.count = 0;
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap) && snap.count == 1);
+    page.search = "%xpear";
+    snap.count = 0;
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap) && !snap.count);
+    page = (q_history_page){ .pins_only=true };
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap) && snap.count == 1);
+    int64_t promoted;
+    assert(q_record_run(file, "SQLite", path, old, &promoted) && promoted != id);
+    assert(!q_edit_history(file, "SQLite", path, id, old, true, true));
+    edit(file, "UPDATE history SET last_used=1");
+    assert(q_touch_run(file, "SQLite", path, latest, "SELECT 20"));
+    edit(file, "CREATE TRIGGER refuse BEFORE DELETE ON history BEGIN SELECT RAISE(ABORT,'fail'); END");
+    assert(!q_set_retention(file, "SQLite", path, Q_FOREVER, Q_MONTH));
+    assert(!value(file, "SELECT count(*) FROM retention"));
+    edit(file, "DROP TRIGGER refuse");
+    assert(q_set_retention(file, "SQLite", path, Q_FOREVER, Q_MONTH));
+    assert(!q_set_retention(file, "SQLite", path, Q_FOREVER, Q_DAY));
+    assert(value(file, "SELECT count(*) FROM history") == 4);
+    assert(q_edit_history(file, "SQLite", path, promoted, old, true, false));
+    page = (q_history_page){0};
+    snap.count = 0;
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap));
+    assert(page.period == Q_MONTH && snap.count == 2 && !page.pinned[0]);
+    edit(file, "UPDATE history SET last_used=1; UPDATE settings SET save_history=0");
+    snap.count = 0;
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap));
+    assert(!page.enabled && !snap.count && value(file, "SELECT count(*) FROM history") == 4);
+    assert(!q_set_retention(file, "SQLite", path, Q_MONTH, Q_WEEK));
+    assert(!q_edit_history(file, "SQLite", path, promoted, old, false, true));
+    edit(file, "UPDATE settings SET save_history=1");
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap) && !snap.count);
+    assert(value(file, "SELECT count(*) FROM history") == 2);
+    assert(q_set_retention(file, "SQLite", path, Q_MONTH, Q_FOREVER));
+    assert(q_record_run(file, "SQLite", path, old, &id));
+    edit(file, "UPDATE history SET pinned=1 WHERE provider='SQLite' AND path='/fruit.db';"
+               "INSERT INTO history(provider,path,sql) SELECT provider,path,sql FROM history WHERE pinned=1");
+    page.pins_only = true;
+    assert(q_load_history(file, "SQLite", path, &page, collect_sql, &snap));
+    assert(snap.count == 1 && snap.first != id && page.pinned[0]);
+    assert(q_edit_history(file, "SQLite", path, snap.first, old, true, true));
+    assert(value(file, "SELECT count(*) FROM history") == 2);
+    snap.count = 0;
+    assert(q_load_scratchpad(file, "SQLite", path, collect_sql, &snap) && snap.count == 1);
 }
 
 static void workspace(void)
@@ -171,7 +276,7 @@ static void workspace(void)
     edit(file, legacy);
     q_recents list;
     assert(q_recent_dbs(file, "SQLite", &list) && list.count == 1);
-    assert(!strcmp(list.paths[0], other) && value(file, "PRAGMA user_version") == 1);
+    assert(!strcmp(list.paths[0], other) && value(file, "PRAGMA user_version") == 2);
 
     int64_t first, id;
     assert(q_save_scratchpad(file, "SQLite", path, "", query));
@@ -186,14 +291,14 @@ static void workspace(void)
     assert(q_touch_run(file, "SQLite", path, first, query));
     assert(value(file, "SELECT count(*) FROM history WHERE last_used>1") == 1);
     snapshot snap = { .expected="bad SQL" };
-    assert(q_load_history(file, "SQLite", path, collect_sql, &snap));
+    assert(q_load_history(file, "SQLite", path, NULL, collect_sql, &snap));
     assert(snap.count == 2 && snap.first == id);
     snap.count = 0;
-    assert(q_load_history(file, "SQLite", other, collect_sql, &snap) && !snap.count);
-    assert(q_load_history(file, "Other", path, collect_sql, &snap) && !snap.count);
+    assert(q_load_history(file, "SQLite", other, NULL, collect_sql, &snap) && !snap.count);
+    assert(q_load_history(file, "Other", path, NULL, collect_sql, &snap) && !snap.count);
     assert(q_load_scratchpad(file, "Other", path, collect_sql, &snap) && !snap.count);
     assert(q_load_scratchpad(file, "SQLite", other, collect_sql, &snap) && !snap.count);
-    assert(!q_load_history(file, "SQLite", path, collect_sql, NULL));
+    assert(!q_load_history(file, "SQLite", path, NULL, collect_sql, NULL));
     assert(q_remember_db(file, "SQLite", path));
     for (int i = 0; i <= Q_HISTORY; ++i) {
         char sql[48];
@@ -203,21 +308,21 @@ static void workspace(void)
         assert(q_remember_db(file, "SQLite", sql));
     }
     snap.expected = "select 20";
-    assert(q_load_history(file, "SQLite", path, collect_sql, &snap));
+    assert(q_load_history(file, "SQLite", path, NULL, collect_sql, &snap));
     assert(snap.count == Q_HISTORY && snap.first == id);
     assert(value(file, "SELECT count(*) FROM history") == Q_HISTORY + 3);
     // Repeat a run that has fallen out of the visible list.
     assert(q_record_run(file, "SQLite", path, query, &id));
     assert(value(file, "SELECT count(*) FROM history") == Q_HISTORY + 3);
     snap = (snapshot){ .expected=query };
-    assert(q_load_history(file, "SQLite", path, collect_sql, &snap));
+    assert(q_load_history(file, "SQLite", path, NULL, collect_sql, &snap));
     assert(snap.count == Q_HISTORY && snap.first == id);
     snap = (snapshot){ .expected=query };
     assert(q_load_scratchpad(file, "SQLite", path, collect_sql, &snap) && snap.count == 1);
     edit(file, "UPDATE settings SET save_history=0");
     snap.count = 0;
     assert(q_record_run(file, "SQLite", path, "private", &id) && !id);
-    assert(q_load_history(file, "SQLite", path, collect_sql, &snap) && !snap.count);
+    assert(q_load_history(file, "SQLite", path, NULL, collect_sql, &snap) && !snap.count);
     assert(!q_save_scratchpad(file, "SQLite", path, query, "private"));
     assert(!q_save_scratchpad(file, "SQLite", path, "", "private"));
     assert(!value(file, "SELECT count(*) FROM history WHERE sql='private'"));
@@ -245,7 +350,7 @@ static void workspace(void)
     snap.count = 0;
     assert(q_load_scratchpad(file, "SQLite", path, collect_sql, &snap) && !snap.count);
     edit(file, "UPDATE history SET sql='before'||char(0)||'after'");
-    assert(!q_load_history(file, "SQLite", path, collect_sql, &snap) && !snap.count);
+    assert(!q_load_history(file, "SQLite", path, NULL, collect_sql, &snap) && !snap.count);
 
     edit("collision.db", legacy);
     edit("collision.db", "CREATE TABLE history(keep)");
@@ -253,10 +358,10 @@ static void workspace(void)
     assert(value("collision.db", "PRAGMA user_version") == 0);
     assert(!value("collision.db", "SELECT count(*) FROM sqlite_schema WHERE name='settings'"));
     assert(value("collision.db", "SELECT count(*) FROM recents") == 1);
-    edit(file, "PRAGMA user_version=2");
+    edit(file, "PRAGMA user_version=3");
     assert(!q_save_scratchpad(file, "SQLite", path, "", query));
     assert(!q_remember_db(file, "SQLite", path));
-    assert(value(file, "PRAGMA user_version") == 2);
+    assert(value(file, "PRAGMA user_version") == 3);
     assert(!q_record_run("unrelated.db", "SQLite", path, query, &id));
     assert(!q_save_scratchpad(file, "SQLite", "relative", "", query));
 }
@@ -354,7 +459,7 @@ static void shared_workspace(void)
     assert(q_sqlite_workspace_recents(db, &list) && list.count == 2);
     assert(!strcmp(list.paths[0], "/home/.quarry.db"));
     assert(sql("PRAGMA user_version") && !strcmp(result.cells[0][0].text, "0"));
-    assert(sql("PRAGMA user_version=2"));
+    assert(sql("PRAGMA user_version=3"));
     assert(!q_sqlite_remember_workspace(db, "/home/.quarry.db"));
     assert(!q_sqlite_workspace_recents(db, &list) && !list.count);
     assert(sql("PRAGMA user_version=1; PRAGMA application_id=0"));
@@ -370,6 +475,8 @@ static void shared_workspace(void)
 int main(void)
 {
     recent_databases();
+    history_prefix();
+    history_tools();
     reruns();
     workspace();
     workspace_visit();

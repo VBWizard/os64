@@ -3,18 +3,26 @@
 #include "os64/args.h"
 #include "workspace.h"
 #include "os64/ui_menu.h"
+#include "os64/ui_message_box.h"
 #include "os64/ui_window.h"
 #include "os64/ui_action.h"
 
 enum action {
     NONE, OPEN_DB, RECENT_DBS, NEW_DB, OPEN_SQL, SAVE_SQL, EXPORT, BEGIN, COMMIT, ROLLBACK,
-    DESCRIBE, RECALL, RUN, STOP, DISCONNECT, PAD, DISCARD, KEEP, QUIT, REOPEN, CREATE
+    DESCRIBE, RECALL, RUN, STOP, DISCONNECT, PAD, DISCARD, KEEP,
+    HISTORY_MENU, FIND, CLEAR, PIN, REMOVE, NEWER, OLDER, QUIT, REOPEN, CREATE,
+    FILTER_PINS, SWITCH_HISTORY, RETENTION
 };
 static const char *const commands[QUIT] = {
     NULL, "Open DB", "", "New DB", "Open SQL", "Save SQL", "CSV", "Begin", "Commit",
-    "Rollback", "Inspect", "Recall", "Run  F5", "Stop", "Close DB", "Scratchpad", "Discard", "Keep"
+    "Rollback", "Inspect", "Recall", "Run  F5", "Stop", "Close DB", "Scratchpad", "Discard", "Keep",
+    "", "Find", "X", "Pin", "Remove", "<", ">"
 };
-typedef struct { char *sql; int64_t id; } history_entry;
+typedef struct { char *sql; int64_t id; bool pinned; } history_entry;
+typedef struct { history_entry rows[Q_HISTORY]; size_t count; } history_rows;
+static const char *const periods[Q_PERIODS] = {
+    "Never expire", "1 day", "1 week", "1 month", "3 months", "6 months", "1 year"
+};
 static struct {
     os64_ui_t ui;
     os64_draw_ctx_t draw;
@@ -37,7 +45,17 @@ static struct {
     void *db;
     q_catalog catalog;
     q_result *result;
-    history_entry entries[Q_HISTORY];
+    history_rows saved, temporary;
+    history_entry *entries[Q_HISTORY];
+    q_history_page page;
+    bool session;
+    os64_ui_textfield_t search;
+    char input[160], filter[160], history_title[48];
+    enum q_period proposed;
+    os64_ui_message_box_t *box;
+    enum action decision;
+    os64_ui_reply_t reply;
+    size_t removal;
     char previews[Q_HISTORY][80];
     enum { NO_WORKSPACE, SEPARATE_WORKSPACE, ACTIVE_WORKSPACE } workspace_mode;
     size_t count;
@@ -86,9 +104,15 @@ static void arrow(os64_ui_widget_t *w, os64_draw_ctx_t *d, const os64_ui_theme_t
         os64_draw_hline(&d->surf, x-3+i, y+i, 7-2*i, w->disabled ? t->disabled_fg : t->button_fg);
 }
 
+static history_entry *selected_run(void)
+{
+    int i = app.recent.selected;
+    return i >= 0 && (size_t)i < app.count ? app.entries[i] : NULL;
+}
+
 static bool enabled(enum action a)
 {
-    if (app.picking) return false;
+    if (app.picking || app.decision) return false;
     if (app.busy) return a == STOP || a == QUIT;
     if (app.confirm) return a == DISCARD || a == KEEP;
     switch (a) {
@@ -98,7 +122,14 @@ static bool enabled(enum action a)
     case DISCONNECT: case BEGIN: return app.db && !app.transaction;
     case COMMIT: case ROLLBACK: return app.transaction;
     case DESCRIBE: return app.db && app.objects.selected >= 0;
-    case RECALL: return app.recent.selected >= 0 && (size_t)app.recent.selected < app.count;
+    case RECALL: case REMOVE: return selected_run() != NULL;
+    case PIN: return selected_run() && !app.session;
+    case HISTORY_MENU: return app.db && app.menus && app.workspace_mode == SEPARATE_WORKSPACE;
+    case SWITCH_HISTORY: return app.db && app.workspace_mode == SEPARATE_WORKSPACE;
+    case FILTER_PINS: case RETENTION: return app.db && !app.session;
+    case FIND: case CLEAR: return app.db != NULL;
+    case NEWER: return !app.session && app.page.offset > 0;
+    case OLDER: return !app.session && app.page.more;
     case RUN: return app.db != NULL;
     case EXPORT: return app.exportable;
     case STOP: case DISCARD: case KEEP: return false;
@@ -108,7 +139,11 @@ static bool enabled(enum action a)
 
 static void controls(void)
 {
-    bool edit = !app.confirm && !app.picking && !app.busy;
+    bool edit = !app.confirm && !app.picking && !app.busy && !app.decision;
+    history_entry *entry = selected_run();
+    app.buttons[PIN].text = entry && entry->pinned ? "Unpin" : "Pin";
+    os64_ui_mark_dirty(&app.ui, &app.buttons[PIN]);
+    os64_ui_set_enabled(&app.ui, &app.search.w, edit && app.db);
     for (int i = 1; i < QUIT; i++)
         os64_ui_set_enabled(&app.ui, &app.buttons[i], enabled(i));
     os64_ui_set_enabled(&app.ui, &app.editor.w, edit);
@@ -155,11 +190,14 @@ static void layout(os64_ui_t *ui)
     int bh = os64_ui_control_min_height(ui);
     int bar = ui->theme.scroll_w;
     int inset = 8, gap = 6;
-    int side = w / 4, right = side + gap, rw = w - right - inset;
+    int side = w / 4 < 244 ? 244 : w / 4, right = side + gap, rw = w - right - inset;
     int top = bh + inset * 2, head = top + bh + gap;
     int body = head + bh + gap, bottom = h - bh - inset;
     int split = body + (bottom - body) * 43 / 100;
-    int lower = body + (bottom - body) * 57 / 100;
+    int lower = body + (bottom - body) * 42 / 100;
+    int limit = bottom - 5 * (bh + gap);
+    if (lower > limit) lower = limit;
+    if (lower < body + bh + gap) lower = body + bh + gap;
     place(&app.root, 0, 0, w, h);
     int toolbar[] = {OPEN_DB, NEW_DB, DISCONNECT, OPEN_SQL, SAVE_SQL, BEGIN, COMMIT, ROLLBACK};
     int drop = bh + 2;
@@ -179,9 +217,20 @@ static void layout(os64_ui_t *ui)
     place(&app.schema, inset, head, side - inset - 84, bh);
     place(&app.buttons[DESCRIBE], side-78, head, 78, bh);
     place(&app.objects.w, inset, body, side-inset, lower-body-gap);
-    place(&app.history, inset, lower, side-inset-84, bh);
+    place(&app.history, inset, lower, side-inset-88-drop, bh);
+    place(&app.buttons[HISTORY_MENU], side-84-drop, lower, drop, bh);
     place(&app.buttons[RECALL], side-78, lower, 78, bh);
-    place(&app.recent.w, inset, lower+bh+gap, side-inset, bottom-lower-bh-gap*2);
+    int search_y = lower + bh + gap, actions_y = bottom - bh - gap;
+    place(&app.search.w, inset, search_y, side-inset-72-drop, bh);
+    place(&app.buttons[FIND], side-66-drop, search_y, 60, bh);
+    place(&app.buttons[CLEAR], side-drop, search_y, drop, bh);
+    int list_y = search_y + bh + gap;
+    place(&app.recent.w, inset, list_y, side-inset, actions_y-list_y-gap);
+    int page_width = (side-inset-152-gap*3) / 2;
+    place(&app.buttons[PIN], inset, actions_y, 64, bh);
+    place(&app.buttons[REMOVE], inset+64+gap, actions_y, 88, bh);
+    place(&app.buttons[NEWER], side-2*page_width-gap, actions_y, page_width, bh);
+    place(&app.buttons[OLDER], side-page_width, actions_y, page_width, bh);
     place(&app.query, right, head, rw-(*app.script || !app.pad.ready ? 302 : 184), bh);
     place(&app.buttons[PAD], w-inset-292, head, 112, bh);
     place(&app.buttons[RUN], w-inset-174, head, 100, bh);
@@ -225,36 +274,107 @@ static void selected(os64_ui_listbox_t *list, void *user)
     controls();
 }
 
-static void history_list(void)
+static void free_rows(history_rows *list)
 {
-    for (size_t i = 0; i < app.count; ++i) {
-        const char *sql = app.entries[i].sql;
-        size_t n = 0;
-        for (; sql[n] && n+1 < sizeof(app.previews[i]); ++n)
-            app.previews[i][n] = (unsigned char)sql[n] < 32 ? ' ' : sql[n];
-        app.previews[i][n] = 0;
-    }
-    os64_ui_listbox_set(&app.ui, &app.recent, app.count, app.count ? 0 : -1);
-    os64_ui_listbox_scroll_to(&app.ui, &app.recent, 0);
-    os64_ui_mark_dirty(&app.ui, &app.recent.w);
-    os64_ui_mark_dirty(&app.ui, &app.history);
+    while (list->count) os64_free(list->rows[--list->count].sql);
 }
 
 static void clear_history(void)
 {
-    while (app.count) os64_free(app.entries[--app.count].sql);
-    app.history.text = "History";
+    free_rows(&app.saved);
+    free_rows(&app.temporary);
+    app.page = (q_history_page){0};
+    app.session = false;
+    app.count = 0;
+    app.filter[0] = 0;
+    os64_ui_textfield_set(&app.ui, &app.search, "");
 }
 
 static bool load_entry(void *user, int64_t id, const char *sql, size_t bytes)
 {
-    (void)user;
-    if (app.count == Q_HISTORY) return false;
+    history_rows *list = user;
+    if (list->count == Q_HISTORY) return false;
     char *copy = os64_malloc(bytes + 1);
     if (!copy) return false;
     os64_memcpy(copy, sql, bytes + 1);
-    app.entries[app.count++] = (history_entry){copy, id};
+    list->rows[list->count++] = (history_entry){.sql=copy, .id=id};
     return true;
+}
+
+// Match SQLite's built-in lower() for the in-memory list.
+static char fold(char c) { return c >= 'A' && c <= 'Z' ? c + ('a'-'A') : c; }
+
+static bool contains(const char *sql, const char *needle)
+{
+    if (!*needle) return true;
+    for (; *sql; ++sql) {
+        size_t i = 0;
+        while (needle[i] && fold(needle[i]) == fold(sql[i])) ++i;
+        if (!needle[i]) return true;
+    }
+    return false;
+}
+
+static void history_list(int select)
+{
+    history_rows *list = app.session ? &app.temporary : &app.saved;
+    app.count = 0;
+    for (size_t i = 0; i < list->count; ++i) {
+        history_entry *entry = &list->rows[i];
+        if (app.session && !contains(entry->sql, app.filter)) continue;
+        size_t row = app.count++;
+        app.entries[row] = entry;
+        char *out = app.previews[row];
+        size_t n = 0;
+        if (entry->pinned) { out[n++] = '*'; out[n++] = ' '; }
+        for (const char *p = entry->sql; *p && n+1 < sizeof(app.previews[row]); ++p)
+            out[n++] = (unsigned char)*p < 32 ? ' ' : *p;
+        out[n] = 0;
+    }
+    const char *title = app.session ?
+        (app.workspace_mode == ACTIVE_WORKSPACE ? "Session" : "History *") :
+        app.page.pins_only ? "Pinned" : "History";
+    if (!app.session && app.page.offset)
+        os64_snprintf(app.history_title, sizeof(app.history_title), "%s %ld", title, 1+app.page.offset/Q_HISTORY);
+    else os64_strcopy(app.history_title, sizeof(app.history_title), title);
+    if (select < 0 || (size_t)select >= app.count) select = 0;
+    os64_ui_listbox_set(&app.ui, &app.recent, app.count, app.count ? select : -1);
+    if (!select) os64_ui_listbox_scroll_to(&app.ui, &app.recent, 0);
+    os64_ui_mark_dirty(&app.ui, &app.recent.w);
+    os64_ui_mark_dirty(&app.ui, &app.history);
+}
+
+// Stage a complete page before replacing the rows borrowed by the list.
+// Keep temporary SQL separate so refreshing cannot persist it.
+static bool browse(const char *search, bool pins, int64_t offset, int select)
+{
+    history_rows next = {0};
+    q_history_page page = {.search=search, .pins_only=pins, .offset=offset};
+    if (!q_load_history(app.workspace, app.provider->name, app.path, &page, load_entry, &next)) {
+        free_rows(&next);
+        note("Cannot read saved history. Check the workspace and retry.");
+        return false;
+    }
+    // Removing the final match on a later page can leave it empty.
+    if (!next.count && offset && page.enabled)
+        return browse(search, pins, 0, 0);
+    free_rows(&app.saved);
+    app.saved = next;
+    app.session = !page.enabled;
+    for (size_t i = 0; i < next.count; ++i) app.saved.rows[i].pinned = page.pinned[i];
+    if (search != app.filter) os64_strcopy(app.filter, sizeof(app.filter), search);
+    app.page = page;
+    app.page.search = app.filter;
+    history_list(select);
+    return true;
+}
+
+static void show_session(void)
+{
+    app.session = true;
+    app.filter[0] = 0;
+    os64_ui_textfield_set(&app.ui, &app.search, "");
+    history_list(0);
 }
 
 static void remember(char *sql)
@@ -264,19 +384,22 @@ static void remember(char *sql)
     // A busy workspace must not mask a query result or undo a target write.
     if (app.workspace_mode == SEPARATE_WORKSPACE)
         (void)q_record_run(app.workspace, app.provider->name, app.path, sql, &id);
-    if (!id && app.workspace_mode != ACTIVE_WORKSPACE) app.history.text = "History *";
-    // Keep the same most-recent-first order for session and saved runs.
-    // Promote a match before considering eviction from a full list.
+    os64_ui_textfield_set(&app.ui, &app.search, "");
+    if (id && browse("", false, 0, 0)) {
+        os64_free(sql);
+        return;
+    }
+    history_rows *list = &app.temporary;
     size_t pos = 0;
-    while (pos < app.count && !os64_streq(sql, app.entries[pos].sql)) ++pos;
-    if (pos == app.count && app.count < Q_HISTORY) ++app.count;
+    while (pos < list->count && !os64_streq(sql, list->rows[pos].sql)) ++pos;
+    if (pos == list->count && list->count < Q_HISTORY) ++list->count;
     else {
         if (pos == Q_HISTORY) --pos;
-        os64_free(app.entries[pos].sql);
+        os64_free(list->rows[pos].sql);
     }
-    for (; pos; --pos) app.entries[pos] = app.entries[pos-1];
-    app.entries[0] = (history_entry){sql, id};
-    history_list();
+    for (; pos; --pos) list->rows[pos] = list->rows[pos-1];
+    list->rows[0] = (history_entry){.sql=sql};
+    show_session();
 }
 
 static void refresh(void)
@@ -330,7 +453,9 @@ static void switch_pad(sbuf_t *next)
 {
     pad_release(&app.pad);
     if (app.workspace_mode != ACTIVE_WORKSPACE) {
-        const char *head = app.count && app.entries[0].id ? app.entries[0].sql : NULL;
+        // A search result or a later page is not necessarily the newest run.
+        const char *head = !app.session && !*app.filter && !app.page.offset &&
+            !app.page.pins_only && app.count ? app.entries[0]->sql : NULL;
         if (!pad_available() ||
             !pad_read(&app.pad, app.workspace, app.provider->name, pad_path()) ||
             !pad_restore(&app.pad, next, head)) {
@@ -380,13 +505,8 @@ static void connect_to(const char *path, bool create)
     else if (app.provider == &q_sqlite && os64_streq(app.path, app.workspace))
         app.workspace_mode = ACTIVE_WORKSPACE;
     else app.workspace_mode = SEPARATE_WORKSPACE;
-    if (app.workspace_mode == ACTIVE_WORKSPACE) {
-        app.history.text = "Session history";
-    } else if (app.workspace_mode == NO_WORKSPACE ||
-               !q_load_history(app.workspace, app.provider->name, app.path, load_entry, NULL)) {
-        clear_history();
-        app.history.text = "History *";
-    }
+    if (app.workspace_mode != SEPARATE_WORKSPACE || !browse("", false, 0, 0))
+        show_session();
     if (!*app.catalog.error) {
         bool saved = app.workspace_mode == ACTIVE_WORKSPACE ?
             q_sqlite_remember_workspace(app.db, app.path) :
@@ -394,7 +514,6 @@ static void connect_to(const char *path, bool create)
             q_remember_db(app.workspace, app.provider->name, app.path);
         if (!saved) note("Connected. Could not update recent databases.");
     }
-    history_list();
     if (!*app.script) switch_pad(&blank);
 }
 
@@ -500,6 +619,153 @@ static void recent_menu(void)
     if (rc != OS64_UI_OK && rc != OS64_UI_BUSY) note("Cannot open the recent databases menu.");
 }
 
+static void search_submit(os64_ui_textfield_t *field, void *user)
+{
+    (void)field; (void)user;
+    request(FIND);
+}
+
+static void search_cancel(os64_ui_textfield_t *field, void *user)
+{
+    (void)field; (void)user;
+    request(CLEAR);
+}
+
+static void history_pick(void *user, size_t row)
+{
+    (void)user;
+    if (row == 0) request(FILTER_PINS);
+    else if (row == 1) request(SWITCH_HISTORY);
+    else if (row >= 3 && row < 3+Q_PERIODS) {
+        app.proposed = (enum q_period)(row-3);
+        if (app.proposed != app.page.period) request(RETENTION);
+    }
+}
+
+static void history_menu(void)
+{
+    const char *labels[3+Q_PERIODS] = {
+        app.page.pins_only ? "Show all queries" : "Pinned only",
+        app.session ? "Retry saved history" : "Temporary queries",
+        "Expire unpinned queries after"
+    };
+    bool active[3+Q_PERIODS] = {!app.session, app.session || app.temporary.count, false};
+    for (size_t i = 0; i < Q_PERIODS; ++i) {
+        labels[i+3] = periods[i];
+        active[i+3] = !app.session;
+    }
+    os64_ui_widget_t *button = &app.buttons[HISTORY_MENU];
+    os64_ui_menu_list_t list = {
+        .labels=labels, .enabled=active, .count=3+Q_PERIODS,
+        .selected=app.session ? 3+Q_PERIODS : 3+app.page.period,
+        .min_width=250, .widget=button, .pick=history_pick
+    };
+    if (os64_ui_menu_open_list(app.menus, &list, button->bounds))
+        note("Cannot open History settings.");
+}
+
+static void update_history(enum action a)
+{
+    int index = app.recent.selected;
+    if (a == RETENTION) {
+        if (!q_set_retention(app.workspace, app.provider->name, app.path, app.page.period, app.proposed)) {
+            note("Could not change retention. Refresh history and retry.");
+            return;
+        }
+        note("History retention updated for this database.");
+    } else {
+        history_entry *entry = a == REMOVE ? app.entries[app.removal] : selected_run();
+        if (!entry) return;
+        if (app.session) {
+            history_rows *list = &app.temporary;
+            size_t pos = (size_t)(entry-list->rows);
+            os64_free(entry->sql);
+            for (++pos; pos < list->count; ++pos) list->rows[pos-1] = list->rows[pos];
+            --list->count;
+            history_list(index);
+            note("Removed from session history.");
+            return;
+        }
+        if (!q_edit_history(app.workspace, app.provider->name, app.path, entry->id,
+                            entry->sql, entry->pinned, a == REMOVE)) {
+            note("Could not change this entry. Refresh history and retry.");
+            return;
+        }
+        note(a == REMOVE ? "Removed from history." : entry->pinned ? "Unpinned query." : "Pinned query.");
+    }
+    if (!browse(app.filter, app.page.pins_only, app.page.offset, index))
+        note("Change saved. Use Find to refresh history.");
+}
+
+// Hold the selected row and connection fixed until the modal child has
+// drained. The write transaction rechecks the saved ID, SQL and pin state.
+static bool decision_step(void)
+{
+    bool remove = app.decision == REMOVE;
+    if (!app.box) {
+        if (!os64_ui_dispatcher_can_create(&app.dispatcher)) return true;
+        char message[192];
+        if (remove) {
+            // The dialog accepts single-line Western text. A preview with
+            // arbitrary SQL bytes must not prevent removal.
+            history_entry *entry = app.entries[app.removal];
+            char preview[80];
+            size_t n = 0;
+            while (n < sizeof(preview)-4 && entry->sql[n]) {
+                unsigned char c = (unsigned char)entry->sql[n];
+                preview[n++] = c < 32 ? ' ' : c < 127 ? (char)c : '?';
+            }
+            preview[n] = 0;
+            os64_snprintf(message, sizeof(message), "Remove this %squery from history?  %s%s",
+                          entry->pinned ? "pinned " : "", preview, entry->sql[n] ? "..." : "");
+        } else
+            os64_snprintf(message, sizeof(message),
+                "Expire unpinned queries after %s of inactivity for this database?", periods[app.proposed]);
+        os64_ui_message_options_t opts = {
+            .title=remove ? "Remove query" : "History retention", .message=message,
+            .detail=remove ? "The SQL editor, scratchpad and files will stay unchanged." :
+                "Older entries will be removed now. Running or recalling a query resets its timer.",
+            .icon=OS64_UI_MESSAGE_WARNING, .buttons=OS64_UI_MESSAGE_CUSTOM,
+            .labels={remove ? "Remove" : "Apply", "Cancel"}, .cancel=OS64_UI_REPLY_SECOND
+        };
+        if (!os64_ui_message_box_open(&app.box, &app.dispatcher, app.window, &opts)) return true;
+        app.reply = OS64_UI_REPLY_CANCEL;
+        note("Could not open the confirmation. Nothing changed.");
+    }
+    if (!app.reply) app.reply = os64_ui_message_box_result(app.box);
+    if (!app.reply) return true;
+    os64_ui_status_code_t rc = os64_ui_message_box_close(&app.box);
+    if (rc == OS64_UI_BUSY) return true;
+    if (rc) return false;
+    if (app.reply == OS64_UI_REPLY_FIRST) update_history(app.decision);
+    else if (app.reply == OS64_UI_REPLY_SECOND) note("History unchanged.");
+    app.decision = NONE;
+    app.reply = OS64_UI_REPLY_PENDING;
+    return true;
+}
+
+static void find_history(enum action a)
+{
+    bool pins = !app.session && app.page.pins_only;
+    if (a == CLEAR) os64_ui_textfield_set(&app.ui, &app.search, "");
+    if (a == FILTER_PINS) pins = !pins;
+    if (a == CLEAR) pins = false;
+    int64_t offset = a == NEWER ? app.page.offset-Q_HISTORY :
+                     a == OLDER ? app.page.offset+Q_HISTORY : 0;
+    if (app.session) {
+        os64_strcopy(app.filter, sizeof(app.filter), app.input);
+        history_list(0);
+    } else {
+        if (!os64_streq(app.input, app.filter)) offset = 0;
+        if (!browse(app.input, pins, offset, 0)) {
+            os64_ui_textfield_set(&app.ui, &app.search, app.filter);
+            return;
+        }
+    }
+    if (!app.count) note("No matching queries.");
+    else note("Select a query and choose Recall. F5 runs the editor.");
+}
+
 static void clicked(os64_ui_widget_t *w, void *user)
 {
     (void)user;
@@ -550,11 +816,32 @@ static void perform(enum action a, bool discard)
     }
     switch (a) {
     case QUIT: app.running = false; break;
+    case HISTORY_MENU: history_menu(); break;
+    case SWITCH_HISTORY:
+        if (!app.session) show_session();
+        else if (browse("", false, 0, 0)) {
+            os64_ui_textfield_set(&app.ui, &app.search, "");
+            note(app.session ? "History recording is off." : "Showing saved queries.");
+        }
+        break;
+    case FILTER_PINS: case FIND: case CLEAR: case NEWER: case OLDER:
+        find_history(a);
+        break;
+    case PIN: update_history(a); break;
+    case REMOVE: case RETENTION:
+        if (a == RETENTION && app.proposed == Q_FOREVER) update_history(a);
+        else {
+            if (a == REMOVE) app.removal = (size_t)app.recent.selected;
+            app.decision = a;
+        }
+        break;
     case RECENT_DBS: recent_menu(); break;
     case REOPEN: case CREATE: connect_to(app.reopen, a == CREATE); break;
     case PAD: {
         sbuf_t blank;
         if (!empty_editor(&blank)) break;
+        if (app.workspace_mode == SEPARATE_WORKSPACE && !app.session &&
+            browse("", false, 0, 0)) os64_ui_textfield_set(&app.ui, &app.search, "");
         note("Returned to the scratchpad.");
         switch_pad(&blank);
         break;
@@ -570,14 +857,14 @@ static void perform(enum action a, bool discard)
         app.db = NULL;
         app.workspace_mode = NO_WORKSPACE;
         clear_history();
-        history_list();
+        history_list(0);
         show("Disconnected. Open or create a database to run SQL.", false);
         refresh();
         if (!*app.script) switch_pad(&blank);
         break;
     }
     case RECALL: {
-        history_entry entry = app.entries[app.recent.selected];
+        history_entry entry = *selected_run();
         if (recall_sql(&app.buffer, entry.sql)) {
             if (named && pad_available())
                 (void)pad_read(&app.pad, app.workspace, app.provider->name, pad_path());
@@ -674,9 +961,21 @@ static void event(void *user, const os64_gui_event_t *e)
         e->type != OS64_GUI_EVENT_APPEARANCE && e->type != OS64_GUI_EVENT_WINDOW_FOCUS &&
         e->type != OS64_GUI_EVENT_WINDOW_COVERED && e->type != OS64_GUI_EVENT_WINDOW_UNCOVERED &&
         e->type != OS64_GUI_EVENT_INPUT_LOST) return;
+    if (e->type == OS64_GUI_EVENT_SETTINGS && !app.busy && !app.decision &&
+        !os64_ui_menu_active(app.menus)) {
+        if (enabled(HISTORY_MENU)) request(HISTORY_MENU);
+        else if (!app.confirm) note("Open a database with saved history to change its settings.");
+        return;
+    }
     if (e->type == OS64_GUI_EVENT_KEY_DOWN && !os64_ui_menu_active(app.menus)) {
         if (os64_ui_key_is_esc(e) && (app.confirm || app.busy)) {
             request(app.confirm ? KEEP : STOP);
+            return;
+        }
+        if (enabled(FIND) && os64_ui_shortcut_match((os64_ui_shortcut_t){'f', OS64_GUI_MOD_CTRL}, e)) {
+            app.held[key] = true;
+            os64_ui_set_focus(&app.ui, &app.search.w);
+            os64_ui_textfield_select_all(&app.ui, &app.search);
             return;
         }
         static const struct { os64_ui_shortcut_t key; enum action action; } keys[] = {
@@ -717,6 +1016,7 @@ static bool build(void)
     os64_ui_scrollbar(&app.horizontal, scroll, NULL);
     app.horizontal.horizontal = true;
     os64_ui_listbox(&app.objects, 0, list_label, selected, &app.objects);
+    os64_ui_textfield(&app.search, app.input, sizeof(app.input), search_submit, search_cancel, NULL);
     os64_ui_listbox(&app.recent, 0, list_label, selected, &app.recent);
     os64_ui_selection_init(&app.table.selection);
     os64_ui_dataview_init(&app.table.view);
@@ -726,7 +1026,8 @@ static bool build(void)
     app.connection.cls = &app.banner;
     label(&app.query, app.query_name);
     label(&app.schema, "Schema");
-    label(&app.history, "History");
+    label(&app.history, app.history_title);
+    os64_strcopy(app.history_title, sizeof(app.history_title), "History");
     label(&app.results, "Results");
     label(&app.status, app.message);
     for (int i = 1; i < QUIT; i++) {
@@ -737,6 +1038,7 @@ static bool build(void)
     // data symbol would make the linker emit a copy relocation.
     app.arrow = *app.buttons[OPEN_DB].cls;
     app.arrow.paint = arrow;
+    app.buttons[HISTORY_MENU].cls = &app.arrow;
     app.buttons[RECENT_DBS].cls = &app.arrow;
     char home[OS64_DIRECTORY_PATH];
     if (!os64_directory_home(home))
@@ -746,6 +1048,7 @@ static bool build(void)
     os64_ui_add_child(&app.root, &app.vertical.w);
     os64_ui_add_child(&app.root, &app.horizontal.w);
     os64_ui_add_child(&app.root, &app.objects.w);
+    os64_ui_add_child(&app.root, &app.search.w);
     os64_ui_add_child(&app.root, &app.recent.w);
     os64_ui_add_child(&app.root, &app.table.view.w);
     os64_ui_set_root(&app.ui, &app.root);
@@ -765,6 +1068,7 @@ int main(int argc, char **argv)
     app.provider = &q_sqlite;
     os64_ui_window_options_t opts = {
         .title="Quarry", .x=60, .y=48, .content_width=980, .content_height=640,
+        .flags=OS64_GUI_WINDOW_HAS_SETTINGS,
         .remember={"quarry-window.conf", OS64_WINDOW_REMEMBER_POSITION_AND_SIZE}
     };
     if (os64_ui_window_open(&app.ui, &app.draw, &app.window, &opts)) {
@@ -799,12 +1103,17 @@ int main(int argc, char **argv)
         app.running = true;
         os64_ui_paint(&app.ui);
         while (app.running && !app.ui.quit) {
-            if (os64_ui_dispatcher_turn(&app.dispatcher, true) < 0) { rc = 1; break; }
-            if (!app.pending && !app.picking) continue;
+            bool wait = !app.decision || (app.box && !app.reply);
+            if (os64_ui_dispatcher_turn(&app.dispatcher, wait) < 0) { rc = 1; break; }
+            if (!app.pending && !app.picking && !app.decision) continue;
             if (app.pending) {
                 enum action a = app.pending;
                 app.pending = NONE;
                 perform(a, false);
+            }
+            if (app.decision) {
+                if (!decision_step()) return 1;
+                if (app.decision) continue;
             }
             if (app.picking) file_step();
             controls();
@@ -814,13 +1123,15 @@ int main(int argc, char **argv)
         }
     } else os64_hprintf(OS64_STDERR, "Quarry could not initialize the workbench.\n");
     if (app.db) app.provider->disconnect(app.db);
+    if (os64_ui_message_box_close(&app.box)) return 1;
     if (os64_ui_file_dialog_close(&app.dialog)) return 1;
     if (app.menus && os64_ui_menu_session_dispose(app.menus)) return 1;
     if (os64_ui_font_release(&app.ui) != OS64_FONT_OK) return 1;
     os64_ui_selection_dispose(&app.table.selection);
     pad_release(&app.pad);
     sbuf_free(&app.buffer);
-    clear_history();
+    free_rows(&app.saved);
+    free_rows(&app.temporary);
     os64_free(app.result);
     if (registered) os64_ui_dispatcher_destroy(&app.dispatcher, app.window);
     else os64_gui_window_destroy(app.window);

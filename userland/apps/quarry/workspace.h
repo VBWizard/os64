@@ -31,11 +31,28 @@ bool q_load_scratchpad(const char *workspace, const char *provider, const char *
 bool q_save_scratchpad(const char *workspace, const char *provider, const char *path,
                        const char *previous, const char *sql);
 
+// Stable workspace codes. A missing policy keeps history indefinitely.
+enum q_period { Q_FOREVER, Q_DAY, Q_WEEK, Q_MONTH, Q_QUARTER, Q_HALF_YEAR, Q_YEAR, Q_PERIODS };
+typedef struct {
+    const char *search;
+    int64_t offset;
+    bool pins_only;
+    // Outputs correspond to the returned rows in callback order.
+    bool enabled, more, pinned[Q_HISTORY];
+    enum q_period period;
+} q_history_page;
+
 // Disabled history returns an empty list and a zero ID for new runs.
 // Return up to Q_HISTORY distinct SQL texts, most recently run first.
 // Rerunning older SQL gives it a fresh ID. Recall updates last_used in place.
 bool q_load_history(const char *workspace, const char *provider, const char *path,
-                    q_text_reader read, void *user);
+                    q_history_page *page, q_text_reader read, void *user);
+// Match the newest exact copy and the pin state the user saw. Changes
+// apply to older duplicate copies of that SQL within the same target.
+bool q_edit_history(const char *workspace, const char *provider, const char *path,
+                    int64_t id, const char *sql, bool was_pinned, bool remove);
+bool q_set_retention(const char *workspace, const char *provider, const char *path,
+                     enum q_period previous, enum q_period next);
 bool q_record_run(const char *workspace, const char *provider, const char *path,
                   const char *sql, int64_t *id);
 bool q_touch_run(const char *workspace, const char *provider, const char *path,

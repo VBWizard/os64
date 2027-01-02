@@ -55,7 +55,7 @@ If the workspace is busy or unwritable, you can still use **Open DB**.
 Opening `.quarry.db` itself adds it to the list, too. Quarry records the
 visit and reads the menu through the open connection. After switching
 databases or restarting Quarry, use **Ctrl+R** to return to the workspace.
-Queries run there stay in **Session history**. Other windows must wait
+Queries run there stay in the **Session** list. Other windows must wait
 for the workspace file to be released before they can read or update it.
 
 ## Make your first database
@@ -93,6 +93,7 @@ SELECT name, quantity FROM fruit ORDER BY name;
 | Open an SQL script | **Open SQL** or **Ctrl+O** |
 | Return from a script to the scratchpad | **Scratchpad** or **Ctrl+W** |
 | Save the whole editor to a chosen path | **Save SQL** or **Ctrl+S** |
+| Search this database’s history | **Ctrl+F**, type text, then **Enter** or **Find** |
 | Bring back a previous query without executing it | Select a History entry and choose **Recall** |
 | Export the current grid | **CSV** |
 | Close the workbench | **Ctrl+Q** or the window close control |
@@ -166,7 +167,7 @@ copy before a forced close or reboot.
 
 ## Query history
 
-**History** shows the 20 most recently run distinct queries. Switch
+**History** shows distinct queries in pages of 20, newest first. Switch
 databases and the list follows the new connection. Reopen a file after
 restarting Quarry to see its queries again. Select an entry and click
 **Recall** to put it in the editor. Check the connection and press **F5**
@@ -184,8 +185,43 @@ literals. The result grid stays out of the workspace.
 Quarry upgrades the recent list in `$HOME/.quarry.db` on first use. It
 groups queries by provider and absolute database path. Two files named
 `fruit.db` in different directories have separate histories. A replacement
-file at the same path inherits that path's history. Older entries remain on
-disk beyond the 20 displayed, even after a path leaves the recent menu.
+file at the same path inherits that path's history. Removing a path from
+the recent menu leaves its queries intact.
+
+### Find and organize queries
+
+- **Ctrl+F** selects the search field. Type part of the SQL and press
+  **Enter** or click **Find**. Quarry searches the full text across pages,
+  including comments. ASCII letters match in either case. The characters
+  `%` and `_` match themselves. The field holds up to 159 bytes.
+- Use **>** for older matches and **<** for newer ones. **X** clears both
+  the search and the pin filter. Running SQL also returns to the newest page.
+- Select a query and click **Pin**. An asterisk marks the entry in its
+  usual place. Use the arrow beside **History** and choose **Pinned only**
+  to narrow the list. **Unpin** keeps the SQL and starts a fresh retention
+  interval. Search works in either view.
+- **Remove** asks for confirmation and removes the selected SQL, including
+  older identical copies for this database. **Esc** cancels. The editor,
+  scratchpad and saved scripts stay intact. If the entry had hidden a matching
+  draft, that draft can reappear when you reopen the database.
+
+### Keep or expire old queries
+
+Open the arrow beside **History** or use the window frame's **Settings**
+button when available. The marked interval applies to this database.
+**Never expire** is the default. Choose one day, one week, one month,
+three months, six months or one year. Months and years follow the calendar.
+
+**Apply removes expired entries immediately**, including those outside
+the current search. Quarry checks again when it loads this database's
+history. Running or recalling SQL restarts its timer. Highlighting a row
+leaves the timer alone. Pinned queries are exempt. Choosing **Never expire**
+stops future cleanup. It cannot recover removed entries.
+
+Quarry upgrades the workspace to version 2 when it opens it for automatic
+storage. Earlier clients that support version 1 cannot read this version’s
+saved history, drafts or recent list. Keep the updated Quarry executable
+when switching builds.
 
 ## Inspect the workspace
 
@@ -193,7 +229,7 @@ In **Open DB**, check **Show hidden files** and select `.quarry.db` in your
 home directory. You can also run `/bin/quarry /home/.quarry.db` if your
 home directory is `/home`.
 
-**Session history** starts empty. Queries you run here stay in memory
+The **Session** list starts empty. Queries you run here stay in memory
 until you close the workspace or switch databases. While inspecting this
 file, the unnamed editor is temporary too. Use **Save SQL** to keep it.
 
@@ -219,10 +255,16 @@ SQL on disk. While it is off, Quarry keeps new runs in memory until you
 disconnect and does not automatically store new scratchpad text. Existing
 drafts can still be opened.
 
-**History \*** means the list may be incomplete or include temporary
-entries. This happens when the workspace is busy, when a run cannot be
-saved or when recording is off. Quarry does not copy temporary entries
-into the workspace later. Save any scripts you need to keep.
+**History \*** shows temporary entries when the workspace is busy, a
+run cannot be saved or recording is off. Both this list and **Session**
+hold up to 20 distinct queries in memory. You can search and remove them.
+Pinning and expiration apply to saved queries. Recording off also pauses
+automatic expiration.
+
+If the workspace becomes available, use **Retry saved history** in the
+History menu. **Temporary queries** brings the in-memory list back.
+Quarry keeps the two lists separate. Save any scripts you need before
+disconnecting.
 
 ## Save scripts and export rows
 

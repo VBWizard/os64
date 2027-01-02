@@ -71,7 +71,14 @@ then traces recovery after a writer dies.
 | S.4.4.5 | ADDED 2027-01-01. The Roam launch test lacks the seek and resize adapters used by the shared file reader. Restore the test and check both associations against the shipped configuration. | done | #1111 |
 | S.4.4.6 | ADDED 2027-01-01. Hardware testing found duplicate entries after rerunning older SQL. Promote exact matches in saved and session history, and check reload with existing duplicates. | done | #1111 |
 | S.4.4.7 | ADDED 2027-01-01. Retest the second-entry Recall and Run sequence on hardware after the duplicate fix. | done | #1111 |
-| S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |
+| S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | in progress | — |
+| S.4.5.1 | Search stored SQL by literal substring across pages, scoped by provider and database path. Keep run order and handle older duplicates. | done | — |
+| S.4.5.2 | Pin, unpin and confirm removal of a selected entry. Preserve pins on rerun and reject stale changes. | done | — |
+| S.4.5.3 | Configure retention and expire inactive unpinned queries using the last run or recall. Preserve existing workspaces and respect disabled recording. | done | — |
+| S.4.5.4 | Integrate history controls, paging and settings with the desktop UI. Keep temporary SQL private. | done | — |
+| S.4.5.5 | Exercise storage and UI behavior on the host and in QEMU and update the user manual. | done | — |
+| S.4.5.6 | Verify the integrated build on hardware. | pending | — |
+| S.4.5.7 | ADDED 2027-01-01. Deep paging can compare each older entry to the newer rows. Index a bounded SQL prefix, keep the exact comparison and test collisions. | done | — |
 | S.4.6 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
 | S.4.7 | Follow interface and document font sizes, support editor clipboard commands and start Open DB with a removable database filter. | pending | — |
 | S.4.8 | ADDED 2026-12-31. Separate modal document and transaction decisions, exercise the desktop workflow and update the manual. | pending | — |
@@ -129,6 +136,28 @@ In the integrated QEMU guest, run the editor through these checks.
    and restart. Check that older duplicates appear once and that rerunning
    them preserves a pin on either copy. Repeat the sequence in session
    history and check that the queries stay out of the workspace tables.
+
+## S.4.5 history checks
+
+The workspace upgrade adds a retention policy per provider and path,
+a partial index for pins and an index on the first 64 SQL characters.
+Exact lookups also compare the full SQL. The host suite checks migration
+rollback and retry, shared prefixes, literal substring search, paging,
+stale edits, older duplicates, pin protection, disabled recording and
+rollback if cleanup fails.
+
+In the integrated guest, start with a version 1 workspace containing
+more than 20 queries for one database and a different query for another.
+
+1. Page back, then search for a mixed-case fragment of an older query.
+   Pin the result. Open the pinned view from the History arrow and the
+   settings menu from the window frame. Check unpin and cancel removal.
+2. Recall an old query. Set a retention interval and check that the recalled
+   query and pins remain. Confirm removal of a different entry and reopen
+   the database. Rerun a pinned entry and check its order after restart.
+3. Search and remove temporary SQL while inspecting the workspace itself.
+   Check the stopped guest for database integrity, the other target's
+   history and the absence of private SQL.
 
 ## S.3 desktop client
 
