@@ -25,4 +25,4 @@ sources = ['tools/test_roam_launch_host.c'] + [
 subprocess.run(['cc', *flags, *[str(root / s) for s in sources], '-o', str(binary)], check=True)
 print('Artifacts:', out, flush=True)
 if not args.build_only:
-    raise SystemExit(subprocess.run([str(binary)], env={**os.environ, 'ASAN_OPTIONS': 'detect_leaks=1'}).returncode)
+    raise SystemExit(subprocess.run([str(binary)], cwd=root, env={**os.environ, 'ASAN_OPTIONS': 'detect_leaks=1'}).returncode)

@@ -26,11 +26,14 @@ bool q_sqlite_workspace_recents(struct sqlite3 *session, q_recents *out);
 typedef bool (*q_text_reader)(void *user, int64_t id, const char *sql, size_t bytes);
 bool q_load_scratchpad(const char *workspace, const char *provider, const char *path,
                        q_text_reader read, void *user);
+// Compare against the last loaded text while holding the write lease.
+// An empty previous value means no row. Recording off forbids saving new SQL.
 bool q_save_scratchpad(const char *workspace, const char *provider, const char *path,
-                       const char *sql);
+                       const char *previous, const char *sql);
 
 // Disabled history returns an empty list and a zero ID for new runs.
-// The latest Q_HISTORY runs are delivered newest first.
+// Return up to Q_HISTORY distinct SQL texts, most recently run first.
+// Rerunning older SQL gives it a fresh ID. Recall updates last_used in place.
 bool q_load_history(const char *workspace, const char *provider, const char *path,
                     q_text_reader read, void *user);
 bool q_record_run(const char *workspace, const char *provider, const char *path,

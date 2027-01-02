@@ -63,7 +63,14 @@ then traces recovery after a writer dies.
 | S.4.3a.4 | Verify the workspace menu and database switching on hardware. | done | #1105 |
 | S.4.3a.5 | ADDED 2027-01-01. Hardware testing showed that opening the workspace skipped its own recent entry. Record the visit through the active connection and verify ordering, restart and history isolation. | done | #1105 |
 | S.4.3a.6 | ADDED 2027-01-01. Confirm on hardware that the workspace can be reopened from recents after switching databases and restarting. | done | #1105 |
-| S.4.4 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | pending | — |
+| S.4.4 | ADDED 2026-12-31. Restore per-database scratchpads, accept SQL scripts with libos64 argument parsing and associate .db and .sql in Roam. | done | #1111 |
+| S.4.4.1 | Parse database and script paths with libos64. Support script-only startup and explicit script precedence without executing SQL. | done | #1111 |
+| S.4.4.2 | Save and restore unnamed editors on database switches, disconnect and exit. Suppress an exact match with the newest saved query. Protect edits on failure. | done | #1111 |
+| S.4.4.3 | Route .db and .sql from Roam, document the workflow and exercise command lines, editor recovery and file launches. | done | #1111 |
+| S.4.4.4 | Check the integrated desktop build on hardware. Script-only, database-only, combined and Roam launches passed. | done | #1111 |
+| S.4.4.5 | ADDED 2027-01-01. The Roam launch test lacks the seek and resize adapters used by the shared file reader. Restore the test and check both associations against the shipped configuration. | done | #1111 |
+| S.4.4.6 | ADDED 2027-01-01. Hardware testing found duplicate entries after rerunning older SQL. Promote exact matches in saved and session history, and check reload with existing duplicates. | done | #1111 |
+| S.4.4.7 | ADDED 2027-01-01. Retest the second-entry Recall and Run sequence on hardware after the duplicate fix. | done | #1111 |
 | S.4.5 | ADDED 2026-12-31. Search, pin, remove and expire history per database. | pending | — |
 | S.4.6 | Preserve multiple result sets and show per-statement output with returned and affected row counts. | pending | — |
 | S.4.7 | Follow interface and document font sizes, support editor clipboard commands and start Open DB with a removable database filter. | pending | — |
@@ -78,8 +85,7 @@ then traces recovery after a writer dies.
 `tools/test_quarry_host.sh` exercises the upgrade from the recent list,
 rollback on a schema collision, unsupported versions, contention, provider
 and path separation, scratchpad replacement and clearing, and history
-storage and recall. The scratchpad API is covered here. Editor recovery
-and command-line script precedence belong to S.4.4.
+storage and recall.
 
 The compatibility guest started with an S.4.1 workspace and two database
 paths. Quarry preserved the menu, recorded separate queries, recalled SQL
@@ -96,6 +102,33 @@ and sizes for shared UI types. A different text field size shifted the
 picker's window handle, result and path by 224 bytes in a mixed build.
 Test **Open DB** by selecting a database through the picker as well as
 by reopening a recent entry. These take different paths.
+
+## S.4.4 editor checks
+
+The Quarry host suite also uses the libos64 argument parser and Scribe
+buffer. It checks script classification, duplicate options, byte-exact
+history matching, full-document capture, write conflicts, disabled recording
+and failure to allocate or read a draft. Run `python3 tools/test_roam_launch_host.py`
+to check the shipped associations and literal file arguments.
+
+In the integrated QEMU guest, run the editor through these checks.
+
+1. Run a query in one database. Add a second, unfinished line, switch to
+   another database and run its entire draft. The first database restores
+   both lines. The second shows its query in History with a blank editor.
+2. Quit with edits, restart and open the first database with a named
+   script. Check that the script takes precedence, **Ctrl+W** restores
+   the draft and neither launch executes the script. Open both kinds of
+   file from Roam as well.
+3. Check a disconnected draft across restarts. Inspect `.quarry.db`,
+   turn off recording and try to quit after editing another database's
+   draft. Keep must preserve it. Inspect the stopped guest to confirm
+   the private query did not reach either table.
+4. Run two distinct queries, recall the second entry and press F5. Check
+   that Recall leaves the order intact and Run promotes that entry. Repeat
+   and restart. Check that older duplicates appear once and that rerunning
+   them preserves a pin on either copy. Repeat the sequence in session
+   history and check that the queries stay out of the workspace tables.
 
 ## S.3 desktop client
 

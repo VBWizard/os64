@@ -1,4 +1,6 @@
 #include "workbench.h"
+#include "startup.h"
+#include "os64/args.h"
 #include "workspace.h"
 #include "os64/ui_menu.h"
 #include "os64/ui_window.h"
@@ -6,11 +8,11 @@
 
 enum action {
     NONE, OPEN_DB, RECENT_DBS, NEW_DB, OPEN_SQL, SAVE_SQL, EXPORT, BEGIN, COMMIT, ROLLBACK,
-    DESCRIBE, RECALL, RUN, STOP, DISCONNECT, DISCARD, KEEP, QUIT, REOPEN
+    DESCRIBE, RECALL, RUN, STOP, DISCONNECT, PAD, DISCARD, KEEP, QUIT, REOPEN, CREATE
 };
 static const char *const commands[QUIT] = {
     NULL, "Open DB", "", "New DB", "Open SQL", "Save SQL", "CSV", "Begin", "Commit",
-    "Rollback", "Inspect", "Recall", "Run  F5", "Stop", "Close DB", "Discard", "Keep"
+    "Rollback", "Inspect", "Recall", "Run  F5", "Stop", "Close DB", "Scratchpad", "Discard", "Keep"
 };
 typedef struct { char *sql; int64_t id; } history_entry;
 static struct {
@@ -29,6 +31,7 @@ static struct {
     os64_ui_scrollbar_t vertical, horizontal;
     os64_ui_textbuf_t text;
     sbuf_t buffer;
+    q_pad pad;
     grid table;
     const q_provider *provider;
     void *db;
@@ -59,7 +62,9 @@ static void captions(void)
         app.provider->name, app.transaction ? "[ Transaction open ]   " : "",
         app.db ? app.path : "Choose Open DB or New DB");
     os64_snprintf(app.query_name, sizeof(app.query_name), "SQL%s    %s",
-                  app.buffer.dirty ? " *" : "", app.script);
+                  app.buffer.dirty ? " *" : "",
+                  *app.script ? app.script :
+                  app.workspace_mode == ACTIVE_WORKSPACE ? "Session" : "Scratchpad");
     os64_ui_mark_dirty(&app.ui, &app.connection);
     os64_ui_mark_dirty(&app.ui, &app.query);
 }
@@ -88,7 +93,8 @@ static bool enabled(enum action a)
     if (app.confirm) return a == DISCARD || a == KEEP;
     switch (a) {
     case RECENT_DBS: return !app.transaction && app.menus && *app.workspace;
-    case OPEN_DB: case NEW_DB: case REOPEN: return !app.transaction;
+    case OPEN_DB: case NEW_DB: case REOPEN: case CREATE: return !app.transaction;
+    case PAD: return *app.script || (!app.pad.ready && app.workspace_mode != ACTIVE_WORKSPACE);
     case DISCONNECT: case BEGIN: return app.db && !app.transaction;
     case COMMIT: case ROLLBACK: return app.transaction;
     case DESCRIBE: return app.db && app.objects.selected >= 0;
@@ -108,6 +114,8 @@ static void controls(void)
     os64_ui_set_enabled(&app.ui, &app.editor.w, edit);
     os64_ui_set_enabled(&app.ui, &app.objects.w, edit);
     os64_ui_set_enabled(&app.ui, &app.recent.w, edit);
+    os64_ui_set_hidden(&app.ui, &app.buttons[PAD], !*app.script &&
+                       (app.pad.ready || app.workspace_mode == ACTIVE_WORKSPACE));
     os64_ui_set_hidden(&app.ui, &app.buttons[DISCARD], !app.confirm);
     os64_ui_set_hidden(&app.ui, &app.buttons[KEEP], !app.confirm);
 }
@@ -174,7 +182,8 @@ static void layout(os64_ui_t *ui)
     place(&app.history, inset, lower, side-inset-84, bh);
     place(&app.buttons[RECALL], side-78, lower, 78, bh);
     place(&app.recent.w, inset, lower+bh+gap, side-inset, bottom-lower-bh-gap*2);
-    place(&app.query, right, head, rw-184, bh);
+    place(&app.query, right, head, rw-(*app.script || !app.pad.ready ? 302 : 184), bh);
+    place(&app.buttons[PAD], w-inset-292, head, 112, bh);
     place(&app.buttons[RUN], w-inset-174, head, 100, bh);
     place(&app.buttons[STOP], w-inset-68, head, 68, bh);
     place(&app.editor.w, right, body, rw-bar, split-body-gap-bar);
@@ -195,6 +204,8 @@ static void reset_editor(const char *path)
 {
     os64_strcopy(app.script, sizeof(app.script), path);
     app.editor.sel = false;
+    app.editor.seq = 0;
+    app.editor.sel_line = app.editor.sel_col = 0;
     app.editor.top = app.editor.cur_line = app.editor.cur_col = 0;
     app.editor.win_line = app.editor.win_from = 0;
     app.editor.left_px = app.editor.goal_x = 0;
@@ -254,15 +265,17 @@ static void remember(char *sql)
     if (app.workspace_mode == SEPARATE_WORKSPACE)
         (void)q_record_run(app.workspace, app.provider->name, app.path, sql, &id);
     if (!id && app.workspace_mode != ACTIVE_WORKSPACE) app.history.text = "History *";
-    if (app.count && os64_streq(sql, app.entries[0].sql)) {
-        app.entries[0].id = id;
-        os64_free(sql);
-    } else {
-        if (app.count == Q_HISTORY) os64_free(app.entries[--app.count].sql);
-        for (size_t i = app.count; i; --i) app.entries[i] = app.entries[i-1];
-        app.entries[0] = (history_entry){sql, id};
-        ++app.count;
+    // Keep the same most-recent-first order for session and saved runs.
+    // Promote a match before considering eviction from a full list.
+    size_t pos = 0;
+    while (pos < app.count && !os64_streq(sql, app.entries[pos].sql)) ++pos;
+    if (pos == app.count && app.count < Q_HISTORY) ++app.count;
+    else {
+        if (pos == Q_HISTORY) --pos;
+        os64_free(app.entries[pos].sql);
     }
+    for (; pos; --pos) app.entries[pos] = app.entries[pos-1];
+    app.entries[0] = (history_entry){sql, id};
     history_list();
 }
 
@@ -292,11 +305,62 @@ static void show(const char *msg, bool rows)
     app.exportable = rows && !app.result->clipped;
 }
 
+// The root directory cannot be a SQLite file. Reserve it for the editor
+// shown before connecting and after Close DB.
+static const char *pad_path(void)
+{
+    return app.db ? app.path : "/";
+}
+
+static bool pad_available(void)
+{
+    return *app.workspace && (!app.db || app.workspace_mode == SEPARATE_WORKSPACE);
+}
+
+static bool empty_editor(sbuf_t *next)
+{
+    if (sbuf_init(next)) return true;
+    note("Cannot allocate an editor. Current document unchanged.");
+    return false;
+}
+
+// Stage a blank buffer before giving up the previous connection. If loading
+// fails, the new database opens without SQL intended for the old one.
+static void switch_pad(sbuf_t *next)
+{
+    pad_release(&app.pad);
+    if (app.workspace_mode != ACTIVE_WORKSPACE) {
+        const char *head = app.count && app.entries[0].id ? app.entries[0].sql : NULL;
+        if (!pad_available() ||
+            !pad_read(&app.pad, app.workspace, app.provider->name, pad_path()) ||
+            !pad_restore(&app.pad, next, head)) {
+            pad_release(&app.pad);
+            note("Scratchpad unavailable. Retry with Scratchpad or use Save SQL.");
+        }
+    }
+    sbuf_free(&app.buffer);
+    app.buffer = *next;
+    reset_editor("");
+    layout(&app.ui);
+}
+
+static bool save_pad(void)
+{
+    if (!pad_available() ||
+        !pad_write(&app.pad, app.workspace, app.provider->name, pad_path(), &app.buffer))
+        return false;
+    captions();
+    return true;
+}
+
 static void connect_to(const char *path, bool create)
 {
+    sbuf_t blank = {0};
+    if (!*app.script && !empty_editor(&blank)) return;
     char error[Q_ERROR];
     void *next = app.provider->connect(path, create, error);
     if (!next) {
+        sbuf_free(&blank);
         char message[Q_ERROR];
         os64_snprintf(message, sizeof(message), "%s%s",
                       app.db ? "Connection unchanged. " : "Open failed. ", error);
@@ -331,6 +395,7 @@ static void connect_to(const char *path, bool create)
         if (!saved) note("Connected. Could not update recent databases.");
     }
     history_list();
+    if (!*app.script) switch_pad(&blank);
 }
 
 // SQL runs between dispatcher turns. Progress calls can repaint and
@@ -462,21 +527,45 @@ static void perform(enum action a, bool discard)
         note("Commit or roll back the open transaction before closing.");
         return;
     }
-    if (!discard && app.buffer.dirty && (a == OPEN_SQL || a == RECALL || a == QUIT)) {
-        app.confirm = a;
-        note("Discard unsaved SQL?");
-        layout(&app.ui);
-        return;
+    bool leaving = a == QUIT || a == REOPEN || a == CREATE || a == DISCONNECT;
+    bool replaces = a == OPEN_SQL || a == PAD || a == RECALL;
+    bool named = *app.script != 0;
+    if (!discard && (replaces || leaving)) {
+        const char *question = NULL;
+        if (a == RECALL && (named || app.buffer.dirty ||
+                            (app.pad.stored && (app.buffer.count > 1 || app.buffer.lines[0].len))))
+            question = named ? "Replace script and scratchpad with recalled SQL?" :
+                               "Replace current SQL with recalled SQL?";
+        else if (app.buffer.dirty && named && (replaces || a == QUIT))
+            question = "Discard unsaved SQL file edits?";
+        else if (app.buffer.dirty && !named && (a == PAD || !save_pad()))
+            question = app.workspace_mode == ACTIVE_WORKSPACE ? "Discard unsaved session SQL?" :
+                       "Scratchpad not saved. Discard SQL? Keep to save a file.";
+        if (question) {
+            app.confirm = a;
+            note(question);
+            layout(&app.ui);
+            return;
+        }
     }
     switch (a) {
     case QUIT: app.running = false; break;
     case RECENT_DBS: recent_menu(); break;
-    case REOPEN: connect_to(app.reopen, false); break;
+    case REOPEN: case CREATE: connect_to(app.reopen, a == CREATE); break;
+    case PAD: {
+        sbuf_t blank;
+        if (!empty_editor(&blank)) break;
+        note("Returned to the scratchpad.");
+        switch_pad(&blank);
+        break;
+    }
     case OPEN_DB: case NEW_DB: case OPEN_SQL: case SAVE_SQL: case EXPORT:
         os64_ui_cancel_interaction(&app.ui);
         app.picking = a;
         break;
-    case DISCONNECT:
+    case DISCONNECT: {
+        sbuf_t blank = {0};
+        if (!*app.script && !empty_editor(&blank)) break;
         app.provider->disconnect(app.db);
         app.db = NULL;
         app.workspace_mode = NO_WORKSPACE;
@@ -484,11 +573,16 @@ static void perform(enum action a, bool discard)
         history_list();
         show("Disconnected. Open or create a database to run SQL.", false);
         refresh();
+        if (!*app.script) switch_pad(&blank);
         break;
+    }
     case RECALL: {
         history_entry entry = app.entries[app.recent.selected];
         if (recall_sql(&app.buffer, entry.sql)) {
+            if (named && pad_available())
+                (void)pad_read(&app.pad, app.workspace, app.provider->name, pad_path());
             reset_editor("");
+            layout(&app.ui);
             if (entry.id && !q_touch_run(app.workspace, app.provider->name, app.path, entry.id, entry.sql))
                 note("Recalled SQL. Could not update history.");
             else note("Recalled SQL. Press F5 to run.");
@@ -528,10 +622,18 @@ static void file_step(void)
     char error[Q_ERROR];
     if (a == OPEN_DB || a == NEW_DB) {
         if (a == NEW_DB && replace) note("File exists. Use Open DB to open it.");
-        else connect_to(path, a == NEW_DB);
+        else {
+            os64_strcopy(app.reopen, sizeof(app.reopen), path);
+            perform(a == NEW_DB ? CREATE : REOPEN, false);
+        }
     } else if (a == OPEN_SQL) {
         if (!load_sql(&app.buffer, path, error)) note(error);
-        else { reset_editor(path); note("Loaded SQL. Press F5 to run."); }
+        else {
+            pad_release(&app.pad);
+            reset_editor(path);
+            layout(&app.ui);
+            note("Loaded SQL. Press F5 to run.");
+        }
     } else {
         bool csv = a == EXPORT;
         if (!save_document(&app.buffer, csv ? app.result : NULL, path, replace)) {
@@ -539,8 +641,16 @@ static void file_step(void)
             return;
         }
         if (!csv) {
+            bool cleared = !app.pad.stored ||
+                q_save_scratchpad(app.workspace, app.provider->name, pad_path(), app.pad.stored, "");
+            pad_release(&app.pad);
             os64_strcopy(app.script, sizeof(app.script), path);
+            layout(&app.ui);
             captions();
+            if (!cleared) {
+                note("SQL saved. The older scratchpad could not be cleared.");
+                return;
+            }
         }
         note(csv ? "CSV exported" : "SQL saved");
     }
@@ -573,6 +683,7 @@ static void event(void *user, const os64_gui_event_t *e)
             {{'r', OS64_GUI_MOD_CTRL}, RECENT_DBS},
             {{OS64_UI_KEY_F5, 0}, RUN}, {{OS64_UI_KEY_ENTER, OS64_GUI_MOD_CTRL}, RUN},
             {{'o', OS64_GUI_MOD_CTRL}, OPEN_SQL}, {{'s', OS64_GUI_MOD_CTRL}, SAVE_SQL},
+            {{'w', OS64_GUI_MOD_CTRL}, PAD},
             {{'q', OS64_GUI_MOD_CTRL}, QUIT}
         };
         for (size_t i = 0; i < sizeof(keys)/sizeof(keys[0]); i++) {
@@ -648,10 +759,9 @@ static bool build(void)
 
 int main(int argc, char **argv)
 {
-    if (argc > 2 || (argc == 2 && os64_strlen(argv[1]) >= sizeof(app.path)) || (argc == 2 && os64_streq(argv[1], "--help"))) {
-        os64_printf("Usage: quarry [database]\n");
-        return argc == 2 && os64_streq(argv[1], "--help") ? 0 : 1;
-    }
+    q_startup startup;
+    int parsed = q_parse_startup(argc, argv, &startup);
+    if (parsed) return parsed == OS64_ARG_HELP ? 0 : 2;
     app.provider = &q_sqlite;
     os64_ui_window_options_t opts = {
         .title="Quarry", .x=60, .y=48, .content_width=980, .content_height=640,
@@ -669,7 +779,22 @@ int main(int argc, char **argv)
     if (registered && build()) {
         rc = 0;
         (void)os64_ui_font_follow(&app.ui);
-        if (argc == 2) connect_to(argv[1], false);
+        char error[Q_ERROR];
+        if (startup.script && !load_sql(&app.buffer, startup.script, error)) {
+            // A failed explicit load must not silently substitute another query.
+            note(error);
+        } else {
+            if (startup.script) {
+                reset_editor(startup.script);
+                layout(&app.ui);
+                note("Loaded SQL. Choose a database to run it.");
+            }
+            if (startup.database) connect_to(startup.database, false);
+            else if (!startup.script) {
+                sbuf_t blank;
+                if (empty_editor(&blank)) switch_pad(&blank);
+            }
+        }
         controls();
         app.running = true;
         os64_ui_paint(&app.ui);
@@ -693,6 +818,7 @@ int main(int argc, char **argv)
     if (app.menus && os64_ui_menu_session_dispose(app.menus)) return 1;
     if (os64_ui_font_release(&app.ui) != OS64_FONT_OK) return 1;
     os64_ui_selection_dispose(&app.table.selection);
+    pad_release(&app.pad);
     sbuf_free(&app.buffer);
     clear_history();
     os64_free(app.result);
